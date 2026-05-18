@@ -1,0 +1,22 @@
+name: "CoreBlow Source Ecosystem CodeQL JavaScript/TypeScript"
+paths:
+  - src
+paths-ignore:
+  - src/cli
+  - src/commands
+  - src/config
+  - src/gateway
+  - src/infra
+  - src/plugin-sdk
+  - src/plugins
+  - "**/node_modules/**"
+  - "**/dist/**"
+  - "**/build/**"
+  - "**/.gradle/**"
+  - "**/coverage/**"
+  - "**/*.test.ts"
+  - "**/*.test.tsx"
+  - "**/*.test.js"
+  - "**/*.test.jsx"
+  - "**/*.e2e.test.ts"
+  - "**/*.e2e.test.tsx"

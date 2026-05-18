@@ -1,7 +1,14 @@
 name: "CoreBlow CodeQL JavaScript/TypeScript"
 paths:
-  - src
+  - src/cli
+  - src/commands
+  - src/config
+  - src/gateway
+  - src/infra
+  - src/plugin-sdk
+  - src/plugins
 paths-ignore:
+  - src/agents
   - apps
   - docs
   - extensions

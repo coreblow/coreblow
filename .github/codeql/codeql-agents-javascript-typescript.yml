@@ -1,0 +1,15 @@
+name: "CoreBlow Agents CodeQL JavaScript/TypeScript"
+paths:
+  - src/agents
+paths-ignore:
+  - "**/node_modules/**"
+  - "**/dist/**"
+  - "**/build/**"
+  - "**/.gradle/**"
+  - "**/coverage/**"
+  - "**/*.test.ts"
+  - "**/*.test.tsx"
+  - "**/*.test.js"
+  - "**/*.test.jsx"
+  - "**/*.e2e.test.ts"
+  - "**/*.e2e.test.tsx"
