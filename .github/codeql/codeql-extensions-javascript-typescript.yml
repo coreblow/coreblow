@@ -1,0 +1,15 @@
+name: "CoreBlow Extensions CodeQL JavaScript/TypeScript"
+paths:
+  - extensions
+paths-ignore:
+  - "**/node_modules/**"
+  - "**/dist/**"
+  - "**/build/**"
+  - "**/.gradle/**"
+  - "**/coverage/**"
+  - "**/*.test.ts"
+  - "**/*.test.tsx"
+  - "**/*.test.js"
+  - "**/*.test.jsx"
+  - "**/*.e2e.test.ts"
+  - "**/*.e2e.test.tsx"

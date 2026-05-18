@@ -1,10 +1,10 @@
 name: "CoreBlow CodeQL JavaScript/TypeScript"
 paths:
   - src
-  - extensions
 paths-ignore:
   - apps
   - docs
+  - extensions
   - "**/node_modules/**"
   - "**/dist/**"
   - "**/build/**"
