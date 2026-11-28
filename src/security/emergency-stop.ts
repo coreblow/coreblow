@@ -17,11 +17,10 @@ export interface EmergencyStopState {
 }
 
 export class EmergencyStopController {
-  private filePath: string;
+  readonly filePath: string;
 
   constructor(customPath?: string) {
-    const rootDir = process.env.COREBLOW_STATE_DIR || path.join(os.homedir(), ".coreblow");
-    this.filePath = customPath ?? path.join(rootDir, "estop.json");
+    this.filePath = customPath ?? resolveEmergencyStopPath();
     this.ensureDirectory();
   }
 
@@ -90,15 +89,20 @@ export class EmergencyStopController {
   }
 }
 
+function resolveEmergencyStopPath(): string {
+  const rootDir = process.env.COREBLOW_STATE_DIR || path.join(os.homedir(), ".coreblow");
+  return path.join(rootDir, "estop.json");
+}
+
 let globalEmergencyStopController: EmergencyStopController | null = null;
 
 export function getEmergencyStopController(customPath?: string): EmergencyStopController {
-  if (!globalEmergencyStopController || customPath) {
-    const inst = new EmergencyStopController(customPath);
-    if (!customPath) {
-      globalEmergencyStopController = inst;
-    }
-    return inst;
+  if (customPath) {
+    return new EmergencyStopController(customPath);
+  }
+  const targetPath = resolveEmergencyStopPath();
+  if (!globalEmergencyStopController || globalEmergencyStopController.filePath !== targetPath) {
+    globalEmergencyStopController = new EmergencyStopController(targetPath);
   }
   return globalEmergencyStopController;
 }

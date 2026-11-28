@@ -179,6 +179,7 @@ export const cliCommandCatalog: readonly CliCommandCatalogEntry[] = [
   {
     commandPath: ["commitments"],
     policy: {
+      bypassConfigGuard: true,
       ensureCliPath: false,
       routeConfigGuard: "when-suppressed",
       loadPlugins: "never",
@@ -388,4 +389,30 @@ export const cliCommandCatalog: readonly CliCommandCatalogEntry[] = [
   { commandPath: ["skills", "search"], exact: true },
   { commandPath: ["skills", "update"], exact: true },
   { commandPath: ["kanban"], policy: { loadPlugins: "never", networkProxy: "bypass" } },
+  {
+    commandPath: ["flows"],
+    policy: { bypassConfigGuard: true, loadPlugins: "never", networkProxy: "bypass" },
+  },
+  {
+    commandPath: ["export-trajectory"],
+    policy: { bypassConfigGuard: true, loadPlugins: "never", networkProxy: "bypass" },
+  },
+  {
+    commandPath: ["pause"],
+    policy: {
+      bypassConfigGuard: true,
+      ensureCliPath: false,
+      loadPlugins: "never",
+      networkProxy: "bypass",
+    },
+  },
+  {
+    commandPath: ["resume"],
+    policy: {
+      bypassConfigGuard: true,
+      ensureCliPath: false,
+      loadPlugins: "never",
+      networkProxy: "bypass",
+    },
+  },
 ];

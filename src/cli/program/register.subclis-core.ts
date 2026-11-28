@@ -261,6 +261,31 @@ const entrySpecs: readonly CommandGroupDescriptorSpec<SubCliRegistrar>[] = [
       loadModule: () => import("../kanban-cli.js"),
       exportName: "registerKanbanCli",
     },
+    {
+      commandNames: ["commitments"],
+      loadModule: () => import("../commitments-cli.js"),
+      exportName: "registerCommitmentsCli",
+    },
+    {
+      commandNames: ["flows"],
+      loadModule: () => import("../flows-cli.js"),
+      exportName: "registerFlowsCli",
+    },
+    {
+      commandNames: ["export-trajectory"],
+      loadModule: () => import("../export-trajectory-cli.js"),
+      exportName: "registerExportTrajectoryCli",
+    },
+    {
+      commandNames: ["pause"],
+      loadModule: () => import("../emergency-stop-cli.js"),
+      exportName: "registerPauseCli",
+    },
+    {
+      commandNames: ["resume"],
+      loadModule: () => import("../emergency-stop-cli.js"),
+      exportName: "registerResumeCli",
+    },
   ]),
 ];
 
