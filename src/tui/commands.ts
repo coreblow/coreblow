@@ -168,6 +168,7 @@ export function helpText(options: SlashCommandOptions = {}): string {
     "/commands",
     "/status",
     "/cron",
+    "/goal [status|draft|wait <pid>|cancel|<objective>]",
     "/bots",
     "/backend",
     "/pool",

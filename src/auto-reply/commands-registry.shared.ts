@@ -809,6 +809,15 @@ export function buildBuiltinChatCommands(): ChatCommandDefinition[] {
         },
       ],
     }),
+    defineChatCommand({
+      key: "goal",
+      nativeName: "goal",
+      description: "Manage persistent CoreFlow /goal loop (draft | status | wait <pid> | cancel).",
+      textAlias: "/goal",
+      acceptsArgs: true,
+      category: "session",
+      argsParsing: "none",
+    }),
   ];
 
   registerAlias(commands, "whoami", "/id");

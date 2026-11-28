@@ -5,6 +5,7 @@ import { handleBashCommand } from "./commands-bash.js";
 import { handleBtwCommand } from "./commands-btw.js";
 import { handleCompactCommand } from "./commands-compact.js";
 import { handleConfigCommand, handleDebugCommand } from "./commands-config.js";
+import { handleGoalCommand } from "./commands-goal.js";
 import {
   handleCommandsListCommand,
   handleContextCommand,
@@ -61,6 +62,7 @@ export function loadCommandHandlers(): CommandHandler[] {
     handleDebugCommand,
     handleModelsCommand,
     handleStopCommand,
+    handleGoalCommand,
     handleCompactCommand,
     handleAbortTrigger,
   ];

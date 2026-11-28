@@ -18,6 +18,7 @@ import {
 } from "./components/selectors.js";
 import type { TuiBackend } from "./tui-backend.js";
 import { sanitizeRenderableText } from "./tui-formatters.js";
+import { executeTuiGoalCommand } from "./tui-goal-command.js";
 import { formatStatusSummary } from "./tui-status-summary.js";
 import type {
   AgentSummary,
@@ -255,6 +256,18 @@ export function createCommandHandlers(context: CommandHandlerContext) {
             model: state.sessionInfo.model,
           }),
         );
+        break;
+      case "goal":
+        try {
+          const summary = await executeTuiGoalCommand({
+            client,
+            sessionKey: state.currentSessionKey,
+            rawArgs: args,
+          });
+          chatLog.addSystem(summary);
+        } catch (err) {
+          chatLog.addSystem(`goal failed: ${String(err)}`);
+        }
         break;
       case "status":
         try {
@@ -513,10 +526,7 @@ export function createCommandHandlers(context: CommandHandlerContext) {
         try {
           const { getCheckpointManager } = await import("../security/checkpoint-manager.js");
           const targetId = args.trim() ? args.trim().split(/\s+/)[0] : undefined;
-          const res = getCheckpointManager().rollbackCheckpoint(
-            targetId,
-            state.currentSessionKey,
-          );
+          const res = getCheckpointManager().rollbackCheckpoint(targetId, state.currentSessionKey);
           chatLog.addSystem(res.message);
         } catch (err) {
           chatLog.addSystem(`rollback failed: ${String(err)}`);
@@ -538,7 +548,9 @@ export function createCommandHandlers(context: CommandHandlerContext) {
         break;
       }
       case "setup": {
-        chatLog.addSystem("To reconfigure providers and models, run `coreblow setup` or launch CoreBlow TUI (`coreblow`).");
+        chatLog.addSystem(
+          "To reconfigure providers and models, run `coreblow setup` or launch CoreBlow TUI (`coreblow`).",
+        );
         break;
       }
       case "abort":

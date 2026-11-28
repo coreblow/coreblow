@@ -1,3 +1,4 @@
+import { execFile } from "node:child_process";
 import type { GoalContract, GoalContractStore } from "./store.js";
 
 export const GOAL_GATE_OUTPUT_TAIL_CHARS = 3000;
@@ -143,7 +144,12 @@ export async function evaluateGoalTurn(params: {
   }
   if (current.status !== "active") {
     return {
-      action: current.status === "waiting" ? "wait" : current.status === "completed" ? "complete" : "pause",
+      action:
+        current.status === "waiting"
+          ? "wait"
+          : current.status === "completed"
+            ? "complete"
+            : "pause",
       contract: current,
       reason: current.pauseReason ?? `Goal is ${current.status}.`,
     };
@@ -300,4 +306,137 @@ export async function evaluateGoalTurn(params: {
     }),
     reason: parsed.reason,
   };
+}
+
+export function formatGoalContractSummary(
+  contract: Pick<
+    GoalContract,
+    | "id"
+    | "objective"
+    | "status"
+    | "iterations"
+    | "maxIterations"
+    | "gateCommands"
+    | "waitPid"
+    | "pauseReason"
+  >,
+): string {
+  const parts = [
+    `[CoreFlow /goal] ${contract.id} (${contract.status}, iter ${contract.iterations}/${contract.maxIterations})`,
+    `Objective: ${contract.objective}`,
+  ];
+  if (contract.gateCommands.length > 0) {
+    parts.push(`Gates: ${contract.gateCommands.join(" && ")}`);
+  }
+  if (contract.waitPid) {
+    parts.push(`Waiting PID: ${contract.waitPid}`);
+  }
+  if (contract.pauseReason) {
+    parts.push(`Reason: ${contract.pauseReason}`);
+  }
+  return parts.join("\n");
+}
+
+export function formatGoalDraftSummary(draft: {
+  objective: string;
+  acceptanceCriteria: string[];
+  gateCommands: string[];
+}): string {
+  return [
+    `[CoreFlow /goal draft] Objective: ${draft.objective}`,
+    "Acceptance criteria:",
+    ...draft.acceptanceCriteria.map((item) => `- ${item}`),
+    `Suggested gates: ${draft.gateCommands.join(" && ")}`,
+    "Run `/goal <objective>` to activate.",
+  ].join("\n");
+}
+
+export async function runDefaultGoalGateCommand(
+  command: string,
+  cwd: string = process.cwd(),
+  timeoutMs = 120_000,
+): Promise<GateCommandResult> {
+  const shell = process.platform === "win32" ? process.env.ComSpec || "cmd.exe" : "/bin/sh";
+  const args = process.platform === "win32" ? ["/d", "/s", "/c", command] : ["-lc", command];
+  return await new Promise((resolve) => {
+    execFile(
+      shell,
+      args,
+      { cwd, timeout: timeoutMs, maxBuffer: 2 * 1024 * 1024 },
+      (error, stdout, stderr) => {
+        const combined = [stdout, stderr].filter(Boolean).join("\n").trim();
+        const rawCode =
+          error && typeof (error as NodeJS.ErrnoException & { code?: unknown }).code === "number"
+            ? Number((error as NodeJS.ErrnoException & { code?: number }).code)
+            : error
+              ? 1
+              : 0;
+        resolve({
+          command,
+          exitCode: rawCode,
+          output: combined || (error ? error.message : ""),
+        });
+      },
+    );
+  });
+}
+
+export function executeGoalCommand(params: {
+  rawArgs: string;
+  sessionId: string;
+  store?: GoalContractStore;
+  resolveStore?: () => GoalContractStore;
+}): string {
+  const parsed = parseGoalCommand(params.rawArgs);
+  if (parsed.action === "error") {
+    return parsed.message;
+  }
+  if (parsed.action === "draft") {
+    return formatGoalDraftSummary(draftGoalContractText(parsed.objective));
+  }
+
+  const ownsStore = !params.store;
+  const store = params.store ?? params.resolveStore?.();
+  if (!store) {
+    throw new Error("GoalContractStore is required");
+  }
+  try {
+    switch (parsed.action) {
+      case "status": {
+        const latest = store.getLatestForSession(params.sessionId);
+        return latest
+          ? formatGoalContractSummary(latest)
+          : "No active or recent /goal contract for this session.";
+      }
+      case "cancel": {
+        const latest = store.getLatestForSession(params.sessionId);
+        if (!latest) {
+          return "No /goal contract found to cancel.";
+        }
+        const cancelled = store.update(latest.id, { status: "cancelled" }) ?? latest;
+        return formatGoalContractSummary(cancelled);
+      }
+      case "wait": {
+        const latest = store.getLatestForSession(params.sessionId);
+        if (!latest) {
+          return "No active /goal contract to mark waiting.";
+        }
+        const waiting =
+          store.update(latest.id, { status: "waiting", waitPid: parsed.pid }) ?? latest;
+        return formatGoalContractSummary(waiting);
+      }
+      case "set": {
+        const created = store.createOrReplaceForSession({
+          sessionId: params.sessionId,
+          objective: parsed.objective,
+        });
+        return `Activated:\n${formatGoalContractSummary(created)}`;
+      }
+    }
+  } finally {
+    if (ownsStore) {
+      store.close();
+    }
+  }
+  return "Unsupported /goal command.";
 }
