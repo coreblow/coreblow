@@ -2,7 +2,7 @@
 
 **Document Version:** 2.6.0 (Production GA Baseline)<br />
 **Status:** Production GA Certified (CoreBlow v2.6.0)<br />
-**Related Documents:** [Single-Brain Architecture](/SINGLE_BRAIN_ARCHITECTURE) | [Ecosystem Map](/ECOSYSTEM_MAP)<br />
+**Related Documents:** [Single-Brain Architecture](./SINGLE_BRAIN_ARCHITECTURE.md) | [Product Requirements](./PRD.md)<br />
 **Product Canonical URLs:** [https://coreblow.com](https://coreblow.com) | [https://github.com/coreblow](https://github.com/coreblow)<br />
 **Documentation Portal:** [https://docs.coreblow.com](https://docs.coreblow.com)
 
@@ -28,7 +28,7 @@ CoreBlow is designed as an industrial-grade, deterministic **Enterprise Autonomo
 ┌─────────────────────────────────────────────────────────────────────────────┐
 │              LAYER 2: COMMUNICATION AND GATEWAY LAYER (CoreBlow Native)     │
 │  ┌───────────────────────────────────────────────────────────────────────┐  │
-│  │ 142 Workspace and Channel Extensions (extensions/*)                   │  │
+│  │ 143 Workspace and Channel Extensions (extensions/*)                   │  │
 │  │ Discord | Slack | Telegram | WhatsApp | Matrix | Teams | Signal ...   │  │
 │  └──────────────────────────────────┬────────────────────────────────────┘  │
 │                                     ▼                                       │
@@ -43,7 +43,7 @@ CoreBlow is designed as an industrial-grade, deterministic **Enterprise Autonomo
 ┌─────────────────────────────────────────────────────────────────────────────┐
 │            LAYER 3: COGNITION AND ORCHESTRATION LAYER (CoreBlow Cognition)  │
 │  ┌───────────────────────────────────────────────────────────────────────┐  │
-│  │ Autonomous ReAct Cognitive Engine (src/agents/, src/agents/turn-engine)│  │
+│  │ Autonomous ReAct Cognitive Engine (src/agents/, pi-embedded-runner/)  │  │
 │  │ Strict JSON Schema Tool Execution and Parameter Validation            │  │
 │  └──────────────────────────────────┬────────────────────────────────────┘  │
 │                                     │                                       │
@@ -91,7 +91,7 @@ The Application Layer provides unified thin-client surfaces backed by the single
 
 ### 2.2 Layer 2: Communication and Gateway Layer
 Engineered with resilient, battle-tested networking architecture, this layer unifies multi-channel communication:
-- **142 Workspace and Channel Extensions (`extensions/*`):**
+- **143 Workspace and Channel Extensions (`extensions/*`):**
   - Modular channel connectors covering Slack, Discord, Telegram, WhatsApp Web, Matrix, Microsoft Teams, Signal, and email protocols.
   - Complete decoupling from core internals: extensions communicate exclusively through `coreblow/plugin-sdk/*`.
 - **Webhook Normalization and Routing (`src/channels/`, `src/routing/`):**
@@ -102,7 +102,7 @@ Engineered with resilient, battle-tested networking architecture, this layer uni
 
 ### 2.3 Layer 3: Cognition and Orchestration Layer
 Engineered with advanced sovereign agentic cognition, this layer drives autonomous reasoning:
-- **Autonomous ReAct Cognitive Loop (`src/agents/`, `src/agents/turn-engine/`):**
+- **Autonomous ReAct Cognitive Loop (`src/agents/`, `src/agents/pi-embedded-runner/`):**
   - Multi-turn Reasoning + Action loop operating with explicit step budgets, token tracking, and structured tool invocation.
   - Every tool definition is validated against rigid JSON schemas; model arguments undergo compile-time type verification before execution.
 - **Agent Control Protocol (ACP) and Parallel Subagents (`src/acp/`):**

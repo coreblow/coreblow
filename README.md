@@ -232,7 +232,7 @@ See [CONTRIBUTING.md](https://github.com/coreblow/coreblow/blob/main/CONTRIBUTIN
 
 Further reading:
 - [Architecture Blueprint](https://github.com/coreblow/coreblow/blob/main/docs/ARCHITECTURE.md)
-- [Ecosystem Contract Map](https://github.com/coreblow/coreblow/blob/main/docs/ECOSYSTEM_MAP.md)
+- [Single-Brain Architecture](https://github.com/coreblow/coreblow/blob/main/docs/SINGLE_BRAIN_ARCHITECTURE.md)
 - [Product Requirements](https://github.com/coreblow/coreblow/blob/main/docs/PRD.md)
 - [Releases & Upcoming Work](https://github.com/coreblow/coreblow/releases)
 - [Discussions](https://github.com/coreblow/coreblow/discussions)
