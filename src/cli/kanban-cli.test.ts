@@ -106,9 +106,9 @@ describe("Multi-Agent Kanban live wiring (Gateway RPC + scopes + CLI)", () => {
 
   it("executes coreblow kanban add, list, claim, and status --json", async () => {
     makeStateDir();
-    const logs: string[] = [];
-    vi.spyOn(defaultRuntime, "log").mockImplementation((msg?: unknown) => {
-      logs.push(String(msg ?? ""));
+    const jsonPayloads: unknown[] = [];
+    vi.spyOn(defaultRuntime, "writeJson").mockImplementation((value: unknown) => {
+      jsonPayloads.push(value);
     });
 
     const program = new Command();
@@ -137,15 +137,15 @@ describe("Multi-Agent Kanban live wiring (Gateway RPC + scopes + CLI)", () => {
     ]);
     await program.parseAsync(["node", "coreblow", "kanban", "status", "--json"]);
 
-    expect(logs).toHaveLength(4);
-    const listed = JSON.parse(logs[1]!) as { tasks: Array<{ id: string }> };
+    expect(jsonPayloads).toHaveLength(4);
+    const listed = jsonPayloads[1] as { tasks: Array<{ id: string }> };
     expect(listed.tasks.map((t) => t.id)).toEqual(["cli-1"]);
 
-    const claimed = JSON.parse(logs[2]!) as { claimed: boolean; claimLock: string };
+    const claimed = jsonPayloads[2] as { claimed: boolean; claimLock: string };
     expect(claimed.claimed).toBe(true);
     expect(claimed.claimLock).toContain("cli-worker:");
 
-    const summary = JSON.parse(logs[3]!) as {
+    const summary = jsonPayloads[3] as {
       journalMode: string;
       total: number;
       counts: Record<string, number>;
