@@ -99,7 +99,10 @@ import {
 import { buildSystemPromptParams } from "../../system-prompt-params.js";
 import { buildSystemPromptReport } from "../../system-prompt-report.js";
 import { sanitizeToolCallIdsForCloudCodeAssist } from "../../tool-call-id.js";
-import { applyToolSearchAssembly } from "../../tool-search/index.js";
+import {
+  applyToolSearchAssembly,
+  createToolSearchAuthorizer,
+} from "../../tool-search/index.js";
 import { resolveTranscriptPolicy } from "../../transcript-policy.js";
 import { DEFAULT_BOOTSTRAP_FILENAME } from "../../workspace.js";
 import { isRunnerAbortError } from "../abort.js";
@@ -478,12 +481,31 @@ export async function runEmbeddedAttempt(
       ...(bundleMcpRuntime?.tools ?? []),
       ...(bundleLspRuntime?.tools ?? []),
     ];
+    const authorizeToolCall = createToolSearchAuthorizer({
+      config: params.config,
+      sessionKey: params.sessionKey,
+      agentId: sessionAgentId,
+      provider: params.provider,
+      modelId: params.modelId,
+      groupId: params.groupId,
+      groupChannel: params.groupChannel,
+      groupSpace: params.groupSpace,
+      spawnedBy: params.spawnedBy,
+      messageProvider: params.messageProvider,
+      agentAccountId: params.agentAccountId,
+      senderId: params.senderId,
+      senderName: params.senderName,
+      senderUsername: params.senderUsername,
+      senderE164: params.senderE164,
+      availableToolNames: new Set(effectiveTools.map((tool) => tool.name)),
+    });
     const toolSearchAssembly = applyToolSearchAssembly({
       tools: effectiveTools,
       config: params.config,
       provider: params.provider,
       modelId: params.modelId,
       contextWindowTokens: params.model.contextWindow,
+      authorizeToolCall,
     });
     const modelVisibleTools = toolSearchAssembly.tools;
     const allowedToolNames = collectAllowedToolNames({

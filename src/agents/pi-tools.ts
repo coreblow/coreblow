@@ -1,3 +1,4 @@
+import path from "node:path";
 import { createCodingTools, createReadTool } from "@mariozechner/pi-coding-agent";
 import type { CoreBlowConfig } from "../config/config.js";
 import type { ReplyToMode } from "../config/types.base.js";
@@ -18,7 +19,10 @@ import {
   type ProcessToolDefaults,
 } from "./bash-tools.js";
 import { listChannelAgentTools } from "./channel-tools.js";
-import { createExecuteCodeTool } from "./code-execution/index.js";
+import {
+  createExecuteCodeTool,
+  createSandboxCodeExecutionRunner,
+} from "./code-execution/index.js";
 import { resolveImageSanitizationLimits } from "./image-sanitization.js";
 import type { ModelAuthMode } from "./model-auth.js";
 import { createCoreBlowTools } from "./coreblow-tools.js";
@@ -511,6 +515,11 @@ export function createCoreBlowCodingTools(options?: {
               backend: sandbox.backendId,
               dockerReadOnly: sandbox.docker?.readOnlyRoot,
             },
+            sandboxSpillDir: sandboxRoot ? path.join(sandboxRoot, ".coreblow-ptc-spill") : undefined,
+            runner: createSandboxCodeExecutionRunner({
+              workspaceDir: sandboxRoot,
+              backend: sandbox.backend,
+            }),
           }) as unknown as AnyAgentTool,
         ]
       : []),

@@ -9,6 +9,7 @@ import {
   CODE_EXECUTION_MAX_SPILL_BYTES,
   CODE_EXECUTION_MAX_STDOUT_BYTES,
   createExecuteCodeTool,
+  createSandboxCodeExecutionRunner,
   createScopedCodeExecutionRpcHandler,
   truncateHeadTailBytes,
   writeSandboxSpillFile,
@@ -128,5 +129,42 @@ describe("sandboxed programmatic execute_code tool", () => {
     await expect(tool.execute("t-1", { code: "sleep(10)", timeoutMs: 25 })).rejects.toThrow(
       "timed out after 25ms",
     );
+  });
+
+  it("executes a real multi-step script via sandbox runner, calling allowlisted tools and rejecting disallowed tools", async () => {
+    const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "coreblow-ptc-runner-"));
+    tempDirs.push(workDir);
+
+    const tool = createExecuteCodeTool({
+      getSessionTools: () => [
+        makeDummyTool("read"),
+        makeDummyTool("gateway"),
+        makeDummyTool("nodes"),
+        makeDummyTool("sessions_spawn"),
+      ],
+      sandbox: { sandboxEnabled: true, backend: "corebox" },
+      sandboxSpillDir: path.join(workDir, ".coreblow-ptc-spill"),
+      runner: createSandboxCodeExecutionRunner({ workspaceDir: workDir }),
+    });
+
+    const script = `
+      const r1 = await rpc.callTool("read", { path: "README.md" });
+      const blocked = [];
+      for (const name of ["gateway", "nodes", "sessions_spawn"]) {
+        try {
+          await rpc.callTool(name, {});
+        } catch (err) {
+          blocked.push(name + ":" + err.message);
+        }
+      }
+      return { r1: r1.content[0].text, blockedCount: blocked.length };
+    `;
+    const res = await tool.execute("ptc-real-1", { code: script, timeoutMs: 15_000 });
+    const details = res.details as { exitCode: number; toolCalls: number; stdout: string };
+    expect(details.exitCode).toBe(0);
+    expect(details.toolCalls).toBe(1);
+    const parsed = JSON.parse(details.stdout.trim()) as { r1: string; blockedCount: number };
+    expect(parsed.r1).toBe("read:ok");
+    expect(parsed.blockedCount).toBe(3);
   });
 });

@@ -817,4 +817,70 @@ describe("browser tool act stale target recovery", () => {
 
     expect(browserActionsMocks.browserAct).toHaveBeenCalledTimes(1);
   });
+
+  it("vault_fill fills both login identifier and password, fails closed on origin mismatch, and leaks zero raw secrets", async () => {
+    const fs = await import("node:fs");
+    const os = await import("node:os");
+    const path = await import("node:path");
+    const { addVaultEntry } = await import("../../../src/security/credential-vault.js");
+
+    const prevStateDir = process.env.COREBLOW_STATE_DIR;
+    const tempState = fs.mkdtempSync(path.join(os.tmpdir(), "coreblow-browser-vault-test-"));
+    process.env.COREBLOW_STATE_DIR = tempState;
+    try {
+      addVaultEntry({
+        id: "demo-login",
+        kind: "login",
+        label: "Demo Login",
+        identifier: "alice@example.com",
+        allowedOrigins: ["https://login.example.com"],
+        payload: { password: "SuperSecretVaultPassword!99" },
+      });
+
+      const tool = createBrowserTool();
+
+      // 1. Exact origin -> fills both identifier and password, zero secret in output
+      browserClientMocks.browserTabs.mockResolvedValueOnce([
+        { targetId: "t1", url: "https://login.example.com/signin" },
+      ]);
+      browserActionsMocks.browserAct.mockResolvedValueOnce({
+        ok: true,
+        filledFields: ['input[autocomplete="username"], input[type="email"], input[name*="user" i], input[name*="email" i], input[id*="user" i]', 'input[type="password"]'],
+      } as { ok: boolean });
+      const res = await tool.execute?.("v1", {
+        action: "vault_fill",
+        vaultEntryId: "demo-login",
+      });
+      const serialized = JSON.stringify(res);
+      expect(serialized).not.toContain("SuperSecretVaultPassword!99");
+      expect(res?.details).toMatchObject({
+        ok: true,
+        entryId: "demo-login",
+        origin: "https://login.example.com",
+      });
+      const actCall = (browserActionsMocks.browserAct.mock.calls.at(-1) as unknown[] | undefined)?.[1] as
+        | { fn?: string }
+        | undefined;
+      expect(actCall?.fn).toContain("alice@example.com");
+      expect(actCall?.fn).toContain(JSON.stringify('input[type="password"]'));
+
+      // 2. Origin mismatch -> fail-closed
+      browserClientMocks.browserTabs.mockResolvedValueOnce([
+        { targetId: "t1", url: "https://evil.example.com/signin" },
+      ]);
+      await expect(
+        tool.execute?.("v2", {
+          action: "vault_fill",
+          vaultEntryId: "demo-login",
+        }),
+      ).rejects.toThrow(/origin mismatch/i);
+    } finally {
+      if (prevStateDir === undefined) {
+        delete process.env.COREBLOW_STATE_DIR;
+      } else {
+        process.env.COREBLOW_STATE_DIR = prevStateDir;
+      }
+      fs.rmSync(tempState, { recursive: true, force: true });
+    }
+  });
 });
