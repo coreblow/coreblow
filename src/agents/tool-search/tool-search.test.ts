@@ -5,6 +5,7 @@ import {
   applyToolSearchAssembly,
   buildCompactToolListing,
   buildStatelessToolCatalog,
+  createToolSearchAuthorizer,
   estimateToolSchemaTokens,
 } from "./index.js";
 
@@ -146,5 +147,44 @@ describe("cache-preserving 3-bridge tool search", () => {
     const bare = buildCompactToolListing({ catalog, contextWindowTokens: 4_000, thresholdPct: 1 });
     expect(bare.tier).toBe("bare");
     expect(bare.text).toContain("40 deferred tools available");
+  });
+
+  it("blocks policy-denied deferred tools via createToolSearchAuthorizer while preserving immutable bridge tools", async () => {
+    const allowedExec = vi.fn(async () => ({
+      content: [{ type: "text" as const, text: "allowed" }],
+      details: { ok: true },
+    }));
+    const deniedExec = vi.fn();
+    const tools = [
+      makeHeavyTool("read"),
+      makeHeavyTool("custom_allowed", allowedExec),
+      makeHeavyTool("custom_denied", deniedExec),
+    ];
+
+    const authorizeToolCall = createToolSearchAuthorizer({
+      config: {
+        tools: { deny: ["custom_denied"] },
+      },
+      availableToolNames: new Set(tools.map((t) => t.name)),
+    });
+
+    const assembly = applyToolSearchAssembly({
+      tools,
+      config: { agents: { defaults: { toolSearch: { enabled: true } } } },
+      authorizeToolCall,
+    });
+
+    const toolCall = assembly.tools.find((t) => t.name === "tool_call")!;
+    await expect(
+      toolCall.execute("auth-1", { name: "custom_denied", arguments: {} }),
+    ).rejects.toThrow(/denied by active CoreBlow tool policy/i);
+    expect(deniedExec).not.toHaveBeenCalled();
+
+    const okRes = await toolCall.execute("auth-2", {
+      name: "custom_allowed",
+      arguments: { target: "a", action: "b" },
+    });
+    expect(allowedExec).toHaveBeenCalledTimes(1);
+    expect(okRes.details).toMatchObject({ ok: true });
   });
 });

@@ -4,6 +4,7 @@ export {
   type ToolSearchAssemblyResult,
   type ToolSearchRbacAuthorizer,
 } from "./bridge.js";
+export { createToolSearchAuthorizer } from "./authorizer.js";
 export {
   buildCompactToolListing,
   buildStatelessToolCatalog,

@@ -24,6 +24,7 @@ import {
   browserStart,
   browserStatus,
   browserStop,
+  browserTabs,
   buildBrowserVaultFillExpression,
   generateVaultTotp,
   getBrowserProfileCapabilities,
@@ -60,6 +61,7 @@ const browserToolDeps = {
   browserStart,
   browserStatus,
   browserStop,
+  browserTabs,
   imageResultFromFile,
   loadConfig,
   listNodes,
@@ -767,9 +769,11 @@ export function createBrowserTool(opts?: {
         case "vault_totp": {
           const entryId = readStringParam(params, "vaultEntryId", { required: true });
           const targetId = typeof params.targetId === "string" ? params.targetId.trim() : undefined;
-          const tabsResult = await executeTabsAction({ baseUrl, profile, proxyRequest });
-          const tabList = ((tabsResult.details as { tabs?: Array<{ targetId?: string; url?: string }> } | undefined)?.tabs ??
-            []);
+          const tabList: Array<{ targetId?: string; url?: string }> = proxyRequest
+            ? (((await proxyRequest({ method: "GET", path: "/tabs", profile })) as {
+                tabs?: Array<{ targetId?: string; url?: string }>;
+              })?.tabs ?? [])
+            : await browserTabs(baseUrl, { profile });
           const activeUrl =
             tabList.find((tab) => (targetId ? tab.targetId === targetId : true))?.url ?? "";
           if (!activeUrl) {
@@ -799,11 +803,44 @@ export function createBrowserTool(opts?: {
 
           const resolved = resolveVaultSecretForOrigin({ entryId, currentOrigin: activeUrl });
           const fields: Array<{ selector: string; value: string }> = [];
+          const identifier = resolved.entry.identifier?.trim();
+          if (identifier) {
+            fields.push({
+              selector:
+                customSelector && !resolved.payload.password
+                  ? customSelector
+                  : 'input[autocomplete="username"], input[type="email"], input[name*="user" i], input[name*="email" i], input[id*="user" i]',
+              value: identifier,
+            });
+          }
           if (resolved.payload.password) {
             fields.push({
               selector: customSelector || 'input[type="password"]',
               value: resolved.payload.password,
             });
+          }
+          const semanticPayloadSelectors: Array<[keyof typeof resolved.payload, string]> = [
+            ["cardNumber", 'input[autocomplete="cc-number"], input[name*="card" i], input[id*="card" i]'],
+            ["cardholderName", 'input[autocomplete="cc-name"], input[name*="cardholder" i]'],
+            ["expMonth", 'input[autocomplete="cc-exp-month"], input[name*="month" i]'],
+            ["expYear", 'input[autocomplete="cc-exp-year"], input[name*="year" i]'],
+            ["cvc", 'input[autocomplete="cc-csc"], input[name*="cvc" i], input[name*="cvv" i], input[name*="csc" i]'],
+            ["billingPostalCode", 'input[autocomplete="billing postal-code"], input[autocomplete="postal-code"], input[name*="zip" i], input[name*="postal" i]'],
+            ["addressLine1", 'input[autocomplete="address-line1"], input[autocomplete="street-address"], input[name*="address1" i], input[name*="street" i]'],
+            ["addressLine2", 'input[autocomplete="address-line2"], input[name*="address2" i], input[name*="apt" i]'],
+            ["city", 'input[autocomplete="address-level2"], input[name*="city" i]'],
+            ["state", 'input[autocomplete="address-level1"], input[name*="state" i], input[name*="region" i]'],
+            ["postalCode", 'input[autocomplete="postal-code"], input[name*="zip" i], input[name*="postal" i]'],
+            ["country", 'input[autocomplete="country-name"], input[autocomplete="country"], input[name*="country" i]'],
+          ];
+          for (const [key, defaultSelector] of semanticPayloadSelectors) {
+            const val = resolved.payload[key];
+            if (typeof val === "string" && val.length > 0) {
+              fields.push({
+                selector: customSelector || defaultSelector,
+                value: val,
+              });
+            }
           }
           if (fields.length === 0) {
             throw new Error(`Credential Vault entry "${entryId}" has no fillable field payload.`);

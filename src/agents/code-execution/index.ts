@@ -19,3 +19,4 @@ export {
   type SandboxEligibilityInput,
 } from "./sandbox-gate.js";
 export { createExecuteCodeTool, type CodeExecutionRunnerFn } from "./tool.js";
+export { createSandboxCodeExecutionRunner } from "./sandbox-runner.js";
