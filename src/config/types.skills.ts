@@ -37,11 +37,23 @@ export type SkillsLimitsConfig = {
   maxSkillFileBytes?: number;
 };
 
+export type SkillsCuratorConfig = {
+  /** Opt-in inactivity-triggered skill curation (disabled by default). */
+  enabled?: boolean;
+  /** Minimum hours between curator runs (default 168h / 7 days). */
+  intervalHours?: number;
+  /** Minimum hours of agent idle inactivity before curation triggers (default 2h). */
+  minIdleHours?: number;
+  staleAfterDays?: number;
+  archiveAfterDays?: number;
+};
+
 export type SkillsConfig = {
   /** Optional bundled-skill allowlist (only affects bundled skills). */
   allowBundled?: string[];
   load?: SkillsLoadConfig;
   install?: SkillsInstallConfig;
   limits?: SkillsLimitsConfig;
+  curator?: SkillsCuratorConfig;
   entries?: Record<string, SkillConfig>;
 };

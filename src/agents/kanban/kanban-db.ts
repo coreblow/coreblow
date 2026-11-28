@@ -3,7 +3,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { resolveStateDir } from "../../config/paths.js";
-import { configureSqliteWalMaintenance, type SqliteWalMaintenance } from "../../infra/sqlite-wal.js";
+import {
+  configureSqliteWalMaintenance,
+  type SqliteWalMaintenance,
+} from "../../infra/sqlite-wal.js";
 
 export type KanbanTaskStatus = "todo" | "in_progress" | "review" | "done" | "blocked";
 
@@ -118,7 +121,9 @@ export class KanbanBoardStore {
   }
 
   getJournalMode(): string {
-    const row = this.db.prepare("PRAGMA journal_mode;").get() as { journal_mode?: string } | undefined;
+    const row = this.db.prepare("PRAGMA journal_mode;").get() as
+      | { journal_mode?: string }
+      | undefined;
     return String(row?.journal_mode ?? "").toLowerCase();
   }
 
@@ -160,10 +165,11 @@ export class KanbanBoardStore {
    * Atomically claims a `todo` task using `BEGIN IMMEDIATE` + compare-and-swap on `claim_lock`.
    * Only one concurrent worker can win; losers observe `claimed: false`.
    */
-  claimTask(params: {
-    taskId: string;
-    workerId: string;
-  }): { claimed: boolean; claimLock?: string; task: KanbanTask | null } {
+  claimTask(params: { taskId: string; workerId: string }): {
+    claimed: boolean;
+    claimLock?: string;
+    task: KanbanTask | null;
+  } {
     const lockToken = `${params.workerId}:${crypto.randomBytes(6).toString("hex")}`;
     const now = new Date().toISOString();
     this.db.exec("BEGIN IMMEDIATE;");
@@ -207,11 +213,72 @@ export class KanbanBoardStore {
     }
   }
 
+  updateTask(params: {
+    taskId: string;
+    status?: KanbanTaskStatus;
+    title?: string;
+    description?: string;
+    assignee?: string | null;
+    claimLock?: string;
+  }): KanbanTask | null {
+    const existing = this.getTask(params.taskId);
+    if (!existing) {
+      return null;
+    }
+    if (
+      existing.claimLock &&
+      params.claimLock !== undefined &&
+      existing.claimLock !== params.claimLock
+    ) {
+      return null;
+    }
+    const nextStatus = params.status ?? existing.status;
+    const nextTitle = params.title !== undefined ? params.title.trim() : existing.title;
+    const nextDescription =
+      params.description !== undefined ? params.description.trim() : existing.description;
+    const nextAssignee = params.assignee !== undefined ? params.assignee : existing.assignee;
+    const nextClaimLock = nextStatus === "todo" ? null : existing.claimLock;
+    const now = new Date().toISOString();
+    this.db.exec("BEGIN IMMEDIATE;");
+    try {
+      const whereClause = params.claimLock ? "WHERE id = ? AND claim_lock = ?" : "WHERE id = ?";
+      const args = params.claimLock
+        ? [
+            nextStatus,
+            nextTitle,
+            nextDescription,
+            nextAssignee,
+            nextClaimLock,
+            now,
+            params.taskId,
+            params.claimLock,
+          ]
+        : [nextStatus, nextTitle, nextDescription, nextAssignee, nextClaimLock, now, params.taskId];
+      const result = this.db
+        .prepare(
+          `UPDATE kanban_tasks
+           SET status = ?, title = ?, description = ?, assignee = ?, claim_lock = ?, updated_at = ?
+           ${whereClause}`,
+        )
+        .run(...args);
+      this.db.exec("COMMIT;");
+      if (Number(result.changes) !== 1) {
+        return null;
+      }
+      return this.getTask(params.taskId);
+    } catch (err) {
+      this.db.exec("ROLLBACK;");
+      throw err;
+    }
+  }
+
   listTasks(status?: KanbanTaskStatus): KanbanTask[] {
     const rows = (
       status
         ? this.db
-            .prepare("SELECT * FROM kanban_tasks WHERE board_slug = ? AND status = ? ORDER BY created_at ASC")
+            .prepare(
+              "SELECT * FROM kanban_tasks WHERE board_slug = ? AND status = ? ORDER BY created_at ASC",
+            )
             .all(this.boardSlug, status)
         : this.db
             .prepare("SELECT * FROM kanban_tasks WHERE board_slug = ? ORDER BY created_at ASC")

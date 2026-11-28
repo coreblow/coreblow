@@ -12,9 +12,13 @@ import {
   resolveDefaultAgentId,
 } from "../agents/agent-scope.js";
 import { appendCronStyleCurrentTimeLine } from "../agents/current-time.js";
-import { resolveResponsePrefixTemplate } from "../auto-reply/reply/response-prefix-template.js";
+import { resolveEmbeddedSessionLane } from "../agents/pi-embedded-runner/lanes.js";
 import { DEFAULT_HEARTBEAT_FILENAME } from "../agents/workspace.js";
 import { resolveHeartbeatReplyPayload } from "../auto-reply/heartbeat-reply-payload.js";
+import {
+  getHeartbeatToolNotificationText,
+  resolveHeartbeatToolResponseFromReplyResult,
+} from "../auto-reply/heartbeat-tool-response.js";
 import {
   DEFAULT_HEARTBEAT_ACK_MAX_CHARS,
   isHeartbeatContentEffectivelyEmpty,
@@ -22,31 +26,28 @@ import {
   resolveHeartbeatPrompt as resolveHeartbeatPromptText,
   stripHeartbeatToken,
 } from "../auto-reply/heartbeat.js";
-import {
-  getHeartbeatToolNotificationText,
-  resolveHeartbeatToolResponseFromReplyResult,
-} from "../auto-reply/heartbeat-tool-response.js";
 import { getReplyFromConfig as getReplyFromConfigDefault } from "../auto-reply/reply.js";
 import {
   HEARTBEAT_EXTERNAL_RUN_FAILURE_TEXT,
   replaceGenericExternalRunFailureText,
 } from "../auto-reply/reply/agent-runner-failure-copy.js";
+import { resolveResponsePrefixTemplate } from "../auto-reply/reply/response-prefix-template.js";
 import { HEARTBEAT_TOKEN } from "../auto-reply/tokens.js";
 import {
   isReplyPayloadMarkedForSourceSuppressionDelivery,
   type ReplyPayload,
 } from "../auto-reply/types.js";
-import { createReplyPrefixContext } from "../channels/reply-prefix.js";
 import { getChannelPlugin } from "../channels/plugins/index.js";
 import type { ChannelHeartbeatDeps } from "../channels/plugins/types.js";
-import type { CoreBlowConfig } from "../config/config.js";
-import { loadConfig } from "../config/config.js";
+import { createReplyPrefixContext } from "../channels/reply-prefix.js";
 import {
   listDueCommitmentsForSession,
   markCommitmentsAttempted,
   markCommitmentsStatus,
 } from "../commitments/store.js";
 import type { CommitmentRecord } from "../commitments/types.js";
+import type { CoreBlowConfig } from "../config/config.js";
+import { loadConfig } from "../config/config.js";
 import {
   canonicalizeMainSessionAlias,
   loadSessionStore,
@@ -67,7 +68,6 @@ import {
   type CommandLaneSnapshot,
 } from "../process/command-queue.js";
 import { CommandLane } from "../process/lanes.js";
-import { resolveEmbeddedSessionLane } from "../agents/pi-embedded-runner/lanes.js";
 import {
   isSubagentSessionKey,
   normalizeAgentId,
@@ -75,16 +75,12 @@ import {
   toAgentStoreSessionKey,
 } from "../routing/session-key.js";
 import { defaultRuntime, type RuntimeEnv } from "../runtime.js";
-import { MAX_SAFE_TIMEOUT_DELAY_MS, resolveSafeTimeoutDelayMs } from "../utils/timer-delay.js";
 import { escapeRegExp } from "../utils.js";
+import { MAX_SAFE_TIMEOUT_DELAY_MS, resolveSafeTimeoutDelayMs } from "../utils/timer-delay.js";
 import { loadOrCreateDeviceIdentity } from "./device-identity.js";
 import { formatErrorMessage, hasErrnoCode } from "./errors.js";
 import { isWithinActiveHours, resolveActiveHoursTimezone } from "./heartbeat-active-hours.js";
-import {
-  recordRunStart,
-  shouldDeferWake,
-  type DeferDecision,
-} from "./heartbeat-cooldown.js";
+import { recordRunStart, shouldDeferWake, type DeferDecision } from "./heartbeat-cooldown.js";
 import {
   buildExecEventPrompt,
   buildCronEventPrompt,
@@ -112,8 +108,8 @@ import {
   resolveDueHeartbeatTasks,
   type HeartbeatTask,
 } from "./heartbeat-tasks.js";
-import { resolveHeartbeatVisibility } from "./heartbeat-visibility.js";
 import { createHeartbeatTypingCallbacks } from "./heartbeat-typing.js";
+import { resolveHeartbeatVisibility } from "./heartbeat-visibility.js";
 import {
   areHeartbeatsEnabled,
   type HeartbeatRunResult,
@@ -709,7 +705,9 @@ function selectCommitmentDeliveryBatch(commitments: CommitmentRecord[]): Commitm
   return commitments.filter((commitment) => buildCommitmentDeliveryKey(commitment) === key);
 }
 
-function buildCommitmentHeartbeatPrompt(params: { commitments: CommitmentRecord[] }): string | null {
+function buildCommitmentHeartbeatPrompt(params: {
+  commitments: CommitmentRecord[];
+}): string | null {
   const commitments = params.commitments;
   if (commitments.length === 0) {
     return null;
@@ -942,6 +940,24 @@ function resolveHeartbeatRunPrompt(params: {
   };
 }
 
+export async function maybeRunIdleSkillCurator(params: {
+  cfg: CoreBlowConfig;
+  lastAgentActivityAtMs: number;
+  nowMs?: number;
+  env?: NodeJS.ProcessEnv;
+}) {
+  if (params.cfg.skills?.curator?.enabled !== true) {
+    return null;
+  }
+  const { runConfiguredSkillCurator } = await import("../agents/skills/curator.js");
+  return await runConfiguredSkillCurator({
+    cfg: params.cfg,
+    lastAgentActivityAtMs: params.lastAgentActivityAtMs,
+    nowMs: params.nowMs,
+    env: params.env,
+  });
+}
+
 export async function runHeartbeatOnce(opts: {
   cfg?: CoreBlowConfig;
   agentId?: string;
@@ -1161,22 +1177,32 @@ export async function runHeartbeatOnce(opts: {
   );
   const workspaceDir = resolveAgentWorkspaceDir(cfg, agentId);
   const usesHeartbeatResponseTool = shouldUseHeartbeatResponseToolPrompt({ cfg, entry });
-  const { prompt, hasExecCompletion, hasCronEvents, hasDueCommitments } =
-    resolveHeartbeatRunPrompt({
-    cfg,
-    heartbeat: usesHeartbeatResponseTool
-      ? { ...heartbeat, prompt: resolveHeartbeatResponseToolPrompt(cfg, heartbeat) }
-      : heartbeat,
-    preflight,
-    canRelayToUser,
-    workspaceDir,
-    dueTasks: dueHeartbeatTasks,
-    useHeartbeatResponseTool: usesHeartbeatResponseTool,
-  });
+  const { prompt, hasExecCompletion, hasCronEvents, hasDueCommitments } = resolveHeartbeatRunPrompt(
+    {
+      cfg,
+      heartbeat: usesHeartbeatResponseTool
+        ? { ...heartbeat, prompt: resolveHeartbeatResponseToolPrompt(cfg, heartbeat) }
+        : heartbeat,
+      preflight,
+      canRelayToUser,
+      workspaceDir,
+      dueTasks: dueHeartbeatTasks,
+      useHeartbeatResponseTool: usesHeartbeatResponseTool,
+    },
+  );
   const dueCommitmentIds = hasDueCommitments
     ? preflight.dueCommitments.map((commitment) => commitment.id)
     : [];
   if (prompt === null) {
+    try {
+      await maybeRunIdleSkillCurator({
+        cfg,
+        lastAgentActivityAtMs: entry?.updatedAt ?? 0,
+        nowMs: startedAt,
+      });
+    } catch {
+      // Best-effort idle skill curation; never block heartbeat ticks.
+    }
     emitHeartbeatEvent({
       status: "skipped",
       reason: "no-tasks-due",
@@ -1643,6 +1669,15 @@ export async function runHeartbeatOnce(opts: {
     log.error(`heartbeat failed: ${reason}`, { error: reason });
     return { status: "failed", reason };
   } finally {
+    try {
+      await maybeRunIdleSkillCurator({
+        cfg,
+        lastAgentActivityAtMs: entry?.updatedAt ?? startedAt,
+        nowMs: Date.now(),
+      });
+    } catch {
+      // Best-effort idle skill curation; never throw out of heartbeat cleanup.
+    }
     heartbeatTyping?.onCleanup?.();
   }
 }
@@ -2017,7 +2052,6 @@ export function startHeartbeatRunner(opts: {
 // ---------------------------------------------------------------------------
 
 import type { GatewayService, ServiceHealth } from "../gateway/service-registry.js";
-
 /**
  * Tier-2 GatewayService wrapping the heartbeat runner with lifecycle management.
  * Delegates to startHeartbeatRunner for actual timer/scheduling logic.

@@ -936,6 +936,16 @@ export const CoreBlowSchema = z
           })
           .strict()
           .optional(),
+        curator: z
+          .object({
+            enabled: z.boolean().optional(),
+            intervalHours: z.number().min(0).optional(),
+            minIdleHours: z.number().min(0).optional(),
+            staleAfterDays: z.number().min(0).optional(),
+            archiveAfterDays: z.number().min(0).optional(),
+          })
+          .strict()
+          .optional(),
         entries: z.record(z.string(), SkillEntrySchema).optional(),
       })
       .strict()

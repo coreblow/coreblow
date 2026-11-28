@@ -106,6 +106,7 @@ const METHOD_SCOPE_GROUPS: Record<OperatorScope, readonly string[]> = {
     "goals.get",
     "goals.draft",
     "goals.command",
+    "kanban.list",
   ],
   [WRITE_SCOPE]: [
     "send",
@@ -133,6 +134,10 @@ const METHOD_SCOPE_GROUPS: Record<OperatorScope, readonly string[]> = {
     "goals.set",
     "goals.wait",
     "goals.cancel",
+    "kanban.create",
+    "kanban.claim",
+    "kanban.update",
+    "kanban.complete",
   ],
   [TALK_SECRETS_SCOPE]: [],
   [ADMIN_SCOPE]: [

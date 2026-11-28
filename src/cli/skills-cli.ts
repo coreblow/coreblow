@@ -206,6 +206,47 @@ export function registerSkillsCli(program: Command) {
       await runSkillsAction((report) => formatSkillsCheck(report, opts), opts);
     });
 
+  skills
+    .command("curate")
+    .description("Run or preview inactivity-based lifecycle curation for agent-generated skills")
+    .option("--dry-run", "Preview transitions without persisting changes", false)
+    .option("--force", "Bypass opt-in/interval/idle guards for on-demand inspection", false)
+    .option("--json", "Output as JSON", false)
+    .action(async (opts: { dryRun?: boolean; force?: boolean; json?: boolean }) => {
+      try {
+        const [{ loadConfig }, { runConfiguredSkillCurator }] = await Promise.all([
+          import("../config/config.js"),
+          import("../agents/skills/curator.js"),
+        ]);
+        const cfg = loadConfig();
+        const result = await runConfiguredSkillCurator({
+          cfg,
+          dryRun: opts.dryRun === true,
+          force: opts.force === true,
+        });
+        if (opts.json) {
+          defaultRuntime.log(JSON.stringify(result, null, 2));
+          return;
+        }
+        if (!result.ran) {
+          defaultRuntime.log(
+            `Skill curator skipped (${result.skippedReason ?? "unknown"}; enabled=${String(result.enabled)}, dryRun=${String(result.dryRun)}, managedSkills=${result.managedSkillsCount}).`,
+          );
+          return;
+        }
+        defaultRuntime.log(
+          [
+            `Skill curator ${result.dryRun ? "preview" : "complete"} (${result.managedSkillsCount} managed skills inspected).`,
+            `Transitioned to stale: ${result.transitionedToStale.length ? result.transitionedToStale.join(", ") : "none"}`,
+            `Transitioned to archived: ${result.transitionedToArchived.length ? result.transitionedToArchived.join(", ") : "none"}`,
+          ].join("\n"),
+        );
+      } catch (err) {
+        defaultRuntime.error(String(err));
+        defaultRuntime.exit(1);
+      }
+    });
+
   // Default action (no subcommand) - show list
   skills.action(async () => {
     await runSkillsAction((report) => formatSkillsList(report, {}));

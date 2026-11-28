@@ -1,6 +1,6 @@
 import type { Command } from "commander";
-import { getCommandPathWithRootOptions } from "../argv.js";
 import { resolveCliArgvInvocation } from "../argv-invocation.js";
+import { getCommandPathWithRootOptions } from "../argv.js";
 import { resolveCliCommandPathPolicy } from "../command-path-policy.js";
 import {
   shouldEagerRegisterSubcommands,
@@ -255,6 +255,11 @@ const entrySpecs: readonly CommandGroupDescriptorSpec<SubCliRegistrar>[] = [
       commandNames: ["update"],
       loadModule: () => import("../update-cli.js"),
       exportName: "registerUpdateCli",
+    },
+    {
+      commandNames: ["kanban"],
+      loadModule: () => import("../kanban-cli.js"),
+      exportName: "registerKanbanCli",
     },
   ]),
 ];

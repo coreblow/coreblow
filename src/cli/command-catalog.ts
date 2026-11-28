@@ -377,9 +377,15 @@ export const cliCommandCatalog: readonly CliCommandCatalogEntry[] = [
   },
   { commandPath: ["skills"], exact: true, policy: { networkProxy: "bypass" } },
   { commandPath: ["skills", "check"], exact: true, policy: { networkProxy: "bypass" } },
+  {
+    commandPath: ["skills", "curate"],
+    exact: true,
+    policy: { loadPlugins: "never", networkProxy: "bypass" },
+  },
   { commandPath: ["skills", "info"], exact: true, policy: { networkProxy: "bypass" } },
   { commandPath: ["skills", "install"], exact: true },
   { commandPath: ["skills", "list"], exact: true, policy: { networkProxy: "bypass" } },
   { commandPath: ["skills", "search"], exact: true },
   { commandPath: ["skills", "update"], exact: true },
+  { commandPath: ["kanban"], policy: { loadPlugins: "never", networkProxy: "bypass" } },
 ];

@@ -1,5 +1,5 @@
-import { withPluginRuntimeGatewayRequestScope } from "../plugins/runtime/gateway-request-scope.js";
 import { getActivePluginRegistry } from "../plugins/runtime.js";
+import { withPluginRuntimeGatewayRequestScope } from "../plugins/runtime/gateway-request-scope.js";
 import { formatControlPlaneActor, resolveControlPlaneActor } from "./control-plane-audit.js";
 import { consumeControlPlaneWriteBudget } from "./control-plane-rate-limit.js";
 import { ADMIN_SCOPE, authorizeOperatorScopesForMethod } from "./method-scopes.js";
@@ -16,6 +16,7 @@ import {
   gatewayStartupUnavailableDetails,
   GATEWAY_STARTUP_RETRY_AFTER_MS,
 } from "./protocol/startup-unavailable.js";
+import { authorizeGatewayRbacMethod } from "./rbac-runtime.js";
 import { isRoleAuthorizedForMethod, parseGatewayRole } from "./role-policy.js";
 import { agentHandlers } from "./server-methods/agent.js";
 import { agentsHandlers } from "./server-methods/agents.js";
@@ -29,6 +30,7 @@ import { doctorHandlers } from "./server-methods/doctor.js";
 import { execApprovalsHandlers } from "./server-methods/exec-approvals.js";
 import { goalsHandlers } from "./server-methods/goals.js";
 import { healthHandlers } from "./server-methods/health.js";
+import { kanbanHandlers } from "./server-methods/kanban.js";
 import { logsHandlers } from "./server-methods/logs.js";
 import { modelsHandlers } from "./server-methods/models.js";
 import { nodePendingHandlers } from "./server-methods/nodes-pending.js";
@@ -51,7 +53,6 @@ import { updateHandlers } from "./server-methods/update.js";
 import { usageHandlers } from "./server-methods/usage.js";
 import { voicewakeHandlers } from "./server-methods/voicewake.js";
 import { webHandlers } from "./server-methods/web.js";
-import { authorizeGatewayRbacMethod } from "./rbac-runtime.js";
 import { wizardHandlers } from "./server-methods/wizard.js";
 
 export function authorizeGatewayMethod(method: string, client: GatewayRequestOptions["client"]) {
@@ -94,6 +95,7 @@ export const coreGatewayHandlers: GatewayRequestHandlers = {
   ...doctorHandlers,
   ...execApprovalsHandlers,
   ...goalsHandlers,
+  ...kanbanHandlers,
   ...webHandlers,
   ...modelsHandlers,
   ...configHandlers,
