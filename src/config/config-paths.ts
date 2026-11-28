@@ -82,7 +82,7 @@ export function getConfigValueAtPath(root: PathNode, path: string[]): unknown {
 }
 
 
-// Stub functions — used by config-io.ts, dashboard/serve.ts
+// Stub functions — used by config-io.ts
 export function getConfigPaths(): { candidates: string[]; xdg: string; home: string } {
   return { candidates: [], xdg: '', home: process.env.HOME ?? '' };
 }
