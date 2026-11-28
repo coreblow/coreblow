@@ -4,6 +4,15 @@ import { i18n, I18nController, isSupportedLocale, SUPPORTED_LOCALES, t } from ".
 import type { CoreBlowApp } from "../app.ts";
 import { renderIcon, type IconName } from "../icons.ts";
 
+type GoalContractSummary = {
+  id: string;
+  sessionId: string;
+  objective: string;
+  status: string;
+  iterationCount?: number;
+  maxIterations?: number;
+};
+
 @customElement("coreblow-overview-view")
 export class OverviewView extends LitElement {
   private i18nController = new I18nController(this);
@@ -13,6 +22,10 @@ export class OverviewView extends LitElement {
   @state() private estopReason = "";
   @state() private gatewayUrlInput = "";
   @state() private gatewayTokenInput = "";
+  @state() private goalContracts: GoalContractSummary[] = [];
+  @state() private goalObjectiveInput = "";
+  @state() private goalsLoading = false;
+  @state() private goalsLoaded = false;
 
   createRenderRoot() {
     return this;
@@ -23,6 +36,13 @@ export class OverviewView extends LitElement {
     this.gatewayUrlInput = this.app?.settings?.gatewayUrl ?? "";
     this.gatewayTokenInput = this.app?.settings?.token ?? "";
     void this.loadEstopStatus();
+    void this.loadGoals();
+  }
+
+  updated() {
+    if (!this.goalsLoaded && !this.goalsLoading && this.app?.gateway?.getClient()?.connected) {
+      void this.loadGoals();
+    }
   }
 
   private handleGatewayConnect(e: Event) {
@@ -36,6 +56,54 @@ export class OverviewView extends LitElement {
     });
     this.app.gateway.reconnect();
     void this.loadEstopStatus();
+    this.goalsLoaded = false;
+    void this.loadGoals();
+  }
+
+  private async loadGoals() {
+    const client = this.app?.gateway?.getClient();
+    if (!client?.connected) return;
+    this.goalsLoading = true;
+    try {
+      const res = await client.request<{ contracts?: GoalContractSummary[] }>("goals.list", {});
+      this.goalContracts = Array.isArray(res?.contracts) ? res.contracts : [];
+      this.goalsLoaded = true;
+    } catch {
+      // Gracefully degrade if gateway offline or unauthorized
+    } finally {
+      this.goalsLoading = false;
+    }
+  }
+
+  private async handleSetGoal(e: Event) {
+    e.preventDefault();
+    const objective = this.goalObjectiveInput.trim();
+    const client = this.app?.gateway?.getClient();
+    if (!objective || !client?.connected) return;
+    this.goalsLoading = true;
+    try {
+      await client.request("goals.set", { sessionId: "main", objective });
+      this.goalObjectiveInput = "";
+      await this.loadGoals();
+    } catch {
+      // Ignore transient RPC errors
+    } finally {
+      this.goalsLoading = false;
+    }
+  }
+
+  private async handleCancelGoal(id: string) {
+    const client = this.app?.gateway?.getClient();
+    if (!client?.connected) return;
+    this.goalsLoading = true;
+    try {
+      await client.request("goals.cancel", { id });
+      await this.loadGoals();
+    } catch {
+      // Ignore transient RPC errors
+    } finally {
+      this.goalsLoading = false;
+    }
   }
 
   private getGatewayHttpUrl(): string {
@@ -412,6 +480,87 @@ export class OverviewView extends LitElement {
               </button>
             </div>
           </div>
+        </div>
+
+        <!-- Goal Contracts (/goal) -->
+        <div class="card" data-testid="goals-panel">
+          <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 12px;">
+            <h2 class="card-title" style="flex: 1; display: flex; align-items: center; gap: 8px; margin: 0;">
+              ${renderIcon("zap", "16px", "color: var(--accent);")}
+              <span>Goal Contracts (/goal)</span>
+            </h2>
+            <button
+              class="btn btn-secondary btn-sm"
+              type="button"
+              ?disabled=${this.goalsLoading}
+              @click=${() => void this.loadGoals()}
+            >
+              ${this.goalsLoading ? "Syncing..." : "Refresh"}
+            </button>
+          </div>
+          <form
+            @submit=${(e: Event) => void this.handleSetGoal(e)}
+            style="display: flex; gap: 8px; margin-bottom: 12px;"
+          >
+            <input
+              class="input"
+              type="text"
+              data-testid="goal-objective-input"
+              placeholder="Set persistent /goal objective for main session..."
+              .value=${this.goalObjectiveInput}
+              @input=${(e: Event) => {
+                this.goalObjectiveInput = (e.target as HTMLInputElement).value;
+              }}
+              style="flex: 1;"
+            />
+            <button
+              class="btn btn-primary btn-sm"
+              type="submit"
+              data-testid="goal-set-btn"
+              ?disabled=${this.goalsLoading || !this.goalObjectiveInput.trim()}
+            >
+              Set /goal
+            </button>
+          </form>
+          ${this.goalContracts.length === 0
+            ? html`<div
+                style="padding: 16px; text-align: center; color: var(--muted); font-size: 12px; background: var(--bg-elevated); border-radius: var(--radius-sm);"
+              >
+                No goal contracts recorded.
+              </div>`
+            : html`<div style="display: flex; flex-direction: column; gap: 8px;">
+                ${this.goalContracts.slice(0, 6).map(
+                  (goal) => html`
+                    <div
+                      data-testid="goal-row"
+                      style="display: flex; align-items: center; gap: 10px; padding: 10px 12px; background: var(--bg-elevated); border-radius: var(--radius-sm); font-size: 12px;"
+                    >
+                      <span
+                        style="font-family: var(--mono); font-size: 11px; color: var(--muted); flex-shrink: 0;"
+                        >${goal.sessionId}</span
+                      >
+                      <span style="flex: 1; color: var(--foreground); font-weight: 500;"
+                        >${goal.objective}</span
+                      >
+                      <span
+                        style="font-size: 11px; padding: 2px 8px; border-radius: 999px; background: var(--accent-subtle); color: var(--accent); text-transform: uppercase;"
+                        >${goal.status}</span
+                      >
+                      ${goal.status === "active" || goal.status === "waiting"
+                        ? html`<button
+                            class="btn btn-secondary btn-sm"
+                            type="button"
+                            data-testid="goal-cancel-btn"
+                            ?disabled=${this.goalsLoading}
+                            @click=${() => void this.handleCancelGoal(goal.id)}
+                          >
+                            Cancel
+                          </button>`
+                        : ""}
+                    </div>
+                  `,
+                )}
+              </div>`}
         </div>
 
         <!-- Event Log -->
