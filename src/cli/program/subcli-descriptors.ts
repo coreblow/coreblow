@@ -69,7 +69,10 @@ export const SUB_CLI_DESCRIPTORS = [
   },
   {
     name: "chat",
-    description: commandDescription("chat", "Start interactive chat session (or pass --go for Go companion)"),
+    description: commandDescription(
+      "chat",
+      "Start interactive chat session (or pass --go for Go companion)",
+    ),
     hasSubcommands: false,
   },
   {
@@ -79,7 +82,10 @@ export const SUB_CLI_DESCRIPTORS = [
   },
   {
     name: "dns",
-    description: commandDescription("dns", "DNS helpers for wide-area discovery (Tailscale + CoreDNS)"),
+    description: commandDescription(
+      "dns",
+      "DNS helpers for wide-area discovery (Tailscale + CoreDNS)",
+    ),
     hasSubcommands: true,
   },
   {
@@ -160,18 +166,12 @@ export const SUB_CLI_DESCRIPTORS = [
   },
   {
     name: "desktop",
-    description: commandDescription(
-      "desktop",
-      "Launch the CoreBlow Studio desktop application",
-    ),
+    description: commandDescription("desktop", "Launch the CoreBlow Studio desktop application"),
     hasSubcommands: false,
   },
   {
     name: "auth",
-    description: commandDescription(
-      "auth",
-      "Manage API key authentication and credential pool",
-    ),
+    description: commandDescription("auth", "Manage API key authentication and credential pool"),
     hasSubcommands: true,
   },
   {
@@ -179,6 +179,14 @@ export const SUB_CLI_DESCRIPTORS = [
     description: commandDescription(
       "bots",
       "Manage 24/7 bot messaging channels and loop protection",
+    ),
+    hasSubcommands: true,
+  },
+  {
+    name: "kanban",
+    description: commandDescription(
+      "kanban",
+      "Manage multi-agent SQLite WAL Kanban boards and tasks",
     ),
     hasSubcommands: true,
   },
