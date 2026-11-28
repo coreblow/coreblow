@@ -190,6 +190,43 @@ export const SUB_CLI_DESCRIPTORS = [
     ),
     hasSubcommands: true,
   },
+  {
+    name: "commitments",
+    description: commandDescription(
+      "commitments",
+      "List and dismiss tracked autonomous agent commitments",
+    ),
+    hasSubcommands: true,
+  },
+  {
+    name: "flows",
+    description: commandDescription("flows", "Inspect and manage CoreFlow task workflows"),
+    hasSubcommands: true,
+  },
+  {
+    name: "export-trajectory",
+    description: commandDescription(
+      "export-trajectory",
+      "Export a signed session execution trajectory bundle",
+    ),
+    hasSubcommands: false,
+  },
+  {
+    name: "pause",
+    description: commandDescription(
+      "pause",
+      "Trigger global Emergency Stop to pause autonomous agent execution",
+    ),
+    hasSubcommands: false,
+  },
+  {
+    name: "resume",
+    description: commandDescription(
+      "resume",
+      "Clear Emergency Stop and resume autonomous agent execution",
+    ),
+    hasSubcommands: false,
+  },
 ] as const satisfies ReadonlyArray<SubCliDescriptor>;
 
 export function getSubCliEntries(): ReadonlyArray<SubCliDescriptor> {

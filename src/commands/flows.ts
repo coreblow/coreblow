@@ -1,7 +1,7 @@
 import { formatCliCommand } from "../cli/command-format.js";
 import { getRuntimeConfig } from "../config/config.js";
 import { info } from "../globals.js";
-import type { RuntimeEnv } from "../runtime.js";
+import { type RuntimeEnv, writeRuntimeJson } from "../runtime.js";
 import { normalizeOptionalString } from "../shared/string-coerce.js";
 import { listTasksForFlowId } from "../tasks/runtime-internal.js";
 import { cancelFlowById, getFlowTaskSummary } from "../tasks/task-executor.js";
@@ -154,21 +154,15 @@ export async function flowsListCommand(
   });
 
   if (opts.json) {
-    runtime.log(
-      JSON.stringify(
-        {
-          count: flows.length,
-          status: statusFilter ?? null,
-          flows: flows.map((flow) => ({
-            ...flow,
-            tasks: listTasksForFlowId(flow.flowId),
-            taskSummary: getFlowTaskSummary(flow.flowId),
-          })),
-        },
-        null,
-        2,
-      ),
-    );
+    writeRuntimeJson(runtime, {
+      count: flows.length,
+      status: statusFilter ?? null,
+      flows: flows.map((flow) => ({
+        ...flow,
+        tasks: listTasksForFlowId(flow.flowId),
+        taskSummary: getFlowTaskSummary(flow.flowId),
+      })),
+    });
     return;
   }
 
@@ -204,17 +198,11 @@ export async function flowsShowCommand(
   const stateSummary = summarizeFlowState(flow);
 
   if (opts.json) {
-    runtime.log(
-      JSON.stringify(
-        {
-          ...flow,
-          tasks,
-          taskSummary,
-        },
-        null,
-        2,
-      ),
-    );
+    writeRuntimeJson(runtime, {
+      ...flow,
+      tasks,
+      taskSummary,
+    });
     return;
   }
 
@@ -249,7 +237,10 @@ export async function flowsShowCommand(
   }
 }
 
-export async function flowsCancelCommand(opts: { lookup: string }, runtime: RuntimeEnv) {
+export async function flowsCancelCommand(
+  opts: { json?: boolean; lookup: string },
+  runtime: RuntimeEnv,
+) {
   const flow = resolveTaskFlowForLookupToken(opts.lookup);
   if (!flow) {
     runtime.error(formatFlowLookupMiss(opts.lookup));
@@ -271,5 +262,14 @@ export async function flowsCancelCommand(opts: { lookup: string }, runtime: Runt
     return;
   }
   const updated = getTaskFlowById(flow.flowId) ?? result.flow ?? flow;
+  if (opts.json) {
+    writeRuntimeJson(runtime, {
+      cancelled: true,
+      flowId: updated.flowId,
+      syncMode: updated.syncMode,
+      status: updated.status,
+    });
+    return;
+  }
   runtime.log(`Cancelled ${updated.flowId} (${updated.syncMode}) with status ${updated.status}.`);
 }
