@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ETLPipeline } from './etl-pipeline.js';
 
 describe('ETLPipeline', () => {
@@ -6,6 +6,10 @@ describe('ETLPipeline', () => {
 
     beforeEach(() => {
         etl = new ETLPipeline();
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
     });
 
     describe('create', () => {
@@ -75,11 +79,14 @@ describe('ETLPipeline', () => {
         });
 
         it('tracks totalDurationMs', async () => {
+            vi.useFakeTimers();
             const id = etl.create('timed', [
                 { name: 'slow', handler: async (d) => { await new Promise(r => setTimeout(r, 10)); return d; } },
             ]);
-            const result = await etl.run(id, [1]);
-            expect(result.totalDurationMs).toBeGreaterThanOrEqual(0);
+            const runPromise = etl.run(id, [1]);
+            await vi.advanceTimersByTimeAsync(10);
+            const result = await runPromise;
+            expect(result.totalDurationMs).toBeGreaterThanOrEqual(10);
         });
     });
 
