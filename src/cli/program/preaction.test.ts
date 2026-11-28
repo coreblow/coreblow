@@ -180,6 +180,12 @@ describe("registerPreActionHooks", () => {
       .command("validate")
       .option("--json")
       .action(() => {});
+    program
+      .command("gateway")
+      .command("call")
+      .argument("<method>")
+      .option("--json")
+      .action(() => {});
     config.command("schema").action(() => {});
     registerPreActionHooks(program, "9.9.9-test");
     return program;
@@ -474,6 +480,18 @@ describe("registerPreActionHooks", () => {
     expect(ensurePluginRegistryLoadedMock).toHaveBeenCalled();
     expect(stderrDuringPluginLoad).toBe(false);
     expect(loggingState.forceConsoleToStderr).toBe(false);
+  });
+
+  it("suppresses CLI version banner on gateway call --json without COREBLOW_HIDE_BANNER", async () => {
+    delete process.env.COREBLOW_HIDE_BANNER;
+
+    await runPreAction({
+      parseArgv: ["gateway", "call", "health", "--json"],
+      processArgv: ["node", "coreblow", "gateway", "call", "health", "--json"],
+    });
+
+    expect(emitCliBannerMock).not.toHaveBeenCalled();
+    expect(routeLogsToStderrMock).toHaveBeenCalledOnce();
   });
 
   beforeAll(() => {

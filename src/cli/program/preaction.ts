@@ -139,6 +139,7 @@ export function registerPreActionHooks(program: Command, programVersion: string)
     }
     const hideBanner =
       isTruthyEnvValue(process.env.COREBLOW_HIDE_BANNER) ||
+      jsonOutputMode ||
       commandPath[0] === "update" ||
       commandPath[0] === "completion" ||
       (commandPath[0] === "plugins" && commandPath[1] === "update");

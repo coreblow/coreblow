@@ -138,4 +138,23 @@ describe("agentCliCommand", () => {
       expect(runtime.log).toHaveBeenCalledWith("local");
     });
   });
+
+  it("writes --json output via writeJson to stdout instead of runtime.log", async () => {
+    await withTempStore(async () => {
+      mockGatewaySuccessReply("json-reply");
+      const jsonRuntime = {
+        log: vi.fn(),
+        error: vi.fn(),
+        exit: vi.fn(),
+        writeStdout: vi.fn(),
+        writeJson: vi.fn(),
+      };
+
+      await agentCliCommand({ message: "hi", to: "+1555", json: true }, jsonRuntime);
+
+      expect(jsonRuntime.log).not.toHaveBeenCalled();
+      expect(jsonRuntime.writeJson).toHaveBeenCalledTimes(1);
+      expect(() => JSON.parse(JSON.stringify(jsonRuntime.writeJson.mock.calls[0]?.[0]))).not.toThrow();
+    });
+  });
 });

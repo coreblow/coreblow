@@ -171,10 +171,15 @@ export function resolveSession(opts: {
       ? normalizeVerboseLevel(sessionEntry.verboseLevel)
       : undefined;
 
+  const effectiveSessionEntry =
+    sessionEntry && sessionEntry.sessionId !== sessionId
+      ? { ...sessionEntry, sessionFile: undefined }
+      : sessionEntry;
+
   return {
     sessionId,
     sessionKey,
-    sessionEntry,
+    sessionEntry: effectiveSessionEntry,
     sessionStore,
     storePath,
     isNewSession,
