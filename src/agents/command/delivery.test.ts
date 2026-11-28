@@ -174,4 +174,37 @@ describe("normalizeAgentCommandReplyPayloads", () => {
       },
     ]);
   });
+
+  it("writes --json payload via writeJson to stdout instead of runtime.log (stderr)", async () => {
+    const runtime = {
+      log: vi.fn(),
+      error: vi.fn(),
+      exit: vi.fn(),
+      writeStdout: vi.fn(),
+      writeJson: vi.fn(),
+    };
+
+    const delivered = await deliverAgentCommandResult({
+      cfg: {} as CoreBlowConfig,
+      deps: {} as CliDeps,
+      runtime: runtime as never,
+      opts: {
+        message: "test",
+        json: true,
+      } as AgentCommandOpts,
+      outboundSession: undefined,
+      sessionEntry: undefined,
+      payloads: [{ text: "JSON_OK" }],
+      result: createResult(),
+    });
+
+    expect(runtime.log).not.toHaveBeenCalled();
+    expect(runtime.writeJson).toHaveBeenCalledTimes(1);
+    const written = runtime.writeJson.mock.calls[0]?.[0];
+    expect(written).toMatchObject({
+      payloads: [{ text: "JSON_OK" }],
+    });
+    expect(() => JSON.parse(JSON.stringify(written))).not.toThrow();
+    expect(delivered.payloads).toMatchObject([{ text: "JSON_OK" }]);
+  });
 });

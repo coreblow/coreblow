@@ -991,4 +991,43 @@ describe("gateway agent handler", () => {
       }),
     );
   });
+
+  it("honors distinct explicit sessionId values on sequential main agent runs", async () => {
+    mockMainSessionEntry({ sessionId: "existing-session-id" });
+    mocks.agentCommand.mockClear();
+
+    const respondA = await invokeAgent({
+      message: "turn a",
+      sessionKey: "agent:main:main",
+      sessionId: "qc11-a",
+      idempotencyKey: "test-explicit-session-a",
+    });
+    expect(respondA).toHaveBeenCalledWith(
+      true,
+      expect.objectContaining({ status: "ok" }),
+      undefined,
+      expect.anything(),
+    );
+
+    const respondB = await invokeAgent({
+      message: "turn b",
+      sessionKey: "agent:main:main",
+      sessionId: "qc11-b",
+      idempotencyKey: "test-explicit-session-b",
+    });
+    expect(respondB).toHaveBeenCalledWith(
+      true,
+      expect.objectContaining({ status: "ok" }),
+      undefined,
+      expect.anything(),
+    );
+
+    expect(mocks.agentCommand).toHaveBeenCalledTimes(2);
+    expect((mocks.agentCommand.mock.calls[0]?.[0] as { sessionId?: string })?.sessionId).toBe(
+      "qc11-a",
+    );
+    expect((mocks.agentCommand.mock.calls[1]?.[0] as { sessionId?: string })?.sessionId).toBe(
+      "qc11-b",
+    );
+  });
 });

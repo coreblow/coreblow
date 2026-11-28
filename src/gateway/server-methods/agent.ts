@@ -463,7 +463,10 @@ export const agentHandlers: GatewayRequestHandlers = {
       cfgForAgent = cfg;
       isNewSession = !entry;
       const now = Date.now();
-      const sessionId = entry?.sessionId ?? randomUUID();
+      const sessionId = resolvedSessionId ?? entry?.sessionId ?? randomUUID();
+      const sessionIdSwitched = Boolean(
+        resolvedSessionId && entry?.sessionId && resolvedSessionId !== entry.sessionId,
+      );
       const labelValue = request.label?.trim() || entry?.label;
       const sessionAgent = resolveAgentIdFromSessionKey(canonicalKey);
       spawnedByValue = canonicalizeSpawnedByForAgent(cfg, sessionAgent, entry?.spawnedBy);
@@ -488,6 +491,7 @@ export const agentHandlers: GatewayRequestHandlers = {
       const deliveryFields = normalizeSessionDeliveryFields(entry);
       const nextEntryPatch: SessionEntry = {
         sessionId,
+        ...(sessionIdSwitched ? { sessionFile: undefined } : {}),
         updatedAt: now,
         thinkingLevel: entry?.thinkingLevel,
         fastMode: entry?.fastMode,
