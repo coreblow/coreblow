@@ -272,6 +272,44 @@ export class GatewayChatClient {
     const res = await this.client.request<{ models?: GatewayModelChoice[] }>("models.list");
     return Array.isArray(res?.models) ? res.models : [];
   }
+
+  async goalGet(opts: { sessionId: string; id?: string }) {
+    return await this.client.request<{
+      contract: import("./tui-backend.js").GoalContractSummary | null;
+    }>("goals.get", opts);
+  }
+
+  async goalDraft(opts: { objective: string }) {
+    return await this.client.request<import("./tui-backend.js").GoalDraftSummary>(
+      "goals.draft",
+      opts,
+    );
+  }
+
+  async goalSet(opts: {
+    sessionId: string;
+    objective: string;
+    acceptanceCriteria?: string[];
+    gateCommands?: string[];
+    maxIterations?: number;
+  }) {
+    return await this.client.request<{ contract: import("./tui-backend.js").GoalContractSummary }>(
+      "goals.set",
+      opts,
+    );
+  }
+
+  async goalWait(opts: { sessionId: string; pid: number }) {
+    return await this.client.request<{
+      contract: import("./tui-backend.js").GoalContractSummary | null;
+    }>("goals.wait", opts);
+  }
+
+  async goalCancel(opts: { sessionId: string; id?: string }) {
+    return await this.client.request<{
+      contract: import("./tui-backend.js").GoalContractSummary | null;
+    }>("goals.cancel", opts);
+  }
 }
 
 export async function resolveGatewayConnection(

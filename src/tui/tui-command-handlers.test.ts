@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { describe, expect, it, vi , Mock } from "vitest";
+import { describe, expect, it, vi, Mock } from "vitest";
 import { createCommandHandlers } from "./tui-command-handlers.js";
 
 type LoadHistoryMock = Mock & (() => Promise<void>);
@@ -32,6 +32,62 @@ function createHarness(params?: {
   const refreshSessionInfo = params?.refreshSessionInfo ?? vi.fn().mockResolvedValue(undefined);
   const applySessionInfoFromPatch = params?.applySessionInfoFromPatch ?? vi.fn();
   const setActivityStatus = params?.setActivityStatus ?? (vi.fn() as SetActivityStatusMock);
+  const goalGet = params?.goalGet ?? vi.fn().mockResolvedValue({ contract: null });
+  const goalDraft =
+    params?.goalDraft ??
+    vi.fn().mockResolvedValue({
+      objective: "Ship tests",
+      acceptanceCriteria: ["Tests pass"],
+      gateCommands: ["corepack pnpm check"],
+    });
+  const goalSet =
+    params?.goalSet ??
+    vi.fn().mockResolvedValue({
+      contract: {
+        id: "goal-1234",
+        sessionId: "agent:main:main",
+        objective: "Ship tests",
+        acceptanceCriteria: [],
+        gateCommands: [],
+        status: "active",
+        iterations: 0,
+        maxIterations: 20,
+        waitPid: null,
+        pauseReason: null,
+      },
+    });
+  const goalWait =
+    params?.goalWait ??
+    vi.fn().mockResolvedValue({
+      contract: {
+        id: "goal-1234",
+        sessionId: "agent:main:main",
+        objective: "Ship tests",
+        acceptanceCriteria: [],
+        gateCommands: [],
+        status: "waiting",
+        iterations: 0,
+        maxIterations: 20,
+        waitPid: 4242,
+        pauseReason: null,
+      },
+    });
+  const goalCancel =
+    params?.goalCancel ??
+    vi.fn().mockResolvedValue({
+      contract: {
+        id: "goal-1234",
+        sessionId: "agent:main:main",
+        objective: "Ship tests",
+        acceptanceCriteria: [],
+        gateCommands: [],
+        status: "cancelled",
+        iterations: 0,
+        maxIterations: 20,
+        waitPid: null,
+        pauseReason: null,
+      },
+    });
   const state = {
     currentSessionKey: "agent:main:main",
     activeChatRunId: params?.activeChatRunId ?? null,
@@ -40,7 +96,16 @@ function createHarness(params?: {
   };
 
   const { handleCommand } = createCommandHandlers({
-    client: { sendChat, patchSession, resetSession } as never,
+    client: {
+      sendChat,
+      patchSession,
+      resetSession,
+      goalGet,
+      goalDraft,
+      goalSet,
+      goalWait,
+      goalCancel,
+    } as never,
     chatLog: { addUser, addSystem } as never,
     tui: { requestRender } as never,
     opts: {},
@@ -78,6 +143,11 @@ function createHarness(params?: {
     setActivityStatus,
     noteLocalRunId,
     noteLocalBtwRunId,
+    goalGet,
+    goalDraft,
+    goalSet,
+    goalWait,
+    goalCancel,
     state,
   };
 }
@@ -268,5 +338,40 @@ describe("tui command handlers", () => {
     const { handleCommand, addSystem } = createHarness();
     await handleCommand("/desktop");
     expect(addSystem).toHaveBeenCalled();
+  });
+
+  it("wires /goal subcommands to Gateway goals.* RPC methods", async () => {
+    const {
+      handleCommand,
+      addSystem,
+      goalSet,
+      goalDraft,
+      goalGet,
+      goalWait,
+      goalCancel,
+      sendChat,
+    } = createHarness();
+
+    await handleCommand("/goal Ship tests");
+    expect(goalSet).toHaveBeenCalledWith({
+      sessionId: "agent:main:main",
+      objective: "Ship tests",
+    });
+    expect(addSystem).toHaveBeenCalledWith(expect.stringContaining("goal-1234"));
+
+    await handleCommand("/goal draft Ship tests");
+    expect(goalDraft).toHaveBeenCalledWith({ objective: "Ship tests" });
+    expect(addSystem).toHaveBeenCalledWith(expect.stringContaining("[CoreFlow /goal draft]"));
+
+    await handleCommand("/goal status");
+    expect(goalGet).toHaveBeenCalledWith({ sessionId: "agent:main:main" });
+
+    await handleCommand("/goal wait 4242");
+    expect(goalWait).toHaveBeenCalledWith({ sessionId: "agent:main:main", pid: 4242 });
+
+    await handleCommand("/goal cancel");
+    expect(goalCancel).toHaveBeenCalledWith({ sessionId: "agent:main:main" });
+
+    expect(sendChat).not.toHaveBeenCalled();
   });
 });

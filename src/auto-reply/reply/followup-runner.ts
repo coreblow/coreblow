@@ -6,7 +6,6 @@ import {
 import { resolveRunModelFallbacksOverride } from "../../agents/agent-scope.js";
 import { resolveBootstrapWarningSignaturesSeen } from "../../agents/bootstrap-budget.js";
 import { lookupContextTokens } from "../../agents/context.js";
-import { DEFAULT_CONTEXT_TOKENS } from "../../types/agent-defaults.js";
 import { runWithModelFallback } from "../../agents/model-fallback.js";
 import { isCliProvider } from "../../agents/model-selection.js";
 import { runEmbeddedPiAgent } from "../../agents/pi-embedded.js";
@@ -15,6 +14,7 @@ import type { TypingMode } from "../../config/types.js";
 import { logVerbose } from "../../globals.js";
 import { registerAgentRunContext } from "../../infra/agent-events.js";
 import { defaultRuntime } from "../../runtime.js";
+import { DEFAULT_CONTEXT_TOKENS } from "../../types/agent-defaults.js";
 import { isInternalMessageChannel } from "../../utils/message-channel.js";
 import { stripHeartbeatToken } from "../heartbeat.js";
 import type { OriginatingChannelType } from "../templating.js";
@@ -22,12 +22,13 @@ import { isSilentReplyText, SILENT_REPLY_TOKEN } from "../tokens.js";
 import type { GetReplyOptions, ReplyPayload } from "../types.js";
 import { runPreflightCompactionIfNeeded } from "./agent-runner-memory.js";
 import { resolveRunAuthProfile } from "./agent-runner-utils.js";
+import { maybeEvaluateGoalContinuation } from "./goal-continuation.js";
 import {
   resolveOriginAccountId,
   resolveOriginMessageProvider,
   resolveOriginMessageTo,
 } from "./origin-routing.js";
-import { refreshQueuedFollowupSession, type FollowupRun } from "./queue.js";
+import { enqueueFollowupRun, refreshQueuedFollowupSession, type FollowupRun } from "./queue.js";
 import {
   applyReplyThreading,
   filterMessagingToolDuplicates,
@@ -393,6 +394,42 @@ export function createFollowupRunner(params: {
           finalPayloads.unshift({
             text: `🧹 Auto-compaction complete${suffix}.`,
           });
+        }
+      }
+
+      const goalQueueKey = queued.run.sessionKey ?? sessionKey;
+      if (opts?.isHeartbeat !== true && runResult.meta?.aborted !== true) {
+        const goalDecision = await maybeEvaluateGoalContinuation({
+          sessionKey: goalQueueKey,
+          sessionId: queued.run.sessionId,
+          payloads: finalPayloads,
+          isHeartbeat: false,
+          workspaceDir: queued.run.workspaceDir,
+        });
+        if (goalDecision.action === "continue" && goalQueueKey) {
+          enqueueFollowupRun(
+            goalQueueKey,
+            {
+              ...queued,
+              prompt: goalDecision.continuationUserMessage,
+              messageId: `goal:${goalDecision.contract.id}:iter:${goalDecision.contract.iterations}`,
+            },
+            {
+              mode: "followup",
+              debounceMs: 0,
+              cap: 50,
+              dropPolicy: "summarize",
+            },
+            "none",
+            undefined,
+            false,
+          );
+        } else if (
+          goalDecision.action === "complete" ||
+          goalDecision.action === "pause" ||
+          goalDecision.action === "wait"
+        ) {
+          finalPayloads.push({ text: goalDecision.summaryText });
         }
       }
 

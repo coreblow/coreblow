@@ -1,28 +1,37 @@
-import React, { useState, useEffect, useCallback, useRef, useMemo } from "react";
-import { Box, Text, useInput, useApp } from "ink";
-import process from "node:process";
 import { execSync } from "node:child_process";
-import { ModelPickerModal } from "./ModelPickerModal.js";
-import { FirstRunWizard } from "./FirstRunWizard.js";
-import { RewindModal, type RewindMode } from "./RewindModal.js";
-import { DiffView } from "./DiffView.js";
-import { ApprovalModal, type ApprovalDecision } from "./ApprovalModal.js";
-import { SessionPickerModal } from "./SessionPickerModal.js";
-import { PoolModal } from "./PoolModal.js";
-import { MemoryModal } from "./MemoryModal.js";
-import { SandboxModal } from "./SandboxModal.js";
-import { CronModal } from "./CronModal.js";
-import { BotsModal } from "./BotsModal.js";
-import { BackendModal } from "./BackendModal.js";
-import { StatusBar } from "./StatusBar.js";
-import { WelcomeHero } from "./WelcomeHero.js";
-import { ToolRow, TurnSummaryRule, type ToolCallItem } from "./ToolRow.js";
+import process from "node:process";
+import { Box, Text, useInput, useApp } from "ink";
+import React, { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import {
-  cleanupStaleProviderConfig,
-  normalizeModelId,
-  splitModelRef,
-  type ReasoningEffort,
-} from "./model-picker-utils.js";
+  recordTerminalSessionBreadcrumb,
+  resolveSessionByIdOrQuery,
+} from "../../cli/session-resume.js";
+import { writeConfigFile } from "../../config/config-io.js";
+import { loadConfig } from "../../config/config.js";
+import { resolveAgentModelPrimaryValue } from "../../config/model-input.js";
+import {
+  executeCommandOnBackend,
+  formatBackendBadge,
+  type ExecutionBackendConfig,
+} from "../../execution/execution-backend.js";
+import { getCheckpointManager } from "../../security/checkpoint-manager.js";
+import { buildSandboxedCommand, type SandboxMode } from "../../security/os-sandbox.js";
+import { getSqliteSession, isSqliteAvailable } from "../../sessions/sqlite-session-store.js";
+import { getUnifiedSession } from "../../sessions/unified-session-store.js";
+import type { TuiBackend, TuiModelChoice } from "../tui-backend.js";
+import type { TuiOptions } from "../tui-types.js";
+import { ApprovalModal, type ApprovalDecision } from "./ApprovalModal.js";
+import { BackendModal } from "./BackendModal.js";
+import { BotsModal } from "./BotsModal.js";
+import { expandContextReferences } from "./context-expander.js";
+import {
+  calculateContextMetrics,
+  compactHistory,
+  getContextBreakdown,
+} from "./context-telemetry.js";
+import { CronModal } from "./CronModal.js";
+import { DiffView } from "./DiffView.js";
+import { FirstRunWizard } from "./FirstRunWizard.js";
 import {
   cyclePermissionMode,
   getPermissionModeBadge,
@@ -35,41 +44,23 @@ import {
   DraftStashStack,
   type PermissionMode,
 } from "./input-prefixes.js";
-import { expandContextReferences } from "./context-expander.js";
+import { MemoryModal } from "./MemoryModal.js";
 import {
-  calculateContextMetrics,
-  compactHistory,
-  getContextBreakdown,
-} from "./context-telemetry.js";
-import {
-  recordTerminalSessionBreadcrumb,
-  resolveSessionByIdOrQuery,
-} from "../../cli/session-resume.js";
-import {
-  parseSquadMention,
-  executeWarRoomTurn,
-} from "./warroom-cli.js";
-import {
-  buildSandboxedCommand,
-  type SandboxMode,
-} from "../../security/os-sandbox.js";
-import {
-  executeCommandOnBackend,
-  formatBackendBadge,
-  type ExecutionBackendConfig,
-} from "../../execution/execution-backend.js";
-import {
-  getSqliteSession,
-  isSqliteAvailable,
-} from "../../sessions/sqlite-session-store.js";
-import { getUnifiedSession } from "../../sessions/unified-session-store.js";
+  cleanupStaleProviderConfig,
+  normalizeModelId,
+  splitModelRef,
+  type ReasoningEffort,
+} from "./model-picker-utils.js";
+import { ModelPickerModal } from "./ModelPickerModal.js";
+import { PoolModal } from "./PoolModal.js";
+import { RewindModal, type RewindMode } from "./RewindModal.js";
+import { SandboxModal } from "./SandboxModal.js";
+import { SessionPickerModal } from "./SessionPickerModal.js";
+import { StatusBar } from "./StatusBar.js";
 import { inkPalette } from "./theme.js";
-import type { TuiBackend, TuiModelChoice } from "../tui-backend.js";
-import type { TuiOptions } from "../tui-types.js";
-import { loadConfig } from "../../config/config.js";
-import { writeConfigFile } from "../../config/config-io.js";
-import { resolveAgentModelPrimaryValue } from "../../config/model-input.js";
-import { getCheckpointManager } from "../../security/checkpoint-manager.js";
+import { ToolRow, TurnSummaryRule, type ToolCallItem } from "./ToolRow.js";
+import { parseSquadMention, executeWarRoomTurn } from "./warroom-cli.js";
+import { WelcomeHero } from "./WelcomeHero.js";
 
 export interface MessageItem {
   id: string;
@@ -108,11 +99,7 @@ function shortenCwd(cwd: string = process.cwd()): string {
   return cwd;
 }
 
-export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({
-  backend,
-  opts,
-  needsSetup = false,
-}) => {
+export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSetup = false }) => {
   const { exit } = useApp();
   const cfg = loadConfig();
 
@@ -192,9 +179,7 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({
     sessionKeyRef.current = sessionId;
     recordTerminalSessionBreadcrumb({ sessionId, cwd: process.cwd() });
     try {
-      const rec = isSqliteAvailable()
-        ? getSqliteSession(sessionId)
-        : getUnifiedSession(sessionId);
+      const rec = isSqliteAvailable() ? getSqliteSession(sessionId) : getUnifiedSession(sessionId);
       if (rec && Array.isArray(rec.messages) && rec.messages.length > 0) {
         const lastExchanges = rec.messages.slice(-6);
         const recapTitle = rec.title || rec.id;
@@ -269,7 +254,11 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({
           setActiveRunId(null);
           setMessages((prev) => [
             ...prev,
-            { id: String(Date.now()), role: "error", text: payload.errorMessage || "Unknown error" },
+            {
+              id: String(Date.now()),
+              role: "error",
+              text: payload.errorMessage || "Unknown error",
+            },
           ]);
         }
       } else if (evt.event === "agent") {
@@ -379,6 +368,26 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({
         case "/schedule":
           setModal("cron");
           break;
+        case "/goal": {
+          try {
+            const { executeTuiGoalCommand } = await import("../tui-goal-command.js");
+            const summary = await executeTuiGoalCommand({
+              client: backend,
+              sessionKey: sessionKeyRef.current,
+              rawArgs: args.join(" "),
+            });
+            setMessages((prev) => [
+              ...prev,
+              { id: String(Date.now()), role: "system", text: summary },
+            ]);
+          } catch (err) {
+            setMessages((prev) => [
+              ...prev,
+              { id: String(Date.now()), role: "error", text: `Goal failed: ${String(err)}` },
+            ]);
+          }
+          break;
+        }
         case "/bots":
         case "/channels":
           setModal("bots");
@@ -388,13 +397,18 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({
           break;
         case "/mode": {
           const target = args[0]?.toLowerCase();
-          const nextMode = target === "basic" || target === "pro" ? target : uiMode === "pro" ? "basic" : "pro";
+          const nextMode =
+            target === "basic" || target === "pro" ? target : uiMode === "pro" ? "basic" : "pro";
           setUiMode(nextMode);
           const updatedCfg = { ...loadConfig(), uiMode: nextMode };
           void writeConfigFile(updatedCfg as any);
           setMessages((prev) => [
             ...prev,
-            { id: String(Date.now()), role: "system", text: `UI mode changed to [${nextMode.toUpperCase()}].` },
+            {
+              id: String(Date.now()),
+              role: "system",
+              text: `UI mode changed to [${nextMode.toUpperCase()}].`,
+            },
           ]);
           break;
         }
@@ -406,7 +420,11 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({
           } catch (err) {
             setMessages((prev) => [
               ...prev,
-              { id: String(Date.now()), role: "error", text: `Failed to inspect git diff: ${String(err)}` },
+              {
+                id: String(Date.now()),
+                role: "error",
+                text: `Failed to inspect git diff: ${String(err)}`,
+              },
             ]);
           }
           break;
@@ -454,7 +472,10 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({
         }
         case "/usage":
         case "/cost": {
-          const estimatedTokens = messages.reduce((acc, m) => acc + Math.ceil(m.text.length / 3.8), 0);
+          const estimatedTokens = messages.reduce(
+            (acc, m) => acc + Math.ceil(m.text.length / 3.8),
+            0,
+          );
           const metrics = calculateContextMetrics({
             usedTokens: estimatedTokens,
             provider: splitModelRef(activeModel).provider,
@@ -486,10 +507,7 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({
         }
         case "/rollback": {
           try {
-            const res = getCheckpointManager().rollbackCheckpoint(
-              args[0],
-              sessionKeyRef.current,
-            );
+            const res = getCheckpointManager().rollbackCheckpoint(args[0], sessionKeyRef.current);
             setMessages((prev) => [
               ...prev,
               { id: String(Date.now()), role: "system", text: res.message },
@@ -519,7 +537,11 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({
           } catch (err) {
             setMessages((prev) => [
               ...prev,
-              { id: String(Date.now()), role: "error", text: `Desktop launch failed: ${String(err)}` },
+              {
+                id: String(Date.now()),
+                role: "error",
+                text: `Desktop launch failed: ${String(err)}`,
+              },
             ]);
           }
           break;
@@ -545,7 +567,11 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({
         default:
           setMessages((prev) => [
             ...prev,
-            { id: String(Date.now()), role: "system", text: `Unknown slash command: ${command}. Type /help.` },
+            {
+              id: String(Date.now()),
+              role: "system",
+              text: `Unknown slash command: ${command}. Type /help.`,
+            },
           ]);
       }
     },
@@ -574,10 +600,7 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({
     // 2. War Room squad mention (@lead, @coder, @researcher, @auditor, @verifier, @all)
     const squadCheck = parseSquadMention(rawText);
     if (squadCheck.isSquad) {
-      setMessages((prev) => [
-        ...prev,
-        { id: String(Date.now()), role: "user", text: rawText },
-      ]);
+      setMessages((prev) => [...prev, { id: String(Date.now()), role: "user", text: rawText }]);
       setIsBusy(true);
       setStatusMsg(`War Room specialist [@${squadCheck.role}] working...`);
 
@@ -614,7 +637,11 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({
         setMessages((prev) => [
           ...prev,
           { id: String(Date.now()), role: "user", text: `!${shellParsed.command}` },
-          { id: String(Date.now() + 1), role: "error", text: danger.reason || "Dangerous shell command blocked." },
+          {
+            id: String(Date.now() + 1),
+            role: "error",
+            text: danger.reason || "Dangerous shell command blocked.",
+          },
         ]);
         return;
       }
@@ -633,7 +660,9 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({
         const execResult = await executeCommandOnBackend(shellParsed.command, effectiveBackend, {
           cwd: process.cwd(),
         });
-        const out = (execResult.stdout + (execResult.stderr ? `\n${execResult.stderr}` : "")).trim();
+        const out = (
+          execResult.stdout + (execResult.stderr ? `\n${execResult.stderr}` : "")
+        ).trim();
         const statusIcon = execResult.exitCode === 0 ? "✓" : `✗ [${execResult.exitCode}]`;
         const badge = formatBackendBadge(execResult.backend, execResult.target);
 
@@ -670,19 +699,13 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({
 
     if (contextRes.warnings.length > 0) {
       for (const w of contextRes.warnings) {
-        setMessages((prev) => [
-          ...prev,
-          { id: String(Date.now()), role: "system", text: w },
-        ]);
+        setMessages((prev) => [...prev, { id: String(Date.now()), role: "system", text: w }]);
       }
     }
 
     const textToSend = contextRes.expanded;
 
-    setMessages((prev) => [
-      ...prev,
-      { id: String(Date.now()), role: "user", text: rawText },
-    ]);
+    setMessages((prev) => [...prev, { id: String(Date.now()), role: "user", text: rawText }]);
 
     setIsBusy(true);
     setStatusMsg("Thinking...");
@@ -834,7 +857,9 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({
       const collapsed = collapsePastedText(input, pastedChipsRef.current.size);
       if (collapsed.isChip && collapsed.chipLabel) {
         pastedChipsRef.current.set(collapsed.chipLabel, collapsed.fullContent);
-        setInputVal((prev) => prev.slice(0, cursorPos) + collapsed.displayText + prev.slice(cursorPos));
+        setInputVal(
+          (prev) => prev.slice(0, cursorPos) + collapsed.displayText + prev.slice(cursorPos),
+        );
         setCursorPos((prev) => prev + collapsed.displayText.length);
         return;
       }
@@ -845,9 +870,7 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({
   });
 
   // Autocomplete matching
-  const slashMatches = inputVal.startsWith("/")
-    ? filterSlashCommands(inputVal)
-    : [];
+  const slashMatches = inputVal.startsWith("/") ? filterSlashCommands(inputVal) : [];
 
   const estimatedTokens = useMemo(() => {
     return messages.reduce((acc, m) => acc + Math.ceil(m.text.length / 3.8), 0);
@@ -932,9 +955,7 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({
             }
             if (msg.role === "tool") {
               if (msg.toolCall) {
-                return (
-                  <ToolRow key={msg.id} tool={msg.toolCall} expanded={toolsExpanded} />
-                );
+                return <ToolRow key={msg.id} tool={msg.toolCall} expanded={toolsExpanded} />;
               }
               return (
                 <Box key={msg.id} marginY={0}>
@@ -986,7 +1007,11 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({
               ]);
 
               if (saveDefault) {
-                const updatedCfg = cleanupStaleProviderConfig(prevProvider, nextProvider, loadConfig());
+                const updatedCfg = cleanupStaleProviderConfig(
+                  prevProvider,
+                  nextProvider,
+                  loadConfig(),
+                );
                 if (!updatedCfg.agents) updatedCfg.agents = {};
                 if (!updatedCfg.agents.defaults) updatedCfg.agents.defaults = {};
                 updatedCfg.agents.defaults.model = { primary: normalized };
@@ -1022,10 +1047,7 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({
 
       {modal === "diff" && (
         <Box marginY={1}>
-          <DiffView
-            diff={diffString}
-            onClose={() => setModal("none")}
-          />
+          <DiffView diff={diffString} onClose={() => setModal("none")} />
         </Box>
       )}
 
@@ -1039,7 +1061,11 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({
                 setModal("none");
                 setMessages((prev) => [
                   ...prev,
-                  { id: String(Date.now()), role: "system", text: `${res.message} (mode: ${rollbackMode})` },
+                  {
+                    id: String(Date.now()),
+                    role: "system",
+                    text: `${res.message} (mode: ${rollbackMode})`,
+                  },
                 ]);
               } catch (err) {
                 setModal("none");
@@ -1097,7 +1123,11 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({
               void writeConfigFile(nextCfg);
               setMessages((prev) => [
                 ...prev,
-                { id: String(Date.now()), role: "system", text: `OS-level sandbox mode set to [${mode.toUpperCase()}].` },
+                {
+                  id: String(Date.now()),
+                  role: "system",
+                  text: `OS-level sandbox mode set to [${mode.toUpperCase()}].`,
+                },
               ]);
             }}
             onClose={() => setModal("none")}
@@ -1219,12 +1249,7 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({
           )}
 
           {/* Bottom-Pinned Rounded Orange Composer Box */}
-          <Box
-            borderStyle="round"
-            borderColor={inkPalette.accent}
-            paddingX={1}
-            width="100%"
-          >
+          <Box borderStyle="round" borderColor={inkPalette.accent} paddingX={1} width="100%">
             <Text bold color={inkPalette.accent}>
               ❯{" "}
             </Text>

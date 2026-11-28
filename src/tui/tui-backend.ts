@@ -93,6 +93,25 @@ export type TuiModelChoice = {
   reasoning?: boolean;
 };
 
+export type GoalContractSummary = {
+  id: string;
+  sessionId: string;
+  objective: string;
+  acceptanceCriteria: string[];
+  gateCommands: string[];
+  status: "active" | "paused" | "waiting" | "completed" | "cancelled";
+  iterations: number;
+  maxIterations: number;
+  waitPid: number | null;
+  pauseReason: string | null;
+};
+
+export type GoalDraftSummary = {
+  objective: string;
+  acceptanceCriteria: string[];
+  gateCommands: string[];
+};
+
 export type TuiBackend = {
   connection: {
     url: string;
@@ -106,7 +125,10 @@ export type TuiBackend = {
   start: () => void;
   stop: () => void;
   sendChat: (opts: ChatSendOptions) => Promise<{ runId: string }>;
-  abortChat: (opts: { sessionKey: string; runId: string }) => Promise<{ ok: boolean; aborted: boolean }>;
+  abortChat: (opts: {
+    sessionKey: string;
+    runId: string;
+  }) => Promise<{ ok: boolean; aborted: boolean }>;
   loadHistory: (opts: { sessionKey: string; limit?: number }) => Promise<unknown>;
   listSessions: (opts?: SessionsListParams) => Promise<TuiSessionList>;
   listAgents: () => Promise<TuiAgentsList>;
@@ -115,6 +137,26 @@ export type TuiBackend = {
   getStatus?: () => Promise<unknown>;
   getGatewayStatus: () => Promise<unknown>;
   listModels: () => Promise<TuiModelChoice[]>;
+  goalGet?: (opts: {
+    sessionId: string;
+    id?: string;
+  }) => Promise<{ contract: GoalContractSummary | null }>;
+  goalDraft?: (opts: { objective: string }) => Promise<GoalDraftSummary>;
+  goalSet?: (opts: {
+    sessionId: string;
+    objective: string;
+    acceptanceCriteria?: string[];
+    gateCommands?: string[];
+    maxIterations?: number;
+  }) => Promise<{ contract: GoalContractSummary }>;
+  goalWait?: (opts: {
+    sessionId: string;
+    pid: number;
+  }) => Promise<{ contract: GoalContractSummary | null }>;
+  goalCancel?: (opts: {
+    sessionId: string;
+    id?: string;
+  }) => Promise<{ contract: GoalContractSummary | null }>;
 };
 
 export async function isGatewayReachable(rawUrl: string, timeoutMs = 800): Promise<boolean> {

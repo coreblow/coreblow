@@ -159,9 +159,8 @@ export class EmbeddedTuiBackend implements TuiBackend {
 
   async loadHistory(opts: { sessionKey: string; limit?: number }) {
     try {
-      const { getSqliteSession, isSqliteAvailable } = await import(
-        "../sessions/sqlite-session-store.js"
-      );
+      const { getSqliteSession, isSqliteAvailable } =
+        await import("../sessions/sqlite-session-store.js");
       let session = isSqliteAvailable() ? getSqliteSession(opts.sessionKey) : undefined;
       if (!session) {
         const { getUnifiedSession } = await import("../sessions/unified-session-store.js");
@@ -183,12 +182,9 @@ export class EmbeddedTuiBackend implements TuiBackend {
 
   async listSessions(opts?: { limit?: number }): Promise<TuiSessionList> {
     try {
-      const { listSqliteSessions, isSqliteAvailable } = await import(
-        "../sessions/sqlite-session-store.js"
-      );
-      let sessions = isSqliteAvailable()
-        ? listSqliteSessions({ limit: opts?.limit ?? 50 })
-        : [];
+      const { listSqliteSessions, isSqliteAvailable } =
+        await import("../sessions/sqlite-session-store.js");
+      let sessions = isSqliteAvailable() ? listSqliteSessions({ limit: opts?.limit ?? 50 }) : [];
       if (sessions.length === 0) {
         const { listUnifiedSessions } = await import("../sessions/unified-session-store.js");
         sessions = listUnifiedSessions({ limit: opts?.limit ?? 50 });
@@ -257,6 +253,68 @@ export class EmbeddedTuiBackend implements TuiBackend {
 
   async getGatewayStatus(): Promise<unknown> {
     return this.getStatus();
+  }
+
+  async goalGet(opts: { sessionId: string; id?: string }) {
+    const { GoalContractStore } = await import("../agents/goals/index.js");
+    const store = new GoalContractStore();
+    try {
+      const contract = opts.id ? store.getById(opts.id) : store.getLatestForSession(opts.sessionId);
+      return { contract };
+    } finally {
+      store.close();
+    }
+  }
+
+  async goalDraft(opts: { objective: string }) {
+    const { draftGoalContractText } = await import("../agents/goals/runner.js");
+    return draftGoalContractText(opts.objective);
+  }
+
+  async goalSet(opts: {
+    sessionId: string;
+    objective: string;
+    acceptanceCriteria?: string[];
+    gateCommands?: string[];
+    maxIterations?: number;
+  }) {
+    const { GoalContractStore } = await import("../agents/goals/index.js");
+    const store = new GoalContractStore();
+    try {
+      return {
+        contract: store.createOrReplaceForSession(opts),
+      };
+    } finally {
+      store.close();
+    }
+  }
+
+  async goalWait(opts: { sessionId: string; pid: number }) {
+    const { GoalContractStore } = await import("../agents/goals/index.js");
+    const store = new GoalContractStore();
+    try {
+      const latest = store.getLatestForSession(opts.sessionId);
+      if (!latest) {
+        return { contract: null };
+      }
+      return { contract: store.update(latest.id, { status: "waiting", waitPid: opts.pid }) };
+    } finally {
+      store.close();
+    }
+  }
+
+  async goalCancel(opts: { sessionId: string; id?: string }) {
+    const { GoalContractStore } = await import("../agents/goals/index.js");
+    const store = new GoalContractStore();
+    try {
+      const target = opts.id ? store.getById(opts.id) : store.getLatestForSession(opts.sessionId);
+      if (!target) {
+        return { contract: null };
+      }
+      return { contract: store.update(target.id, { status: "cancelled" }) };
+    } finally {
+      store.close();
+    }
   }
 
   // ponytail: local model list inferred from config; upgrade when dynamic model probing needed.
