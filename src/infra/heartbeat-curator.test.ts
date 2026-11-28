@@ -110,17 +110,17 @@ describe("Skill Curator live wiring (heartbeat + CLI)", () => {
       env,
     );
 
-    const logs: string[] = [];
-    vi.spyOn(defaultRuntime, "log").mockImplementation((msg?: unknown) => {
-      logs.push(String(msg ?? ""));
+    const jsonPayloads: unknown[] = [];
+    vi.spyOn(defaultRuntime, "writeJson").mockImplementation((value: unknown) => {
+      jsonPayloads.push(value);
     });
 
     const program = new Command();
     registerSkillsCli(program);
     await program.parseAsync(["node", "coreblow", "skills", "curate", "--dry-run", "--json"]);
 
-    expect(logs).toHaveLength(1);
-    const parsed = JSON.parse(logs[0]!) as {
+    expect(jsonPayloads).toHaveLength(1);
+    const parsed = jsonPayloads[0] as {
       ran: boolean;
       dryRun: boolean;
       managedSkillsCount: number;

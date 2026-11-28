@@ -225,7 +225,7 @@ export function registerSkillsCli(program: Command) {
           force: opts.force === true,
         });
         if (opts.json) {
-          defaultRuntime.log(JSON.stringify(result, null, 2));
+          defaultRuntime.writeJson(result);
           return;
         }
         if (!result.ran) {

@@ -46,9 +46,7 @@ export function registerKanbanCli(program: Command): void {
         try {
           const tasks = store.listTasks(status);
           if (opts.json) {
-            defaultRuntime.log(
-              JSON.stringify({ boardSlug: store.boardSlug, dbPath: store.dbPath, tasks }, null, 2),
-            );
+            defaultRuntime.writeJson({ boardSlug: store.boardSlug, dbPath: store.dbPath, tasks });
             return;
           }
           if (tasks.length === 0) {
@@ -91,7 +89,7 @@ export function registerKanbanCli(program: Command): void {
               description: opts.description,
             });
             if (opts.json) {
-              defaultRuntime.log(JSON.stringify({ task }, null, 2));
+              defaultRuntime.writeJson({ task });
               return;
             }
             defaultRuntime.log(
@@ -121,7 +119,7 @@ export function registerKanbanCli(program: Command): void {
         try {
           const result = store.claimTask({ taskId, workerId: opts.worker });
           if (opts.json) {
-            defaultRuntime.log(JSON.stringify(result, null, 2));
+            defaultRuntime.writeJson(result);
             return;
           }
           if (!result.claimed) {
@@ -171,9 +169,7 @@ export function registerKanbanCli(program: Command): void {
                       claimLock: opts.claimLock,
                     });
               if (opts.json) {
-                defaultRuntime.log(
-                  JSON.stringify({ updated: Boolean(updated), task: updated }, null, 2),
-                );
+                defaultRuntime.writeJson({ updated: Boolean(updated), task: updated });
                 return;
               }
               defaultRuntime.log(
@@ -186,7 +182,7 @@ export function registerKanbanCli(program: Command): void {
             if (taskId) {
               const task = store.getTask(taskId);
               if (opts.json) {
-                defaultRuntime.log(JSON.stringify({ task }, null, 2));
+                defaultRuntime.writeJson({ task });
                 return;
               }
               defaultRuntime.log(
@@ -212,7 +208,7 @@ export function registerKanbanCli(program: Command): void {
               counts,
             };
             if (opts.json) {
-              defaultRuntime.log(JSON.stringify(summary, null, 2));
+              defaultRuntime.writeJson(summary);
               return;
             }
             defaultRuntime.log(
