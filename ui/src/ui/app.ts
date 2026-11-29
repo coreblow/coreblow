@@ -53,6 +53,7 @@ export class CoreBlowApp extends LitElement {
 
   // Model catalog
   @state() chatModelCatalog: import('./controllers/models.ts').ModelCatalogEntry[] = [];
+  @state() chatDefaultModel = "";
   @state() chatModelsLoading = false;
   @state() chatModelOverrides: Record<string, string | null> = {};
 

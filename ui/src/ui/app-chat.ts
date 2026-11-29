@@ -5,6 +5,15 @@ import { generateUUID } from "./uuid.ts";
 
 export type ExecutionProfile = "Full access" | "Workspace" | "Guarded" | "Read-only";
 
+export type ChatImageAttachment = {
+   type: "image";
+   mimeType: string;
+   fileName: string;
+   content: string;
+   dataUrl?: string;
+   sizeBytes?: number;
+};
+
 export type ChatMessage = {
    id: string;
    role: "user" | "assistant" | "system";
@@ -15,6 +24,7 @@ export type ChatMessage = {
    toolSteps?: string[];
    executionProfile?: string;
    cwd?: string;
+   attachments?: ChatImageAttachment[];
    error?: string;
 };
 
@@ -37,6 +47,7 @@ export type ChatSessionEntry = {
 export type SendChatOptions = {
    executionProfile?: ExecutionProfile;
    cwd?: string;
+   attachments?: ChatImageAttachment[];
 };
 
 export type ChatEventPayload = {
@@ -160,16 +171,18 @@ export class ChatController {
 
    async send(text: string, options?: SendChatOptions) {
       const trimmed = text.trim();
-      if (!trimmed || this.isBusy) return;
+      const attachments = options?.attachments ?? [];
+      if ((!trimmed && attachments.length === 0) || this.isBusy) return;
 
       // Add user message
       const userMsg: ChatMessage = {
          id: generateUUID(),
          role: "user",
-         content: trimmed,
+         content: trimmed || `[${attachments.length} image attachment${attachments.length === 1 ? "" : "s"}]`,
          ts: Date.now(),
          executionProfile: options?.executionProfile,
          cwd: options?.cwd,
+         ...(attachments.length > 0 ? { attachments } : {}),
       };
       this.messages = [...this.messages, userMsg];
       this.app.requestUpdate();
@@ -193,12 +206,19 @@ export class ChatController {
       this.app.requestUpdate();
 
       try {
+         const payloadAttachments = attachments.map((att) => ({
+            type: att.type,
+            mimeType: att.mimeType,
+            fileName: att.fileName,
+            content: att.content,
+         }));
          const res = await client.request<{ status: string; runId: string; sessionId: string; toolSteps?: string[] }>(
             "chat.send", {
                sessionKey: this.sessionKey || undefined,
                message: trimmed,
                executionProfile: options?.executionProfile,
                cwd: options?.cwd,
+               ...(payloadAttachments.length > 0 ? { attachments: payloadAttachments } : {}),
             }
          );
 

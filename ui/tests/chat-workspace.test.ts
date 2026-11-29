@@ -29,7 +29,10 @@ function createMockApp(): CoreBlowApp {
       selectSession: () => {},
       deleteSession: () => {},
     },
-    chatModelCatalog: [],
+    chatModelCatalog: [
+      { id: "ollama/gemma4:12b", name: "gemma4:12b", provider: "ollama" },
+    ],
+    chatDefaultModel: "ollama/gemma4:12b",
     chatModelsLoading: false,
     chatModelOverrides: {},
     approvalQueue: [],
@@ -42,42 +45,73 @@ function createMockApp(): CoreBlowApp {
 }
 
 describe("ChatView workspace ergonomics", () => {
-  it("initializes with workspace drawer closed and default files", () => {
+  it("initializes with workspace drawer closed and zero placeholder files", () => {
     const view = new ChatView();
     view.app = createMockApp();
     expect(view.showWorkspaceDrawer).toBe(false);
     expect(view.activeWorkspaceTab).toBe("files");
-    expect(view.workspaceFiles.length).toBeGreaterThan(0);
+    expect(view.workspaceFiles).toEqual([]);
   });
 
-  it("toggles workspace drawer open and closed", () => {
+  it("toggles workspace drawer and loads real workspace.files and workspace.read via Gateway", async () => {
     const view = new ChatView();
-    view.app = createMockApp();
+    const requestCalls: Array<{ method: string; params: unknown }> = [];
+    const app = createMockApp();
+    (app.gateway as { getClient: () => unknown }).getClient = () => ({
+      connected: true,
+      request: async (method: string, params: unknown) => {
+        requestCalls.push({ method, params });
+        if (method === "workspace.files") {
+          return {
+            root: "/tmp/demo-ws",
+            files: [{ name: "src/index.ts", type: "file", size: 42 }],
+          };
+        }
+        if (method === "workspace.read") {
+          return {
+            name: "src/index.ts",
+            content: "export const demo = true;",
+            language: "typescript",
+          };
+        }
+        return {};
+      },
+    });
+    view.app = app;
 
     view.toggleWorkspaceDrawer();
+    await Promise.resolve();
+    await Promise.resolve();
     expect(view.showWorkspaceDrawer).toBe(true);
-    expect(view.selectedArtifact).toBeDefined();
-    expect(view.selectedArtifact?.name).toBe("active-workspace.md");
+    expect(view.workspaceFiles).toEqual([{ name: "src/index.ts", type: "file", size: 42 }]);
+
+    await view.selectFileForPreview({ name: "src/index.ts", type: "file" });
+    expect(view.activeWorkspaceTab).toBe("preview");
+    expect(view.selectedArtifact).toEqual({
+      name: "src/index.ts",
+      content: "export const demo = true;",
+      language: "typescript",
+      truncated: undefined,
+    });
+    expect(requestCalls.map((c) => c.method)).toEqual(["workspace.files", "workspace.read"]);
 
     view.toggleWorkspaceDrawer();
     expect(view.showWorkspaceDrawer).toBe(false);
   });
 
-  it("selects a workspace file for preview and switches active tab to preview", () => {
+  it("uses dynamic defaultModel instead of hardcoded claude-sonnet-4-20250514 and filters slash commands", () => {
     const view = new ChatView();
     view.app = createMockApp();
 
-    view.selectFileForPreview({
-      name: "src/cli/desktop-cli.ts",
-      content: "export const desktop = true;",
-    });
+    const modelSelectTpl = (view as any).renderModelSelect();
+    const modelContainer = document.createElement("div");
+    render(modelSelectTpl, modelContainer);
+    expect(modelContainer.textContent).toContain("gemma4:12b");
+    expect(modelContainer.textContent).not.toContain("claude-sonnet-4-20250514");
 
-    expect(view.activeWorkspaceTab).toBe("preview");
-    expect(view.selectedArtifact).toEqual({
-      name: "src/cli/desktop-cli.ts",
-      content: "export const desktop = true;",
-      language: "typescript",
-    });
+    view.inputText = "/go";
+    const matches = (view as any).getMatchingSlashCommands() as Array<{ command: string }>;
+    expect(matches.map((m) => m.command)).toEqual(["/goal"]);
   });
 
   it("renders context ring with token utilization against 78% compaction threshold", () => {
