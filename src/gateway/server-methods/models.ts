@@ -1,6 +1,7 @@
-import { DEFAULT_PROVIDER } from "../../types/agent-defaults.js";
+import { DEFAULT_MODEL, DEFAULT_PROVIDER } from "../../types/agent-defaults.js";
 import { buildAllowedModelSet } from "../../agents/model-selection.js";
 import { loadConfig } from "../../config/config.js";
+import { resolveAgentModelPrimaryValue } from "../../config/model-input.js";
 import {
   ErrorCodes,
   errorShape,
@@ -31,7 +32,10 @@ export const modelsHandlers: GatewayRequestHandlers = {
         defaultProvider: DEFAULT_PROVIDER,
       });
       const models = allowedCatalog.length > 0 ? allowedCatalog : catalog;
-      respond(true, { models }, undefined);
+      const defaultModel =
+        resolveAgentModelPrimaryValue(cfg.agents?.defaults?.model) ||
+        `${DEFAULT_PROVIDER}/${DEFAULT_MODEL}`;
+      respond(true, { models, defaultModel }, undefined);
     } catch (err) {
       respond(false, undefined, errorShape(ErrorCodes.UNAVAILABLE, String(err)));
     }

@@ -5,15 +5,46 @@ import { t } from "../../i18n/index.ts";
 import type { CoreBlowApp } from "../app.ts";
 import { renderIcon } from "../icons.ts";
 import { renderMarkdown } from "../markdown.ts";
-import type { ChatMessage, ExecutionProfile, ToolStreamEntry } from "../app-chat.ts";
+import type {
+  ChatImageAttachment,
+  ChatMessage,
+  ExecutionProfile,
+  ToolStreamEntry,
+} from "../app-chat.ts";
 import { resolveChatModelSelectState, switchChatModel } from "../chat-model-select.ts";
 import type { ApprovalDecision } from "./tool-approval-modal.ts";
 import "./tool-approval-modal.ts";
+
+type ChatSlashCommandDef = {
+  command: string;
+  description: string;
+  immediate?: boolean;
+};
+
+const CHAT_SLASH_COMMANDS: readonly ChatSlashCommandDef[] = [
+  { command: "/goal", description: "Set or inspect persistent session /goal contract" },
+  { command: "/model", description: "Focus model selector for active session", immediate: true },
+  { command: "/clear", description: "Clear visible messages in current view", immediate: true },
+  { command: "/compact", description: "Compact session context history" },
+  { command: "/new", description: "Start a fresh chat session", immediate: true },
+  { command: "/status", description: "Check current session and runtime status" },
+  { command: "/help", description: "Show available Web Chat slash commands", immediate: true },
+];
+
+const ALLOWED_IMAGE_MIME_TYPES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/gif",
+]);
+const MAX_IMAGE_ATTACHMENT_BYTES = 5 * 1024 * 1024;
 
 @customElement("coreblow-chat-view")
 export class ChatView extends LitElement {
   @property({ attribute: false }) app!: CoreBlowApp;
   @query(".chat-history") historyEl!: HTMLElement;
+  @query(".chat-input") inputEl?: HTMLInputElement;
+  @query(".chat-model-select") modelSelectEl?: HTMLSelectElement;
 
   @state() inputText = "";
   @state() private searchQuery = "";
@@ -22,14 +53,16 @@ export class ChatView extends LitElement {
   @state() private showSessionList = false;
   @state() showWorkspaceDrawer = false;
   @state() activeWorkspaceTab: "files" | "preview" = "files";
-  @state() selectedArtifact: { name: string; content: string; language?: string } | null = null;
-  @state() workspaceFiles: Array<{ name: string; type: "file" | "dir"; status?: string }> = [
-    { name: "package.json", type: "file", status: "tracked" },
-    { name: "src/cli/desktop-cli.ts", type: "file", status: "clean" },
-    { name: "ui/src/ui/views/chat.ts", type: "file", status: "modified" },
-    { name: "apps/desktop/src/components/StatusBar.tsx", type: "file", status: "clean" },
-    { name: "scripts/check-release-sync.mjs", type: "file", status: "clean" },
-  ];
+  @state() selectedArtifact: { name: string; content: string; language?: string; truncated?: boolean } | null = null;
+  @state() workspaceFiles: Array<{ name: string; type: "file" | "dir"; size?: number }> = [];
+  @state() workspaceRootLabel = "";
+  @state() workspaceLoading = false;
+  @state() workspaceError = "";
+  @state() private slashSelectedIndex = 0;
+  @state() private slashPopupDismissed = false;
+  @state() private pendingAttachments: ChatImageAttachment[] = [];
+  @state() private attachmentError = "";
+  @state() private isDragOver = false;
 
   createRenderRoot() {
     return this; // light DOM
@@ -37,35 +70,239 @@ export class ChatView extends LitElement {
 
   toggleWorkspaceDrawer = () => {
     this.showWorkspaceDrawer = !this.showWorkspaceDrawer;
-    if (this.showWorkspaceDrawer && !this.selectedArtifact) {
-      this.selectedArtifact = {
-        name: "active-workspace.md",
-        content: `# Workspace Active State\n- Target Cwd: ${this.projectCwd || "."}\n- Session: ${this.app.chat.sessionKey || "ephemeral"}\n- Profile: ${this.executionProfile}\n- Git Status: On branch main (WAL + FTS5 synced)`,
-        language: "markdown",
-      };
+    if (this.showWorkspaceDrawer) {
+      void this.loadWorkspaceFiles();
     }
   };
 
-  selectFileForPreview(file: { name: string; content?: string }) {
-    this.selectedArtifact = {
-      name: file.name,
-      content: file.content || `// Content for ${file.name}\n// Loaded from workspace: ${this.projectCwd || "."}`,
-      language: file.name.endsWith(".json") ? "json" : file.name.endsWith(".ts") || file.name.endsWith(".tsx") ? "typescript" : "text",
-    };
-    this.activeWorkspaceTab = "preview";
+  async loadWorkspaceFiles() {
+    const client = this.app?.gateway?.getClient();
+    if (!client?.connected) {
+      this.workspaceError = "Connect to Gateway to browse workspace files.";
+      this.workspaceFiles = [];
+      return;
+    }
+    this.workspaceLoading = true;
+    this.workspaceError = "";
+    try {
+      const res = await client.request<{
+        root?: string;
+        files?: Array<{ name: string; type: "file" | "dir"; size?: number }>;
+      }>("workspace.files", {
+        cwd: this.projectCwd.trim() || undefined,
+      });
+      this.workspaceRootLabel = res?.root ?? "";
+      this.workspaceFiles = Array.isArray(res?.files) ? res.files : [];
+    } catch (err) {
+      this.workspaceError = err instanceof Error ? err.message : "Failed to load workspace files.";
+      this.workspaceFiles = [];
+    } finally {
+      this.workspaceLoading = false;
+    }
+  }
+
+  async selectFileForPreview(file: { name: string; type?: "file" | "dir" }) {
+    if (file.type === "dir") {
+      return;
+    }
+    const client = this.app?.gateway?.getClient();
+    if (!client?.connected) {
+      this.workspaceError = "Connect to Gateway to preview files.";
+      return;
+    }
+    this.workspaceLoading = true;
+    this.workspaceError = "";
+    try {
+      const res = await client.request<{
+        name: string;
+        content: string;
+        language?: string;
+        truncated?: boolean;
+      }>("workspace.read", { path: file.name });
+      this.selectedArtifact = {
+        name: res.name || file.name,
+        content: res.content ?? "",
+        language: res.language ?? "text",
+        truncated: res.truncated,
+      };
+      this.activeWorkspaceTab = "preview";
+    } catch (err) {
+      this.workspaceError = err instanceof Error ? err.message : `Failed to preview ${file.name}.`;
+    } finally {
+      this.workspaceLoading = false;
+    }
+  }
+
+  private getMatchingSlashCommands(): readonly ChatSlashCommandDef[] {
+    if (this.slashPopupDismissed) {
+      return [];
+    }
+    const val = this.inputText;
+    if (!val.startsWith("/") || /\s/.test(val)) {
+      return [];
+    }
+    const q = val.toLowerCase();
+    return CHAT_SLASH_COMMANDS.filter((c) => c.command.startsWith(q));
+  }
+
+  private executeOrInsertSlashCommand(def: ChatSlashCommandDef, submitImmediate: boolean) {
+    this.slashPopupDismissed = false;
+    if (submitImmediate && def.immediate) {
+      this.inputText = "";
+      if (def.command === "/clear") {
+        this.app.chat.messages = [];
+        this.app.requestUpdate();
+        return;
+      }
+      if (def.command === "/new") {
+        this.handleNewSession();
+        return;
+      }
+      if (def.command === "/model") {
+        this.modelSelectEl?.focus();
+        return;
+      }
+      if (def.command === "/help") {
+        const helpText = CHAT_SLASH_COMMANDS.map((c) => `- \`${c.command}\` — ${c.description}`).join("\n");
+        this.app.chat.messages = [
+          ...this.app.chat.messages,
+          {
+            id: `help-${Date.now()}`,
+            role: "system",
+            ts: Date.now(),
+            content: `**Web Chat Slash Commands**\n${helpText}`,
+          },
+        ];
+        this.app.requestUpdate();
+        return;
+      }
+    }
+    this.inputText = `${def.command} `;
+    this.slashPopupDismissed = true;
+    this.inputEl?.focus();
+  }
+
+  private async ingestImageFiles(files: FileList | File[]) {
+    this.attachmentError = "";
+    const next = [...this.pendingAttachments];
+    for (const file of Array.from(files)) {
+      const mime = file.type.toLowerCase();
+      if (!ALLOWED_IMAGE_MIME_TYPES.has(mime)) {
+        this.attachmentError = `Unsupported image type "${file.type || file.name}". Allowed: PNG, JPEG, WebP, GIF.`;
+        continue;
+      }
+      if (file.size <= 0 || file.size > MAX_IMAGE_ATTACHMENT_BYTES) {
+        this.attachmentError = `Image "${file.name}" exceeds 5 MB limit.`;
+        continue;
+      }
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result ?? ""));
+        reader.onerror = () => reject(new Error(`Failed to read ${file.name}`));
+        reader.readAsDataURL(file);
+      }).catch((err) => {
+        this.attachmentError = err instanceof Error ? err.message : "Failed to read image.";
+        return "";
+      });
+      if (!dataUrl) {
+        continue;
+      }
+      const commaIdx = dataUrl.indexOf(",");
+      const base64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
+      next.push({
+        type: "image",
+        mimeType: mime,
+        fileName: file.name || `image-${next.length + 1}.${mime.split("/")[1] ?? "png"}`,
+        content: base64,
+        dataUrl,
+        sizeBytes: file.size,
+      });
+    }
+    this.pendingAttachments = next;
+  }
+
+  private handlePaste = (e: ClipboardEvent) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    const imageFiles: File[] = [];
+    for (const item of Array.from(items)) {
+      if (item.kind === "file" && item.type.startsWith("image/")) {
+        const f = item.getAsFile();
+        if (f) imageFiles.push(f);
+      }
+    }
+    if (imageFiles.length > 0) {
+      e.preventDefault();
+      void this.ingestImageFiles(imageFiles);
+    }
+  };
+
+  private handleDragOver = (e: DragEvent) => {
+    if (e.dataTransfer?.types?.includes("Files")) {
+      e.preventDefault();
+      this.isDragOver = true;
+    }
+  };
+
+  private handleDragLeave = () => {
+    this.isDragOver = false;
+  };
+
+  private handleDrop = (e: DragEvent) => {
+    e.preventDefault();
+    this.isDragOver = false;
+    if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
+      void this.ingestImageFiles(e.dataTransfer.files);
+    }
+  };
+
+  private removePendingAttachment(idx: number) {
+    this.pendingAttachments = this.pendingAttachments.filter((_, i) => i !== idx);
   }
 
   private handleSend() {
     const text = this.inputText.trim();
-    if (!text) return;
+    const attachments = this.pendingAttachments;
+    if (!text && attachments.length === 0) return;
     this.inputText = "";
+    this.pendingAttachments = [];
+    this.attachmentError = "";
+    this.slashPopupDismissed = false;
     this.app.chat.send(text, {
       executionProfile: this.executionProfile,
       cwd: this.projectCwd.trim() || undefined,
+      ...(attachments.length > 0 ? { attachments } : {}),
     });
   }
 
   private handleKeyDown(e: KeyboardEvent) {
+    const slashMatches = this.getMatchingSlashCommands();
+    if (slashMatches.length > 0) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        this.slashSelectedIndex = (this.slashSelectedIndex + 1) % slashMatches.length;
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        this.slashSelectedIndex =
+          (this.slashSelectedIndex - 1 + slashMatches.length) % slashMatches.length;
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        this.slashPopupDismissed = true;
+        return;
+      }
+      if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && !e.isComposing)) {
+        const chosen = slashMatches[Math.min(this.slashSelectedIndex, slashMatches.length - 1)];
+        if (chosen) {
+          e.preventDefault();
+          this.executeOrInsertSlashCommand(chosen, e.key === "Enter");
+          return;
+        }
+      }
+    }
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
       this.handleSend();
@@ -245,6 +482,16 @@ export class ChatView extends LitElement {
             style="position: relative; background: var(--bg-chip, rgba(22, 50, 44, 0.7)); border: 1px solid var(--border-medium, var(--border)); color: var(--foreground); padding: 10px 16px; border-radius: var(--radius-lg, 16px); max-width: 75%; font-size: 14px; line-height: 1.5; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2); word-break: break-word;"
           >
             ${unsafeHTML(renderMarkdown(cleanContent))}
+            ${msg.attachments && msg.attachments.length > 0 ? html`
+              <div style="display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px;">
+                ${msg.attachments.map((att) => html`
+                  <div style="display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; background: var(--bg-elevated); border: 1px solid var(--border-hairline); border-radius: 6px; font-size: 11px;">
+                    ${att.dataUrl ? html`<img src=${att.dataUrl} alt=${att.fileName} style="width: 24px; height: 24px; object-fit: cover; border-radius: 3px;" />` : ""}
+                    <span>${att.fileName}</span>
+                  </div>
+                `)}
+              </div>
+            ` : ""}
           </div>
         </div>
       `;
@@ -314,7 +561,8 @@ export class ChatView extends LitElement {
     const busy = this.app.chat.isBusy;
     const loading = this.app.chatModelsLoading;
     const sessionKey = this.app.chat.sessionKey;
-    const defaultModel = "claude-sonnet-4-20250514";
+    const defaultModel =
+      this.app.chatDefaultModel || this.app.chatModelCatalog[0]?.id || "";
 
     const { currentOverride, defaultLabel, options } = resolveChatModelSelectState(
       this.app.chatModelCatalog,
@@ -436,18 +684,20 @@ export class ChatView extends LitElement {
 
   private renderWorkspaceDrawer() {
     return html`
-      <aside class="chat-workspace-drawer" style="width: 320px; border-left: 1px solid var(--border-hairline); background: var(--surface-flat, var(--bg-elevated)); display: flex; flex-direction: column; height: 100%; overflow: hidden; flex-shrink: 0;">
+      <aside class="chat-workspace-drawer" data-testid="workspace-drawer" style="width: 320px; border-left: 1px solid var(--border-hairline); background: var(--surface-flat, var(--bg-elevated)); display: flex; flex-direction: column; height: 100%; overflow: hidden; flex-shrink: 0;">
         <!-- Drawer Tabs Header -->
         <div style="padding: 10px 12px; border-bottom: 1px solid var(--border-hairline); display: flex; align-items: center; justify-content: space-between; font-size: 12px;">
           <div style="display: flex; gap: 8px;">
             <button
+              type="button"
               class="workspace-tab-btn"
               style="background: transparent; border: none; font-size: 11px; font-weight: 600; cursor: pointer; padding: 4px 6px; border-radius: 4px; color: ${this.activeWorkspaceTab === 'files' ? 'var(--accent)' : 'var(--muted)'}; border-bottom: 2px solid ${this.activeWorkspaceTab === 'files' ? 'var(--accent)' : 'transparent'};"
               @click=${() => { this.activeWorkspaceTab = 'files'; }}
             >
-              Files & Git
+              Files
             </button>
             <button
+              type="button"
               class="workspace-tab-btn"
               style="background: transparent; border: none; font-size: 11px; font-weight: 600; cursor: pointer; padding: 4px 6px; border-radius: 4px; color: ${this.activeWorkspaceTab === 'preview' ? 'var(--accent)' : 'var(--muted)'}; border-bottom: 2px solid ${this.activeWorkspaceTab === 'preview' ? 'var(--accent)' : 'transparent'};"
               @click=${() => { this.activeWorkspaceTab = 'preview'; }}
@@ -455,18 +705,29 @@ export class ChatView extends LitElement {
               Preview ${this.selectedArtifact ? `(${this.selectedArtifact.name})` : ""}
             </button>
           </div>
-          <button
-            type="button"
-            class="workspace-close-btn"
-            aria-label="Close workspace drawer"
-            style="background: transparent; border: none; color: var(--muted); cursor: pointer; font-size: 14px; padding: 2px 6px; min-width: 24px; min-height: 24px;"
-            @click=${() => { this.showWorkspaceDrawer = false; }}
-            title="Close workspace drawer"
-          >×</button>
+          <div style="display: flex; align-items: center; gap: 4px;">
+            <button
+              type="button"
+              class="workspace-refresh-btn"
+              aria-label="Refresh workspace files"
+              style="background: transparent; border: none; color: var(--muted); cursor: pointer; font-size: 11px; padding: 2px 6px; min-height: 24px;"
+              @click=${() => void this.loadWorkspaceFiles()}
+              title="Refresh workspace files"
+            >↻</button>
+            <button
+              type="button"
+              class="workspace-close-btn"
+              aria-label="Close workspace drawer"
+              style="background: transparent; border: none; color: var(--muted); cursor: pointer; font-size: 14px; padding: 2px 6px; min-width: 24px; min-height: 24px;"
+              @click=${() => { this.showWorkspaceDrawer = false; }}
+              title="Close workspace drawer"
+            >×</button>
+          </div>
         </div>
 
         <!-- Drawer Content -->
         <div style="flex: 1; overflow-y: auto; padding: 12px;">
+          ${this.workspaceError ? html`<div data-testid="workspace-error" style="padding: 8px; margin-bottom: 8px; border-radius: var(--radius-sm); background: rgba(239, 68, 68, 0.12); color: var(--danger, #f87171); font-size: 11px;">${this.workspaceError}</div>` : ""}
           ${this.activeWorkspaceTab === 'files' ? this.renderWorkspaceFiles() : this.renderWorkspacePreview()}
         </div>
       </aside>
@@ -476,38 +737,41 @@ export class ChatView extends LitElement {
   private renderWorkspaceFiles() {
     return html`
       <div style="display: flex; flex-direction: column; gap: 10px;">
-        <!-- Git Status Summary -->
+        <!-- Workspace Summary -->
         <div class="surface-flat--subtle" style="padding: 8px 10px; border-radius: var(--radius-sm); border: 1px solid var(--border-subtle);">
           <div style="display: flex; align-items: center; justify-content: space-between; font-size: 11px; font-weight: 600;">
-            <span style="display: flex; align-items: center; gap: 6px;">
+            <span style="display: flex; align-items: center; gap: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
               ${renderIcon("folder", "12px", "color: var(--accent);")}
-              <span>${this.projectCwd || "Workspace Root"}</span>
+              <span>${this.workspaceRootLabel || this.projectCwd || "Workspace Root"}</span>
             </span>
-            <span style="font-family: var(--mono); font-size: 10px; color: var(--ok, #22c55e); background: rgba(34, 197, 94, 0.1); padding: 1px 5px; border-radius: 3px;">git:main</span>
-          </div>
-          <div style="font-size: 10px; color: var(--muted); margin-top: 4px;">
-            SQLite WAL session sync active
           </div>
         </div>
 
         <!-- File List -->
         <div style="display: flex; flex-direction: column; gap: 2px;">
           <div style="font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin-bottom: 4px;">
-            Active Files (${this.workspaceFiles.length})
+            Workspace Entries (${this.workspaceFiles.length})
           </div>
+          ${this.workspaceLoading && this.workspaceFiles.length === 0 ? html`
+            <div style="padding: 16px; text-align: center; color: var(--muted); font-size: 11px;">Loading workspace files...</div>
+          ` : ""}
+          ${!this.workspaceLoading && this.workspaceFiles.length === 0 ? html`
+            <div style="padding: 16px; text-align: center; color: var(--muted); font-size: 11px;">No files found in active workspace.</div>
+          ` : ""}
           ${this.workspaceFiles.map((file) => html`
             <button
               type="button"
               class="workspace-file-row"
-              style="width: 100%; font: inherit; text-align: left; display: flex; align-items: center; justify-content: space-between; padding: 5px 8px; border-radius: var(--radius-sm); font-size: 11px; cursor: pointer; background: var(--surface-flat-muted); border: 1px solid var(--border-subtle); margin-bottom: 2px; color: inherit;"
-              @click=${() => this.selectFileForPreview(file)}
+              data-testid="workspace-file-row"
+              style="width: 100%; font: inherit; text-align: left; display: flex; align-items: center; justify-content: space-between; padding: 5px 8px; border-radius: var(--radius-sm); font-size: 11px; cursor: ${file.type === 'dir' ? 'default' : 'pointer'}; background: var(--surface-flat-muted); border: 1px solid var(--border-subtle); margin-bottom: 2px; color: inherit;"
+              @click=${() => void this.selectFileForPreview(file)}
             >
               <span style="display: flex; align-items: center; gap: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
                 ${renderIcon(file.type === "dir" ? "folder" : "fileText", "12px", "color: var(--muted);")}
                 <span style="font-family: var(--mono); font-size: 10px;">${file.name}</span>
               </span>
-              <span style="font-size: 9px; padding: 1px 4px; border-radius: 2px; text-transform: lowercase; font-family: var(--mono); background: ${file.status === 'modified' ? 'rgba(245, 158, 11, 0.15)' : file.status === 'staged' ? 'rgba(34, 197, 94, 0.15)' : 'rgba(255, 255, 255, 0.05)'}; color: ${file.status === 'modified' ? 'var(--warn, #f59e0b)' : file.status === 'staged' ? 'var(--ok, #22c55e)' : 'var(--muted)'};">
-                ${file.status ?? "clean"}
+              <span style="font-size: 9px; padding: 1px 4px; border-radius: 2px; font-family: var(--mono); color: var(--muted);">
+                ${file.type === "dir" ? "dir" : file.size !== undefined ? `${file.size}B` : "file"}
               </span>
             </button>
           `)}
@@ -520,16 +784,16 @@ export class ChatView extends LitElement {
     if (!this.selectedArtifact) {
       return html`
         <div style="padding: 24px; text-align: center; color: var(--muted); font-size: 11px;">
-          Select a file from the list or an artifact from chat to preview diffs and code.
+          Select a file from the list to preview its contents.
         </div>
       `;
     }
 
     return html`
-      <div style="display: flex; flex-direction: column; gap: 8px;">
+      <div data-testid="workspace-preview" style="display: flex; flex-direction: column; gap: 8px;">
         <div style="display: flex; align-items: center; justify-content: space-between; padding-bottom: 6px; border-bottom: 1px solid var(--border-hairline);">
           <span style="font-family: var(--mono); font-size: 11px; font-weight: 600;">${this.selectedArtifact.name}</span>
-          <span style="font-size: 9px; padding: 1px 5px; border-radius: 3px; background: var(--bg-elevated); border: 1px solid var(--border-hairline); font-family: var(--mono); color: var(--muted);">${this.selectedArtifact.language ?? "plain"}</span>
+          <span style="font-size: 9px; padding: 1px 5px; border-radius: 3px; background: var(--bg-elevated); border: 1px solid var(--border-hairline); font-family: var(--mono); color: var(--muted);">${this.selectedArtifact.language ?? "plain"}${this.selectedArtifact.truncated ? " (64KB cap)" : ""}</span>
         </div>
         <pre style="margin: 0; padding: 8px; background: var(--surface-flat-muted); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); font-family: var(--mono); font-size: 10px; line-height: 1.4; overflow-x: auto; white-space: pre-wrap; color: var(--foreground); max-height: 500px; overflow-y: auto;">${this.selectedArtifact.content}</pre>
       </div>
@@ -637,7 +901,68 @@ export class ChatView extends LitElement {
           </div>
 
           <!-- Input & Composer Controls -->
-          <div class="chat-input-area" style="padding: 10px var(--shell-pad); border-top: 1px solid var(--border-hairline); display: flex; flex-direction: column; gap: 8px;">
+          <div
+            class="chat-input-area"
+            @dragover=${this.handleDragOver}
+            @dragleave=${this.handleDragLeave}
+            @drop=${this.handleDrop}
+            style="position: relative; padding: 10px var(--shell-pad); border-top: 1px solid var(--border-hairline); display: flex; flex-direction: column; gap: 8px; ${this.isDragOver ? 'background: rgba(233, 84, 32, 0.08); outline: 1px dashed var(--accent, #E95420);' : ''}"
+          >
+            ${(() => {
+              const slashMatches = this.getMatchingSlashCommands();
+              if (slashMatches.length === 0) return "";
+              const activeIdx = Math.min(this.slashSelectedIndex, slashMatches.length - 1);
+              return html`
+                <div
+                  data-testid="chat-slash-popup"
+                  role="listbox"
+                  aria-label="Slash commands"
+                  style="position: absolute; bottom: 100%; left: var(--shell-pad); right: var(--shell-pad); margin-bottom: 6px; background: var(--bg-elevated, #171C1F); border: 1px solid var(--border); border-radius: var(--radius-md); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); z-index: 40; padding: 4px;"
+                >
+                  ${slashMatches.map((item, idx) => html`
+                    <button
+                      type="button"
+                      data-testid="chat-slash-item"
+                      role="option"
+                      aria-selected=${idx === activeIdx}
+                      @click=${() => this.executeOrInsertSlashCommand(item, Boolean(item.immediate))}
+                      style="width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 10px; border: none; border-radius: var(--radius-sm); cursor: pointer; font-size: 12px; text-align: left; background: ${idx === activeIdx ? 'rgba(233, 84, 32, 0.16)' : 'transparent'}; color: ${idx === activeIdx ? 'var(--foreground)' : 'var(--muted)'};"
+                    >
+                      <span style="font-family: var(--mono); font-weight: 600; color: var(--accent, #E95420);">${item.command}</span>
+                      <span style="flex: 1; font-size: 11px;">${item.description}</span>
+                    </button>
+                  `)}
+                </div>
+              `;
+            })()}
+
+            ${this.attachmentError ? html`
+              <div data-testid="chat-attachment-error" style="font-size: 11px; color: var(--danger, #f87171); padding: 4px 8px; background: rgba(239, 68, 68, 0.1); border-radius: 4px;">
+                ${this.attachmentError}
+              </div>
+            ` : ""}
+
+            ${this.pendingAttachments.length > 0 ? html`
+              <div style="display: flex; flex-wrap: wrap; gap: 6px;">
+                ${this.pendingAttachments.map((att, idx) => html`
+                  <div
+                    data-testid="chat-attachment-chip"
+                    style="display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; background: var(--bg-elevated); border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: 11px; color: var(--foreground);"
+                  >
+                    ${att.dataUrl ? html`<img src=${att.dataUrl} alt=${att.fileName} style="width: 20px; height: 20px; object-fit: cover; border-radius: 3px;" />` : ""}
+                    <span style="max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${att.fileName}</span>
+                    <button
+                      type="button"
+                      data-testid="chat-attachment-remove"
+                      aria-label="Remove attachment ${att.fileName}"
+                      @click=${() => this.removePendingAttachment(idx)}
+                      style="background: transparent; border: none; color: var(--muted); cursor: pointer; font-size: 13px; padding: 0 2px; line-height: 1;"
+                    >×</button>
+                  </div>
+                `)}
+              </div>
+            ` : ""}
+
             <!-- Quiet Instrument Tool Toolbar: Permission Profile & Workspace Cwd & Context Ring -->
             <div style="display: flex; align-items: center; gap: 8px; font-size: 11px;">
               <label for="chat-permission-profile" style="color: var(--muted); font-size: 10px;">Permission:</label>
@@ -671,7 +996,7 @@ export class ChatView extends LitElement {
             </div>
 
             <!-- Input Box -->
-            <div class="chat-input-box" style="display: flex; gap: 8px; background: var(--bg-elevated); padding: 8px; border-radius: var(--radius-md); border: 1px solid var(--border-hairline);">
+            <div class="chat-input-box" style="display: flex; gap: 8px; background: var(--bg-elevated); padding: 8px; border-radius: var(--radius-md); border: 1px solid ${this.isDragOver ? 'var(--accent, #E95420)' : 'var(--border-hairline)'};">
               <input
                 class="chat-input"
                 aria-label=${busy ? t("chat.waiting") : t("chat.messagePlaceholder")}
@@ -679,7 +1004,12 @@ export class ChatView extends LitElement {
                 placeholder=${busy ? t("chat.waiting") : t("chat.messagePlaceholder")}
                 .value=${this.inputText}
                 ?disabled=${busy}
-                @input=${(e: Event) => { this.inputText = (e.target as HTMLInputElement).value; }}
+                @input=${(e: Event) => {
+                  this.inputText = (e.target as HTMLInputElement).value;
+                  this.slashPopupDismissed = false;
+                  this.slashSelectedIndex = 0;
+                }}
+                @paste=${this.handlePaste}
                 @keydown=${this.handleKeyDown}
               />
               ${busy ? html`

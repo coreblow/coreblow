@@ -1,7 +1,7 @@
 import { CoreBlowApp } from "./app.ts";
 import { GatewayBrowserClient, type GatewayEventFrame } from "./gateway.ts";
 import type { ChatEventPayload, AgentEventPayload } from "./app-chat.ts";
-import { loadModels } from "./controllers/models.ts";
+import { loadModelCatalogState } from "./controllers/models.ts";
 import type { ToolApprovalEntry } from "./views/tool-approval-modal.ts";
 
 export class GatewayController {
@@ -99,7 +99,11 @@ export class GatewayController {
   private async loadModelCatalog() {
      if (!this.client) return;
      this.app.chatModelsLoading = true;
-     this.app.chatModelCatalog = await loadModels(this.client);
+     const state = await loadModelCatalogState(this.client);
+     this.app.chatModelCatalog = state.models;
+     if (state.defaultModel) {
+       this.app.chatDefaultModel = state.defaultModel;
+     }
      this.app.chatModelsLoading = false;
   }
 
