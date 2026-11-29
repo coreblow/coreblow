@@ -12,14 +12,18 @@ describe("cron-bots-backend TUI integration", () => {
   describe("Slash command registration", () => {
     it("includes /cron and /schedule aliases in slash commands", () => {
       const all = filterSlashCommands("/");
-      expect(all.some((c) => c.cmd === "/cron")).toBe(true);
-      expect(all.some((c) => c.cmd === "/schedule")).toBe(true);
+      expect(
+        all.some((c) => c.cmd === "/cron" && Boolean(c.aliases?.includes("/schedule"))),
+      ).toBe(true);
+      expect(filterSlashCommands("/sched")[0]?.cmd).toBe("/cron");
     });
 
     it("includes /bots and /channels aliases in slash commands", () => {
       const all = filterSlashCommands("/");
-      expect(all.some((c) => c.cmd === "/bots")).toBe(true);
-      expect(all.some((c) => c.cmd === "/channels")).toBe(true);
+      expect(
+        all.some((c) => c.cmd === "/bots" && Boolean(c.aliases?.includes("/channels"))),
+      ).toBe(true);
+      expect(filterSlashCommands("/cha").some((c) => c.cmd === "/bots")).toBe(true);
     });
 
     it("includes /backend in slash commands", () => {
