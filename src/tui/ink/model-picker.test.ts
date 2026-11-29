@@ -92,11 +92,13 @@ describe("model-picker-utils", () => {
       expect(cycleReasoningEffort("off", "right")).toBe("low");
       expect(cycleReasoningEffort("low", "right")).toBe("medium");
       expect(cycleReasoningEffort("medium", "right")).toBe("high");
-      expect(cycleReasoningEffort("high", "right")).toBe("off");
+      expect(cycleReasoningEffort("high", "right")).toBe("max");
+      expect(cycleReasoningEffort("max", "right")).toBe("off");
     });
 
     it("cycles effort levels to the left", () => {
-      expect(cycleReasoningEffort("off", "left")).toBe("high");
+      expect(cycleReasoningEffort("off", "left")).toBe("max");
+      expect(cycleReasoningEffort("max", "left")).toBe("high");
       expect(cycleReasoningEffort("high", "left")).toBe("medium");
       expect(cycleReasoningEffort("medium", "left")).toBe("low");
       expect(cycleReasoningEffort("low", "left")).toBe("off");

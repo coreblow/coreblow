@@ -6,6 +6,7 @@ export type TuiOptions = {
   token?: string;
   password?: string;
   session?: string;
+  model?: string;
   deliver?: boolean;
   thinking?: string;
   timeoutMs?: number;

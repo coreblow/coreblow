@@ -30,11 +30,105 @@ import { formatDocsLink } from "../terminal/links.js";
 import { theme } from "../terminal/theme.js";
 import { resolveOptionFromCommand, runCommandWithRuntime } from "./cli-utils.js";
 
+export async function runModelPickerCommand(
+  opts: { json?: boolean; provider?: string },
+  runtime = defaultRuntime,
+) {
+  const { checkDefaultModelReadiness, discoverLiveReadyModels } = await import(
+    "../agents/live-model-discovery.js"
+  );
+  const [readiness, discovery] = await Promise.all([
+    checkDefaultModelReadiness(),
+    discoverLiveReadyModels(),
+  ]);
+
+  if (opts.json) {
+    const { writeRuntimeJson } = await import("../runtime.js");
+    writeRuntimeJson(runtime, {
+      model: readiness.activeModel,
+      provider: readiness.provider,
+      ready: readiness.ready,
+      ...(readiness.reason ? { reason: readiness.reason } : {}),
+      ollamaReachable: discovery.ollamaReachable,
+      providers: discovery.providers.map((g) => ({
+        id: g.id,
+        label: g.label,
+        source: g.source,
+        modelCount: g.models.length,
+      })),
+      models: discovery.models,
+    });
+    return;
+  }
+
+  const isInteractiveTty = Boolean(
+    process.stdin.isTTY && process.stdout.isTTY && !process.env.VITEST,
+  );
+  if (!isInteractiveTty) {
+    runtime.log(
+      `Current model: ${readiness.activeModel} (${readiness.ready ? "ready" : readiness.reason ?? "not configured"})`,
+    );
+    runtime.log(`Available ready models: ${discovery.models.length}`);
+    runtime.log(readiness.guidance);
+    return;
+  }
+
+  const { runInteractiveModelPicker } = await import("../tui/ink/run-model-picker.js");
+  const filteredDiscovery = opts.provider?.trim()
+    ? {
+        ...discovery,
+        providers: discovery.providers.filter(
+          (p) => p.id.toLowerCase() === opts.provider!.trim().toLowerCase(),
+        ),
+        models: discovery.models.filter(
+          (m) => m.provider.toLowerCase() === opts.provider!.trim().toLowerCase(),
+        ),
+      }
+    : discovery;
+
+  const outcome = await runInteractiveModelPicker({
+    discovery: filteredDiscovery,
+    currentModel: readiness.activeModel,
+    currentSource: readiness.ready ? readiness.provider : "not configured",
+  });
+
+  if (outcome.action === "selected") {
+    runtime.log(
+      outcome.saveDefault
+        ? `Default model set to ${outcome.modelId} (effort: ${outcome.effort}).`
+        : `Session model selected: ${outcome.modelId} (effort: ${outcome.effort}).`,
+    );
+    return;
+  }
+
+  if (outcome.action === "configure") {
+    const { onboardCommand } = await import("../commands/onboard.js");
+    await onboardCommand({}, runtime);
+  }
+}
+
 function runModelsCommand(action: () => Promise<void>) {
   return runCommandWithRuntime(defaultRuntime, action);
 }
 
 export function registerModelsCli(program: Command) {
+  program
+    .command("model")
+    .description("Interactively select or inspect the active model")
+    .option("--json", t("cli_help.options.json_text"), false)
+    .option("--provider <name>", t("cli_help.models.options.provider_filter"))
+    .action(async (opts) => {
+      await runModelsCommand(async () => {
+        await runModelPickerCommand(
+          {
+            json: Boolean(opts.json),
+            provider: opts.provider as string | undefined,
+          },
+          defaultRuntime,
+        );
+      });
+    });
+
   const models = program
     .command("models")
     .description(t("cli_help.models.description"))

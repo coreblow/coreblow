@@ -137,9 +137,18 @@ export function registerPreActionHooks(program: Command, programVersion: string)
     if (jsonOutputMode) {
       routeLogsToStderr();
     }
+    const isQuietUtilityCommand =
+      commandPath[0] === "model" ||
+      commandPath[0] === "models" ||
+      commandPath[0] === "status" ||
+      commandPath[0] === "health" ||
+      commandPath[0] === "doctor" ||
+      commandPath[0] === "skills" ||
+      commandPath[0] === "sessions";
     const hideBanner =
       isTruthyEnvValue(process.env.COREBLOW_HIDE_BANNER) ||
       jsonOutputMode ||
+      isQuietUtilityCommand ||
       commandPath[0] === "update" ||
       commandPath[0] === "completion" ||
       (commandPath[0] === "plugins" && commandPath[1] === "update");

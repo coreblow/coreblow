@@ -394,6 +394,7 @@ export async function resolveApiKeyForProvider(params: {
       `No API key found for provider "${provider}".`,
       `Auth store: ${authStorePath} (agentDir: ${resolvedAgentDir}).`,
       `Configure auth for this agent (${formatCliCommand("coreblow agents add <id>")}) or copy auth-profiles.json from the main agentDir.`,
+      "Run `coreblow model` to select an active model or `coreblow onboard` to configure a provider.",
     ].join(" "),
   );
 }

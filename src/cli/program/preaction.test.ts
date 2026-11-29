@@ -219,7 +219,7 @@ describe("registerPreActionHooks", () => {
       processArgv: ["node", "coreblow", "status", "--debug"],
     });
 
-    expect(emitCliBannerMock).toHaveBeenCalledWith("9.9.9-test");
+    expect(emitCliBannerMock).not.toHaveBeenCalled();
     expect(setVerboseMock).toHaveBeenCalledWith(true);
     expect(ensureConfigReadyMock).toHaveBeenCalledWith({
       runtime: runtimeMock,
@@ -234,6 +234,7 @@ describe("registerPreActionHooks", () => {
       processArgv: ["node", "coreblow", "message", "send"],
     });
 
+    expect(emitCliBannerMock).toHaveBeenCalledWith("9.9.9-test");
     expect(setVerboseMock).toHaveBeenCalledWith(false);
     expect(process.env.NODE_NO_WARNINGS).toBe("1");
     expect(ensureConfigReadyMock).toHaveBeenCalledWith({
@@ -492,6 +493,18 @@ describe("registerPreActionHooks", () => {
 
     expect(emitCliBannerMock).not.toHaveBeenCalled();
     expect(routeLogsToStderrMock).toHaveBeenCalledOnce();
+  });
+
+  it("suppresses CLI version banner on utility inspection commands without COREBLOW_HIDE_BANNER", async () => {
+    delete process.env.COREBLOW_HIDE_BANNER;
+    for (const cmd of ["model", "models", "status", "health", "doctor", "skills", "sessions"]) {
+      vi.clearAllMocks();
+      await runPreAction({
+        parseArgv: [cmd],
+        processArgv: ["node", "coreblow", cmd],
+      });
+      expect(emitCliBannerMock).not.toHaveBeenCalled();
+    }
   });
 
   beforeAll(() => {

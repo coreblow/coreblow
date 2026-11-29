@@ -2,6 +2,7 @@ import * as readline from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
 import process from "node:process";
 import chalk from "chalk";
+import { VERSION } from "../version.js";
 
 export interface SlashCommandContext {
   sessionId?: string;
@@ -236,7 +237,7 @@ async function executeInteractiveTurn(prompt: string, sessionId: string): Promis
 export async function runInteractiveCliChat(): Promise<void> {
   let sessionId = `cli_${Date.now().toString(36)}`;
 
-  console.log(chalk.bold.hex("#F6C453")("CoreBlow v2.1.2") + chalk.dim(" · Single-Brain :18789"));
+  console.log(chalk.bold.hex("#F6C453")(`CoreBlow v${VERSION}`) + chalk.dim(" · Single-Brain :18789"));
   console.log(
     chalk.dim("Type ") +
       chalk.hex("#F6C453")("/help") +
