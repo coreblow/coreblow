@@ -111,6 +111,12 @@ export const FALLBACK_WEB_SLASH_COMMANDS: readonly ChatSlashCommandItem[] = [
     description: "List installed bundled and workspace skills",
   },
   {
+    command: "/curator",
+    argHint: "[status|run]",
+    category: "tools",
+    description: "Inspect or run automated skill curator lifecycle",
+  },
+  {
     command: "/mcp",
     category: "tools",
     description: "List configured MCP servers and transports",

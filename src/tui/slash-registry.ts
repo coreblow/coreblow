@@ -260,7 +260,7 @@ export const COREBLOW_SLASH_COMMANDS: readonly SlashCommandEntry[] = [
     cmd: "/curator",
     argHint: "[status|run]",
     category: "tools",
-    surfaces: ["tui"],
+    surfaces: ["tui", "web"],
     desc: "Inspect or run automated skill curator lifecycle",
   },
   {
