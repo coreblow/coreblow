@@ -1,5 +1,10 @@
 import { exec } from "node:child_process";
 import process from "node:process";
+import {
+  listSlashCommandsForSurface,
+  type InstalledSkillMetadata,
+  type SlashCommandCategory,
+} from "../slash-registry.js";
 import { inkPalette } from "./theme.js";
 
 export type PermissionMode = "manual" | "acceptEdits" | "plan" | "auto";
@@ -7,62 +12,94 @@ export type PermissionMode = "manual" | "acceptEdits" | "plan" | "auto";
 export interface SlashCommandMatch {
   cmd: string;
   desc: string;
+  aliases?: readonly string[];
+  argHint?: string;
+  category?: SlashCommandCategory;
+  immediate?: boolean;
   isSkill?: boolean;
+  skillSource?: "bundled" | "workspace";
 }
 
-export const BUILTIN_SLASH_COMMANDS: SlashCommandMatch[] = [
-  { cmd: "/help", desc: "Show slash commands" },
-  { cmd: "/model", desc: "Open model switcher" },
-  { cmd: "/chat", desc: "Start a fresh chat turn" },
-  { cmd: "/agent", desc: "Show War Room squad specialist roles" },
-  { cmd: "/tool", desc: "Show active autonomous toolsets summary" },
-  { cmd: "/cron", desc: "Manage 24/7 cron orchestration jobs" },
-  { cmd: "/schedule", desc: "Alias for /cron" },
-  { cmd: "/bots", desc: "Manage connected bot messaging channels" },
-  { cmd: "/channels", desc: "Alias for /bots" },
-  { cmd: "/backend", desc: "Switch shell and tool execution backend" },
-  { cmd: "/setup", desc: "Run setup wizard" },
-  { cmd: "/sessions", desc: "List recent sessions" },
-  { cmd: "/pool", desc: "Manage credential pool and failover" },
-  { cmd: "/memory", desc: "Review Cory dialectic memory and proposals" },
-  { cmd: "/sandbox", desc: "Configure OS-level shell sandbox" },
-  { cmd: "/mode", desc: "Switch between basic and pro UI mode" },
-  { cmd: "/rewind", desc: "Open checkpoint rewind modal" },
-  { cmd: "/rollback", desc: "Undo last file edit checkpoint" },
-  { cmd: "/diff", desc: "View current session file changes" },
-  { cmd: "/clear", desc: "Clear current session" },
-  { cmd: "/compact", desc: "Compact conversation history" },
-  { cmd: "/context", desc: "Inspect current context window usage" },
-  { cmd: "/usage", desc: "View token usage and cost summary" },
-  { cmd: "/desktop", desc: "Launch CoreBlow Studio desktop" },
-  { cmd: "/exit", desc: "Exit CoreBlow TUI" },
-];
+export const BUILTIN_SLASH_COMMANDS: SlashCommandMatch[] = listSlashCommandsForSurface("tui").map(
+  (entry) => ({
+    cmd: entry.cmd,
+    aliases: entry.aliases,
+    argHint: entry.argHint,
+    category: entry.category,
+    desc: entry.desc,
+    immediate: entry.immediate,
+  }),
+);
 
 const PERMISSION_MODES: readonly PermissionMode[] = ["manual", "acceptEdits", "plan", "auto"];
 
+function normalizeSkillSuggestions(
+  availableSkills: ReadonlyArray<string | InstalledSkillMetadata>,
+): SlashCommandMatch[] {
+  const canonicalSet = new Set<string>();
+  for (const builtin of BUILTIN_SLASH_COMMANDS) {
+    canonicalSet.add(builtin.cmd.toLowerCase());
+    for (const alias of builtin.aliases ?? []) {
+      canonicalSet.add(alias.toLowerCase());
+    }
+  }
+
+  const out: SlashCommandMatch[] = [];
+  const seen = new Set<string>();
+  for (const item of availableSkills) {
+    if (typeof item === "string") {
+      const slug = item.trim().replace(/^\/+/, "");
+      const cmd = `/${slug}`;
+      if (!slug || canonicalSet.has(cmd.toLowerCase()) || seen.has(cmd.toLowerCase())) {
+        continue;
+      }
+      seen.add(cmd.toLowerCase());
+      out.push({
+        cmd,
+        desc: `Skill: ${slug}`,
+        isSkill: true,
+        skillSource: "workspace",
+      });
+      continue;
+    }
+    const cmd = item.cmd.startsWith("/") ? item.cmd : `/${item.cmd}`;
+    if (canonicalSet.has(cmd.toLowerCase()) || seen.has(cmd.toLowerCase())) {
+      continue;
+    }
+    seen.add(cmd.toLowerCase());
+    out.push({
+      cmd,
+      desc: item.desc || `Skill: ${item.name}`,
+      isSkill: true,
+      skillSource: item.source,
+    });
+  }
+  return out;
+}
+
 /**
- * Filter slash commands and skills based on user typing.
+ * Filter canonical slash commands first, then matching installed skills below.
  */
 export function filterSlashCommands(
   query: string,
-  availableSkills: string[] = [],
+  availableSkills: ReadonlyArray<string | InstalledSkillMetadata> = [],
 ): SlashCommandMatch[] {
   const q = query.trim().toLowerCase();
-  const all: SlashCommandMatch[] = [...BUILTIN_SLASH_COMMANDS];
-
-  for (const skill of availableSkills) {
-    all.push({
-      cmd: `/${skill}`,
-      desc: `Skill: ${skill}`,
-      isSkill: true,
-    });
-  }
+  const skills = normalizeSkillSuggestions(availableSkills);
 
   if (!q || q === "/") {
-    return all;
+    return [...BUILTIN_SLASH_COMMANDS, ...skills];
   }
 
-  return all.filter((c) => c.cmd.toLowerCase().includes(q));
+  const matchesBuiltin = BUILTIN_SLASH_COMMANDS.filter(
+    (c) =>
+      c.cmd.toLowerCase().includes(q) ||
+      Boolean(c.aliases?.some((alias) => alias.toLowerCase().includes(q))),
+  );
+  const matchesSkills = skills.filter(
+    (s) => s.cmd.toLowerCase().includes(q) || s.desc.toLowerCase().includes(q),
+  );
+  return [...matchesBuiltin, ...matchesSkills];
 }
 
 /**

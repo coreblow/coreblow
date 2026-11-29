@@ -19,6 +19,11 @@ import { VERSION } from "../../version.js";
 import { buildSandboxedCommand, type SandboxMode } from "../../security/os-sandbox.js";
 import { getSqliteSession, isSqliteAvailable } from "../../sessions/sqlite-session-store.js";
 import { getUnifiedSession } from "../../sessions/unified-session-store.js";
+import {
+  loadInstalledSkillsMetadata,
+  SLASH_CATEGORY_LABELS,
+  type InstalledSkillMetadata,
+} from "../slash-registry.js";
 import type { TuiBackend, TuiModelChoice } from "../tui-backend.js";
 import type { TuiOptions } from "../tui-types.js";
 import { ApprovalModal, type ApprovalDecision } from "./ApprovalModal.js";
@@ -144,6 +149,7 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
   const [lastCtrlCAt, setLastCtrlCAt] = useState(0);
   const [lastEscAt, setLastEscAt] = useState(0);
   const [modelsList, setModelsList] = useState<TuiModelChoice[]>([]);
+  const [installedSkills, setInstalledSkills] = useState<InstalledSkillMetadata[]>([]);
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const [toolsExpanded, setToolsExpanded] = useState(false);
   const [diffString, setDiffString] = useState("");
@@ -161,6 +167,26 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
     process.stdout.on("resize", onResize);
     return () => {
       process.stdout.off("resize", onResize);
+    };
+  }, []);
+
+  // Lazily scan bundled + workspace SKILL.md frontmatter without blocking first paint or loading extensions
+  useEffect(() => {
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) {
+        return;
+      }
+      try {
+        const workspaceDir = loadConfig().agents?.defaults?.workspace?.trim() || process.cwd();
+        const skills = loadInstalledSkillsMetadata({ workspaceDir });
+        if (!cancelled) {
+          setInstalledSkills(skills);
+        }
+      } catch {}
+    });
+    return () => {
+      cancelled = true;
     };
   }, []);
 
@@ -508,17 +534,277 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
           ]);
           break;
         }
-        case "/clear": {
+        case "/clear":
+        case "/new":
+        case "/reset": {
           setMessages([
             {
               id: String(Date.now()),
               role: "system",
-              text: "Session cleared. Started fresh turn.",
+              text:
+                command === "/clear"
+                  ? "Session cleared. Started fresh turn."
+                  : "Started a fresh session.",
             },
           ]);
           try {
             await backend.resetSession(sessionKeyRef.current, "reset");
           } catch {}
+          break;
+        }
+        case "/version": {
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: String(Date.now()),
+              role: "system",
+              text: `CoreBlow v${VERSION} (${process.platform}/${process.arch}, Node ${process.version})`,
+            },
+          ]);
+          break;
+        }
+        case "/status": {
+          const { formatTuiStatusReport } = await import("./tui-slash-actions.js");
+          const report = await formatTuiStatusReport({
+            activeModel,
+            reasoningEffort,
+            backend,
+            backendBadge,
+            sessionKey: sessionKeyRef.current,
+            messageCount: messages.length,
+            sandboxMode,
+            uiMode,
+          });
+          setMessages((prev) => [
+            ...prev,
+            { id: String(Date.now()), role: "system", text: report },
+          ]);
+          break;
+        }
+        case "/effort":
+        case "/reasoning": {
+          const level = args[0]?.trim().toLowerCase();
+          const validLevels: readonly ReasoningEffort[] = ["off", "low", "medium", "high", "max"];
+          if (!level) {
+            setMessages((prev) => [
+              ...prev,
+              {
+                id: String(Date.now()),
+                role: "system",
+                text: `Current reasoning effort: ${reasoningEffort}. Usage: /effort <off|low|medium|high|max>`,
+              },
+            ]);
+            break;
+          }
+          if (!validLevels.includes(level as ReasoningEffort)) {
+            setMessages((prev) => [
+              ...prev,
+              {
+                id: String(Date.now()),
+                role: "error",
+                text: `Invalid reasoning effort "${level}". Choose one of: off, low, medium, high, max.`,
+              },
+            ]);
+            break;
+          }
+          setReasoningEffort(level as ReasoningEffort);
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: String(Date.now()),
+              role: "system",
+              text: `Reasoning effort set to [${level}].`,
+            },
+          ]);
+          break;
+        }
+        case "/copy": {
+          const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant");
+          if (!lastAssistant?.text.trim()) {
+            setMessages((prev) => [
+              ...prev,
+              {
+                id: String(Date.now()),
+                role: "system",
+                text: "No assistant reply yet to copy.",
+              },
+            ]);
+            break;
+          }
+          const { copyTextToClipboard } = await import("./tui-slash-actions.js");
+          const copied = copyTextToClipboard(lastAssistant.text);
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: String(Date.now()),
+              role: copied.ok ? "system" : "error",
+              text: copied.ok
+                ? `Copied last assistant reply (${lastAssistant.text.length} chars) to clipboard via ${copied.method}.`
+                : `Clipboard copy unavailable (${copied.error}). Use /export md to save instead.`,
+            },
+          ]);
+          break;
+        }
+        case "/export": {
+          const { exportTranscriptToFile } = await import("./tui-slash-actions.js");
+          const res = await exportTranscriptToFile({
+            messages,
+            args,
+            sessionKey: sessionKeyRef.current,
+          });
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: String(Date.now()),
+              role: res.ok ? "system" : "error",
+              text: res.message,
+            },
+          ]);
+          break;
+        }
+        case "/btw": {
+          const question = args.join(" ").trim();
+          if (!question) {
+            setMessages((prev) => [
+              ...prev,
+              {
+                id: String(Date.now()),
+                role: "system",
+                text: "Usage: /btw <side question>",
+              },
+            ]);
+            break;
+          }
+          setMessages((prev) => [...prev, { id: String(Date.now()), role: "user", text: `/btw ${question}` }]);
+          setIsBusy(true);
+          setStatusMsg("Answering /btw side question...");
+          try {
+            const res = await backend.sendChat({
+              sessionKey: sessionKeyRef.current,
+              message: `/btw ${question}`,
+              thinking: reasoningEffort !== "off" ? reasoningEffort : undefined,
+              deliver: opts.deliver,
+            });
+            setActiveRunId(res.runId);
+          } catch (err) {
+            setIsBusy(false);
+            setMessages((prev) => [
+              ...prev,
+              { id: String(Date.now()), role: "error", text: `/btw failed: ${String(err)}` },
+            ]);
+          }
+          break;
+        }
+        case "/plan": {
+          const objective = args.join(" ").trim();
+          if (!objective) {
+            setPermissionMode("plan");
+            setMessages((prev) => [
+              ...prev,
+              {
+                id: String(Date.now()),
+                role: "system",
+                text: "Plan mode enabled. Provide an objective (`/plan <task>`) to outline an implementation plan.",
+              },
+            ]);
+            break;
+          }
+          setPermissionMode("plan");
+          setMessages((prev) => [...prev, { id: String(Date.now()), role: "user", text: `/plan ${objective}` }]);
+          setIsBusy(true);
+          setStatusMsg("Drafting plan...");
+          try {
+            const res = await backend.sendChat({
+              sessionKey: sessionKeyRef.current,
+              message: `Create a concise step-by-step implementation plan before editing files:\n\n${objective}`,
+              thinking: reasoningEffort !== "off" ? reasoningEffort : undefined,
+              deliver: opts.deliver,
+            });
+            setActiveRunId(res.runId);
+          } catch (err) {
+            setIsBusy(false);
+            setMessages((prev) => [
+              ...prev,
+              { id: String(Date.now()), role: "error", text: `Plan failed: ${String(err)}` },
+            ]);
+          }
+          break;
+        }
+        case "/kanban": {
+          try {
+            const { formatKanbanSummary } = await import("./tui-slash-actions.js");
+            const summary = formatKanbanSummary(args.join(" "));
+            setMessages((prev) => [
+              ...prev,
+              { id: String(Date.now()), role: "system", text: summary },
+            ]);
+          } catch (err) {
+            setMessages((prev) => [
+              ...prev,
+              { id: String(Date.now()), role: "error", text: `Kanban failed: ${String(err)}` },
+            ]);
+          }
+          break;
+        }
+        case "/skills": {
+          const { formatSkillsSummary } = await import("./tui-slash-actions.js");
+          const latestSkills =
+            installedSkills.length > 0
+              ? installedSkills
+              : loadInstalledSkillsMetadata({
+                  workspaceDir: loadConfig().agents?.defaults?.workspace?.trim() || process.cwd(),
+                });
+          if (installedSkills.length === 0 && latestSkills.length > 0) {
+            setInstalledSkills(latestSkills);
+          }
+          const summary = formatSkillsSummary(latestSkills, args.join(" "));
+          setMessages((prev) => [
+            ...prev,
+            { id: String(Date.now()), role: "system", text: summary },
+          ]);
+          break;
+        }
+        case "/curator": {
+          try {
+            const { formatCuratorSummary } = await import("./tui-slash-actions.js");
+            const summary = await formatCuratorSummary(args.join(" "));
+            setMessages((prev) => [
+              ...prev,
+              { id: String(Date.now()), role: "system", text: summary },
+            ]);
+          } catch (err) {
+            setMessages((prev) => [
+              ...prev,
+              { id: String(Date.now()), role: "error", text: `Curator failed: ${String(err)}` },
+            ]);
+          }
+          break;
+        }
+        case "/mcp": {
+          const { formatMcpSummary } = await import("./tui-slash-actions.js");
+          const summary = await formatMcpSummary();
+          setMessages((prev) => [
+            ...prev,
+            { id: String(Date.now()), role: "system", text: summary },
+          ]);
+          break;
+        }
+        case "/plugins": {
+          const { formatPluginsSummary } = await import("./tui-slash-actions.js");
+          const summary = formatPluginsSummary();
+          setMessages((prev) => [
+            ...prev,
+            { id: String(Date.now()), role: "system", text: summary },
+          ]);
+          break;
+        }
+        case "/doctor": {
+          const { formatDoctorSummary } = await import("./tui-slash-actions.js");
+          const summary = await formatDoctorSummary(installedSkills.length);
+          setMessages((prev) => [
+            ...prev,
+            { id: String(Date.now()), role: "system", text: summary },
+          ]);
           break;
         }
         case "/rollback": {
@@ -580,7 +866,35 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
           setModal("sessions");
           break;
         }
-        default:
+        default: {
+          const matchedSkill = installedSkills.find((s) => s.cmd === command);
+          if (matchedSkill) {
+            const task = args.join(" ").trim();
+            setMessages((prev) => [
+              ...prev,
+              { id: String(Date.now()), role: "user", text: cmdText.trim() },
+            ]);
+            setIsBusy(true);
+            setStatusMsg(`Running skill ${matchedSkill.cmd}...`);
+            try {
+              const res = await backend.sendChat({
+                sessionKey: sessionKeyRef.current,
+                message: task
+                  ? `Use skill "${matchedSkill.name}": ${task}`
+                  : `Load and follow skill "${matchedSkill.name}" (${matchedSkill.desc}).`,
+                thinking: reasoningEffort !== "off" ? reasoningEffort : undefined,
+                deliver: opts.deliver,
+              });
+              setActiveRunId(res.runId);
+            } catch (err) {
+              setIsBusy(false);
+              setMessages((prev) => [
+                ...prev,
+                { id: String(Date.now()), role: "error", text: `Skill send failed: ${String(err)}` },
+              ]);
+            }
+            break;
+          }
           setMessages((prev) => [
             ...prev,
             {
@@ -589,9 +903,22 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
               text: `Unknown slash command: ${command}. Type /help.`,
             },
           ]);
+        }
       }
     },
-    [backend, exit, messages, activeModel, resumeSessionRecord, uiMode],
+    [
+      backend,
+      backendBadge,
+      exit,
+      installedSkills,
+      messages,
+      activeModel,
+      opts.deliver,
+      reasoningEffort,
+      resumeSessionRecord,
+      sandboxMode,
+      uiMode,
+    ],
   );
 
   const handleSubmit = useCallback(async () => {
@@ -745,14 +1072,14 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
     }
   }, [inputVal, backend, opts.deliver, reasoningEffort, handleSlashCommand, sandboxMode]);
 
-  // Autocomplete matching for slash commands (computed before useInput for fresh key handling)
+  // Autocomplete matching for slash commands + lazily discovered installed skills
   const slashMatches = useMemo(
-    () => (inputVal.startsWith("/") ? filterSlashCommands(inputVal) : []),
-    [inputVal],
+    () => (inputVal.startsWith("/") ? filterSlashCommands(inputVal, installedSkills) : []),
+    [inputVal, installedSkills],
   );
   const slashPopupOpen = isSlashPopupActive(inputVal, slashMatches, slashPopupDismissed);
   const visibleSlashWindow = useMemo(
-    () => getVisibleSlashWindow(slashMatches, slashSelectedIndex, 5),
+    () => getVisibleSlashWindow(slashMatches, slashSelectedIndex, 7),
     [slashMatches, slashSelectedIndex],
   );
 
@@ -1281,22 +1608,30 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
           paddingX={2}
           paddingY={1}
           marginY={1}
-          width={68}
+          width={Math.min(Math.max(terminalColumns - 4, 60), 86)}
         >
           <Text bold color={inkPalette.accent}>
-            CoreBlow Slash Commands
+            CoreBlow Slash Commands ({installedSkills.length} installed skills)
           </Text>
           <Box flexDirection="column" marginY={1}>
             {filterSlashCommands("").map((c) => (
               <Box key={c.cmd} justifyContent="space-between">
-                <Text bold color={inkPalette.text}>
-                  {c.cmd}
+                <Text>
+                  <Text bold color={inkPalette.text}>
+                    {c.cmd}
+                  </Text>
+                  {c.argHint ? <Text color={inkPalette.dim}> {c.argHint}</Text> : null}
                 </Text>
-                <Text color={inkPalette.dim}>{c.desc}</Text>
+                <Text color={inkPalette.dim}>
+                  {c.category ? `[${SLASH_CATEGORY_LABELS[c.category]}] ` : ""}
+                  {c.desc}
+                </Text>
               </Box>
             ))}
           </Box>
-          <Text color={inkPalette.dim}>Press Esc to close this menu.</Text>
+          <Text color={inkPalette.dim}>
+            Type /skills to list skills · Up/Down + Tab/Enter to pick · Esc to close.
+          </Text>
         </Box>
       )}
 
@@ -1315,13 +1650,23 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
               {visibleSlashWindow.items.map((m, idx) => {
                 const absoluteIdx = visibleSlashWindow.windowStart + idx;
                 const isSelected = absoluteIdx === visibleSlashWindow.activeIndex;
+                const badge = m.isSkill
+                  ? "[skill]"
+                  : m.category
+                    ? `[${SLASH_CATEGORY_LABELS[m.category]}]`
+                    : "";
                 return (
                   <Box key={m.cmd} justifyContent="space-between">
-                    <Text color={isSelected ? inkPalette.accent : inkPalette.dim}>
-                      {isSelected ? "❯ " : "  "}
-                      {m.cmd}
+                    <Text>
+                      <Text color={isSelected ? inkPalette.accent : inkPalette.dim}>
+                        {isSelected ? "❯ " : "  "}
+                        {m.cmd}
+                      </Text>
+                      {m.argHint ? <Text color={inkPalette.dim}> {m.argHint}</Text> : null}
                     </Text>
-                    <Text color={inkPalette.dim}>{m.desc}</Text>
+                    <Text color={inkPalette.dim}>
+                      {m.desc} {badge ? <Text color={m.isSkill ? inkPalette.accentSoft : inkPalette.dim}>{badge}</Text> : null}
+                    </Text>
                   </Box>
                 );
               })}

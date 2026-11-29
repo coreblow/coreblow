@@ -2,6 +2,7 @@ import type { SlashCommand } from "@mariozechner/pi-tui";
 import { listChatCommands, listChatCommandsForConfig } from "../auto-reply/commands-registry.js";
 import { formatThinkingLevels, listThinkingLevelLabels } from "../auto-reply/thinking.js";
 import type { CoreBlowConfig } from "../config/types.js";
+import { COREBLOW_SLASH_COMMANDS } from "./slash-registry.js";
 
 const VERBOSE_LEVELS = ["on", "off"];
 const FAST_LEVELS = ["status", "on", "off"];
@@ -58,92 +59,85 @@ export function getSlashCommands(options: SlashCommandOptions = {}): SlashComman
   const usageCompletions = createLevelCompletion(USAGE_FOOTER_LEVELS);
   const elevatedCompletions = createLevelCompletion(ELEVATED_LEVELS);
   const activationCompletions = createLevelCompletion(ACTIVATION_LEVELS);
-  const commands: SlashCommand[] = [
-    { name: "help", description: "Show slash command help" },
+  const levelCompletions = new Map<string, SlashCommand["getArgumentCompletions"]>([
+    [
+      "effort",
+      (prefix: string) =>
+        thinkLevels
+          .filter((v) => v.startsWith(prefix.toLowerCase()))
+          .map((value) => ({ value, label: value })),
+    ],
+    ["fast", fastCompletions],
+    ["verbose", verboseCompletions],
+    ["reasoning", reasoningCompletions],
+    ["usage", usageCompletions],
+    ["elevated", elevatedCompletions],
+    ["activation", activationCompletions],
+  ]);
+
+  const commands: SlashCommand[] = [];
+  const seen = new Set<string>();
+  const addCommand = (entry: SlashCommand) => {
+    if (seen.has(entry.name)) {
+      return;
+    }
+    seen.add(entry.name);
+    commands.push(entry);
+  };
+
+  // Derive core commands + aliases from single source of truth (`COREBLOW_SLASH_COMMANDS`)
+  for (const entry of COREBLOW_SLASH_COMMANDS) {
+    const primaryName = entry.cmd.replace(/^\//, "");
+    const completion = levelCompletions.get(primaryName);
+    addCommand({
+      name: primaryName,
+      description: entry.desc,
+      ...(completion ? { getArgumentCompletions: completion } : {}),
+    });
+    for (const alias of entry.aliases ?? []) {
+      const aliasName = alias.replace(/^\//, "");
+      const aliasCompletion = levelCompletions.get(aliasName) ?? completion;
+      addCommand({
+        name: aliasName,
+        description: `Alias for ${entry.cmd}`,
+        ...(aliasCompletion ? { getArgumentCompletions: aliasCompletion } : {}),
+      });
+    }
+  }
+
+  // Legacy pi-tui extra toggles and aliases
+  const legacyExtras: SlashCommand[] = [
     { name: "commands", description: "Show slash command help" },
-    { name: "status", description: "Show gateway status summary" },
-    { name: "agent", description: "Switch agent (or open picker)" },
     { name: "agents", description: "Open agent picker" },
     { name: "session", description: "Switch session (or open picker)" },
-    { name: "sessions", description: "Open session picker" },
-    { name: "resume", description: "Resume previous session" },
-    { name: "context", description: "Show context window breakdown" },
-    { name: "compact", description: "Compact conversation history" },
-    { name: "cost", description: "Show estimated session cost" },
-    { name: "pool", description: "Open credential pool monitor" },
-    { name: "cron", description: "Manage 24/7 cron orchestration jobs" },
-    { name: "schedule", description: "Alias for /cron" },
-    {
-      name: "goal",
-      description: "Manage persistent CoreFlow /goal loop (draft | status | wait <pid> | cancel)",
-    },
-    { name: "bots", description: "Manage connected bot messaging channels" },
-    { name: "channels", description: "Alias for /bots" },
-    { name: "backend", description: "Switch shell and tool execution backend" },
-    { name: "memory", description: "Review Cory dialectic memory" },
-    { name: "sandbox", description: "Configure OS-level shell sandbox" },
-    { name: "mode", description: "Switch between basic and pro UI mode" },
-    { name: "rollback", description: "Undo last file edit checkpoint" },
-    { name: "desktop", description: "Launch CoreBlow Studio desktop" },
-    { name: "clear", description: "Start a fresh session" },
-    { name: "setup", description: "Run initial setup wizard" },
-    {
-      name: "model",
-      description: "Set model (or open picker)",
-    },
-    { name: "models", description: "Open model picker" },
     {
       name: "think",
       description: "Set thinking level",
-      getArgumentCompletions: (prefix: any) =>
+      getArgumentCompletions: (prefix: string) =>
         thinkLevels
           .filter((v) => v.startsWith(prefix.toLowerCase()))
           .map((value) => ({ value, label: value })),
     },
-    {
-      name: "fast",
-      description: "Set fast mode on/off",
-      getArgumentCompletions: fastCompletions,
-    },
+    { name: "fast", description: "Set fast mode on/off", getArgumentCompletions: fastCompletions },
     {
       name: "verbose",
       description: "Set verbose on/off",
       getArgumentCompletions: verboseCompletions,
     },
-    {
-      name: "reasoning",
-      description: "Set reasoning on/off",
-      getArgumentCompletions: reasoningCompletions,
-    },
-    {
-      name: "usage",
-      description: "Toggle per-response usage line",
-      getArgumentCompletions: usageCompletions,
-    },
-    {
-      name: "elevated",
-      description: "Set elevated on/off/ask/full",
-      getArgumentCompletions: elevatedCompletions,
-    },
-    {
-      name: "elev",
-      description: "Alias for /elevated",
-      getArgumentCompletions: elevatedCompletions,
-    },
+    { name: "elevated", description: "Set elevated on/off/ask/full", getArgumentCompletions: elevatedCompletions },
+    { name: "elev", description: "Alias for /elevated", getArgumentCompletions: elevatedCompletions },
     {
       name: "activation",
       description: "Set group activation",
       getArgumentCompletions: activationCompletions,
     },
     { name: "abort", description: "Abort active run" },
-    { name: "new", description: "Reset the session" },
-    { name: "reset", description: "Reset the session" },
     { name: "settings", description: "Open settings" },
-    { name: "exit", description: "Exit the TUI" },
-    { name: "quit", description: "Exit the TUI" },
   ];
+  for (const extra of legacyExtras) {
+    addCommand(extra);
+  }
 
-  const seen = new Set(commands.map((command) => command.name));
   const gatewayCommands = options.cfg ? listChatCommandsForConfig(options.cfg) : listChatCommands();
   for (const command of gatewayCommands) {
     const aliases = command.textAliases.length > 0 ? command.textAliases : [`/${command.key}`];
@@ -152,8 +146,7 @@ export function getSlashCommands(options: SlashCommandOptions = {}): SlashComman
       if (!name || seen.has(name)) {
         continue;
       }
-      seen.add(name);
-      commands.push({ name, description: command.description });
+      addCommand({ name, description: command.description });
     }
   }
 
@@ -162,41 +155,23 @@ export function getSlashCommands(options: SlashCommandOptions = {}): SlashComman
 
 export function helpText(options: SlashCommandOptions = {}): string {
   const thinkLevels = formatThinkingLevels(options.provider, options.model, "|");
+  const registryLines = COREBLOW_SLASH_COMMANDS.map((entry) => {
+    const hint = entry.argHint ? ` ${entry.argHint}` : "";
+    const aliasNote = entry.aliases?.length ? ` (or ${entry.aliases.join(", ")})` : "";
+    return `${entry.cmd}${hint}${aliasNote} — ${entry.desc}`;
+  });
   return [
     "Slash commands:",
-    "/help",
+    ...registryLines,
     "/commands",
-    "/status",
-    "/cron",
-    "/goal [status|draft|wait <pid>|cancel|<objective>]",
-    "/bots",
-    "/backend",
-    "/pool",
-    "/memory",
-    "/sandbox",
-    "/mode <basic|pro>",
-    "/context",
-    "/compact [focus]",
-    "/usage or /cost",
-    "/rollback [id]",
-    "/desktop",
-    "/clear",
-    "/setup",
-    "/agent <id> (or /agents)",
-    "/session <key> (or /sessions)",
-    "/resume [id|query]",
-    "/model <provider/model> (or /models)",
     `/think <${thinkLevels}>`,
     "/fast <status|on|off>",
     "/verbose <on|off>",
-    "/reasoning <on|off>",
     "/usage <off|tokens|full>",
     "/elevated <on|off|ask|full>",
     "/elev <on|off|ask|full>",
     "/activation <mention|always>",
-    "/new or /reset",
     "/abort",
     "/settings",
-    "/exit",
   ].join("\n");
 }

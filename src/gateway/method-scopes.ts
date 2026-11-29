@@ -109,6 +109,7 @@ const METHOD_SCOPE_GROUPS: Record<OperatorScope, readonly string[]> = {
     "kanban.list",
     "workspace.files",
     "workspace.read",
+    "commands.list",
   ],
   [WRITE_SCOPE]: [
     "send",
