@@ -66,7 +66,7 @@ function buildProviderGroups(
 export const ModelPickerModal: React.FC<ModelPickerModalProps> = ({
   models,
   providerGroups: explicitGroups,
-  currentModel = "unconfigured",
+  currentModel = "not configured",
   currentSource,
   currentEffort = "off",
   onSelect,
@@ -121,10 +121,17 @@ export const ModelPickerModal: React.FC<ModelPickerModalProps> = ({
   const maxIndex = Math.max(0, (isProviderStep ? providerRowCount : modelRowCount) - 1);
   const safeIndex = Math.min(Math.max(0, selectedIndex), maxIndex);
 
-  const resolvedSource =
-    currentSource ??
-    normalizedModels.find((m) => m.id === currentModel)?.source ??
-    splitModelRef(currentModel).provider;
+  const trimmedCurrentModel = currentModel.trim();
+  const isUnconfigured =
+    !trimmedCurrentModel ||
+    trimmedCurrentModel === "not configured" ||
+    trimmedCurrentModel === "unconfigured";
+  const displayCurrentModel = isUnconfigured ? "not configured" : trimmedCurrentModel;
+  const resolvedSource = isUnconfigured
+    ? currentSource
+    : (currentSource ??
+      normalizedModels.find((m) => m.id === trimmedCurrentModel)?.source ??
+      splitModelRef(trimmedCurrentModel).provider);
 
   const activateModelRow = (idx: number, saveDefault: boolean) => {
     if (onConfigureProvider && idx === activeProviderModels.length) {
@@ -239,7 +246,7 @@ export const ModelPickerModal: React.FC<ModelPickerModalProps> = ({
           Model Selector
         </Text>
         <Text color={inkPalette.dim}>
-          Current: <Text color={inkPalette.text}>{currentModel}</Text>
+          Current: <Text color={inkPalette.text}>{displayCurrentModel}</Text>
           {resolvedSource ? ` · ${resolvedSource}` : ""}
         </Text>
       </Box>

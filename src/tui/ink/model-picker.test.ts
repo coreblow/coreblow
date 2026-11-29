@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
+import React from "react";
+import { renderToString } from "ink";
 import {
   cleanupStaleProviderConfig,
   cycleReasoningEffort,
   normalizeModelId,
   splitModelRef,
 } from "./model-picker-utils.js";
+import { ModelPickerModal } from "./ModelPickerModal.js";
 import type { CoreBlowConfig } from "../../config/types.js";
 
 describe("model-picker-utils", () => {
@@ -102,6 +105,23 @@ describe("model-picker-utils", () => {
       expect(cycleReasoningEffort("high", "left")).toBe("medium");
       expect(cycleReasoningEffort("medium", "left")).toBe("low");
       expect(cycleReasoningEffort("low", "left")).toBe("off");
+    });
+  });
+
+  describe("ModelPickerModal unconfigured rendering", () => {
+    it("displays Current: not configured without fabricating a provider when unconfigured", () => {
+      const output = renderToString(
+        React.createElement(ModelPickerModal, {
+          models: [],
+          currentModel: "",
+          onSelect: () => {},
+          onClose: () => {},
+        }),
+      );
+
+      expect(output).toContain("Current: not configured");
+      expect(output).not.toContain("· coreblow");
+      expect(output).not.toContain("claude-opus");
     });
   });
 });

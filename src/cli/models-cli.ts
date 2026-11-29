@@ -66,7 +66,7 @@ export async function runModelPickerCommand(
   );
   if (!isInteractiveTty) {
     runtime.log(
-      `Current model: ${readiness.activeModel} (${readiness.ready ? "ready" : readiness.reason ?? "not configured"})`,
+      `Current model: ${readiness.activeModel ?? "not configured"} (${readiness.ready ? "ready" : readiness.reason ?? "not configured"})`,
     );
     runtime.log(`Available ready models: ${discovery.models.length}`);
     runtime.log(readiness.guidance);
@@ -88,8 +88,12 @@ export async function runModelPickerCommand(
 
   const outcome = await runInteractiveModelPicker({
     discovery: filteredDiscovery,
-    currentModel: readiness.activeModel,
-    currentSource: readiness.ready ? readiness.provider : "not configured",
+    currentModel: readiness.activeModel ?? "not configured",
+    currentSource: readiness.ready
+      ? (readiness.provider ?? undefined)
+      : readiness.activeModel
+        ? "not configured"
+        : undefined,
   });
 
   if (outcome.action === "selected") {

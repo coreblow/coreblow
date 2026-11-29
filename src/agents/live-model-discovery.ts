@@ -4,7 +4,6 @@ import { resolveAgentModelPrimaryValue } from "../config/model-input.js";
 import type { TuiModelChoice } from "../tui/tui-backend.js";
 import { splitModelRef } from "../tui/ink/model-picker-utils.js";
 import { ensureAuthProfileStore } from "./auth-profiles.js";
-import { DEFAULT_MODEL, DEFAULT_PROVIDER } from "./defaults.js";
 
 export const ACTIONABLE_MODEL_GUIDANCE =
   "Run `coreblow model` to select an active model or `coreblow onboard` to configure a provider.";
@@ -24,8 +23,8 @@ export type LiveModelDiscoveryResult = {
 
 export type DefaultModelReadiness = {
   ready: boolean;
-  activeModel: string;
-  provider: string;
+  activeModel: string | null;
+  provider: string | null;
   reason?: string;
   guidance: string;
   suggestedModels: TuiModelChoice[];
@@ -318,11 +317,7 @@ export async function checkDefaultModelReadiness(params?: {
 }): Promise<DefaultModelReadiness> {
   const env = params?.env ?? process.env;
   const cfg = params?.config ?? loadConfig();
-  const rawPrimary =
-    resolveAgentModelPrimaryValue(cfg.agents?.defaults?.model) ||
-    `${DEFAULT_PROVIDER}/${DEFAULT_MODEL}`;
-  const { provider } = splitModelRef(rawPrimary);
-  const normProvider = normalizeProviderLookup(provider);
+  const rawPrimary = resolveAgentModelPrimaryValue(cfg.agents?.defaults?.model)?.trim() ?? "";
 
   const discovery = await discoverLiveReadyModels({
     config: cfg,
@@ -331,6 +326,20 @@ export async function checkDefaultModelReadiness(params?: {
     fetchFn: params?.fetchFn,
     agentDir: params?.agentDir,
   });
+
+  if (!rawPrimary) {
+    return {
+      ready: false,
+      activeModel: null,
+      provider: null,
+      reason: `No model configured. ${ACTIONABLE_MODEL_GUIDANCE}`,
+      guidance: ACTIONABLE_MODEL_GUIDANCE,
+      suggestedModels: discovery.models,
+    };
+  }
+
+  const { provider } = splitModelRef(rawPrimary);
+  const normProvider = normalizeProviderLookup(provider);
 
   if (normProvider === "ollama") {
     const ready =

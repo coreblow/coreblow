@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { render } from "lit";
 import { loadSlashCommandsState } from "../src/ui/controllers/commands.ts";
+import { loadModelCatalogState } from "../src/ui/controllers/models.ts";
 import { ChatView } from "../src/ui/views/chat.ts";
 import type { CoreBlowApp } from "../src/ui/app.ts";
 
@@ -256,5 +257,28 @@ describe("ChatView workspace ergonomics", () => {
     const errorEl = container.querySelector(".message-error") as HTMLElement;
     expect(errorEl).not.toBeNull();
     expect(errorEl.style.color).toContain("danger");
+  });
+
+  it('shows "Select model..." in dropdown when defaultModel is empty/null and maps null from gateway', async () => {
+    const view = new ChatView();
+    const app = createMockApp();
+    app.chatDefaultModel = "";
+    view.app = app;
+
+    const modelSelectTpl = (view as any).renderModelSelect();
+    const modelContainer = document.createElement("div");
+    render(modelSelectTpl, modelContainer);
+    const firstOption = modelContainer.querySelector("select.chat-model-select option");
+    expect(firstOption?.textContent).toBe("Select model...");
+    expect(modelContainer.textContent).not.toContain("Default (");
+
+    const catalogState = await loadModelCatalogState({
+      request: async () => ({
+        models: [{ id: "ollama/gemma4:12b", name: "gemma4:12b", provider: "ollama" }],
+        defaultModel: null,
+      }),
+    } as never);
+    expect(catalogState.defaultModel).toBe("");
+    expect(catalogState.models).toHaveLength(1);
   });
 });

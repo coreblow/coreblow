@@ -156,5 +156,20 @@ describe("StatusBar & Context Telemetry", () => {
       expect(output).toContain("claude-3-7-sonnet · Local");
       expect(output).not.toContain("─");
     });
+
+    it("renders not configured when no active model is set", () => {
+      const output = renderToString(
+        React.createElement(StatusBar, {
+          model: "",
+          permissionMode: "manual",
+          backendBadge: "Local",
+          columns: 100,
+        }),
+      );
+
+      expect(output).toContain("not configured");
+      expect(output).not.toContain("claude-opus");
+      expect(output).not.toContain("coreblow/native");
+    });
   });
 });

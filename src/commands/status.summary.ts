@@ -144,18 +144,20 @@ export async function getStatusSummary(
     defaultProvider: DEFAULT_PROVIDER,
     defaultModel: DEFAULT_MODEL,
   });
-  const configModel = resolved.model ?? DEFAULT_MODEL;
+  const configModel = resolved.model;
   const configContextTokens =
-    resolveContextTokensForModel({
-      cfg,
-      provider: resolved.provider ?? DEFAULT_PROVIDER,
-      model: configModel,
-      contextTokensOverride: cfg.agents?.defaults?.contextTokens,
-      fallbackContextTokens: DEFAULT_CONTEXT_TOKENS,
-      // Keep `status`/`status --json` startup read-only. These summary lookups
-      // should not kick off background provider discovery or plugin scans.
-      allowAsyncLoad: false,
-    }) ?? DEFAULT_CONTEXT_TOKENS;
+    configModel && resolved.provider
+      ? (resolveContextTokensForModel({
+          cfg,
+          provider: resolved.provider,
+          model: configModel,
+          contextTokensOverride: cfg.agents?.defaults?.contextTokens,
+          fallbackContextTokens: DEFAULT_CONTEXT_TOKENS,
+          // Keep `status`/`status --json` startup read-only. These summary lookups
+          // should not kick off background provider discovery or plugin scans.
+          allowAsyncLoad: false,
+        }) ?? DEFAULT_CONTEXT_TOKENS)
+      : (cfg.agents?.defaults?.contextTokens ?? null);
 
   const now = Date.now();
   const storeCache = new Map<string, Record<string, SessionEntry | undefined>>();
@@ -182,8 +184,8 @@ export async function getStatusSummary(
         const contextTokens =
           resolveContextTokensForModel({
             cfg,
-            provider: resolvedModel.provider,
-            model,
+            provider: resolvedModel.provider ?? undefined,
+            model: model ?? undefined,
             contextTokensOverride: entry?.contextTokens,
             fallbackContextTokens: configContextTokens ?? undefined,
             allowAsyncLoad: false,

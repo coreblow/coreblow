@@ -120,4 +120,28 @@ describe("live model discovery & readiness", () => {
     expect(readiness.guidance).toBe(ACTIONABLE_MODEL_GUIDANCE);
     expect(readiness.suggestedModels.map((m) => m.id)).toEqual(["ollama/gemma4:12b"]);
   });
+
+  it("returns null model and provider when agents.defaults.model.primary is unconfigured", async () => {
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        models: [{ name: "gemma4:12b" }],
+      }),
+    })) as unknown as typeof fetch;
+
+    const readiness = await checkDefaultModelReadiness({
+      config: {},
+      env: {},
+      agentDir: makeEmptyAgentDir(),
+      fetchFn: fetchMock,
+    });
+
+    expect(readiness.ready).toBe(false);
+    expect(readiness.activeModel).toBeNull();
+    expect(readiness.provider).toBeNull();
+    expect(readiness.reason).toContain("No model configured.");
+    expect(readiness.reason).not.toContain("anthropic");
+    expect(readiness.reason).not.toContain("claude-opus-4-6");
+    expect(readiness.suggestedModels.map((m) => m.id)).toEqual(["ollama/gemma4:12b"]);
+  });
 });

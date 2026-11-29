@@ -140,7 +140,11 @@ export const WelcomeHero: React.FC<WelcomeHeroProps> = ({
   cwd = process.cwd(),
 }) => {
   const normalizedVersion = version.replace(/^v/i, "");
-  const modelShortName = model.split("/").pop() || model;
+  const trimmedModel = model.trim();
+  const modelShortName =
+    !trimmedModel || trimmedModel === "not configured"
+      ? "not configured"
+      : trimmedModel.split("/").pop() || trimmedModel;
   const isHealthy = backendBadge === "Local" || backendBadge.includes("18789");
   const variant: OctopusVariant = columns >= 72 ? "standard" : "compact";
   const showWordmark = columns >= WORDMARK_MIN_COLUMNS;

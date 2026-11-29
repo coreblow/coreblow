@@ -1245,4 +1245,22 @@ describe("agentCommand", () => {
       expect(runtime.log).toHaveBeenCalledWith("ok");
     });
   });
+
+  it("fails with model-agnostic guidance instead of provider API key error when no model is configured", async () => {
+    await withTempHome(async (home) => {
+      const store = path.join(home, "sessions.json");
+      vi.spyOn(configModule, "loadConfig").mockReturnValue({
+        agents: {
+          defaults: {
+            workspace: path.join(home, "coreblow"),
+          },
+        },
+        session: { store, mainKey: "main" },
+      } as CoreBlowConfig);
+
+      await expect(agentCommand({ message: "hi", to: "+1555" }, runtime)).rejects.toThrow(
+        'No model configured. Run "coreblow model" or "coreblow onboard".',
+      );
+    });
+  });
 });

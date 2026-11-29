@@ -19,6 +19,7 @@ import {
   readConfigFileSnapshotForWrite,
   setRuntimeConfigSnapshot,
 } from "../config/config.js";
+import { resolveAgentModelPrimaryValue } from "../config/model-input.js";
 import { resolveAgentIdFromSessionKey } from "../config/sessions/main-session.js";
 import type { SessionEntry } from "../config/sessions/types.js";
 import { resolveSessionTranscriptFile } from "../config/sessions/transcript.js";
@@ -40,11 +41,13 @@ import { resolveMessageChannel } from "../utils/message-channel.js";
 import {
   listAgentIds,
   resolveAgentDir,
+  resolveAgentEffectiveModelPrimary,
   resolveEffectiveModelFallbacks,
   resolveSessionAgentId,
   resolveAgentSkillsFilter,
   resolveAgentWorkspaceDir,
 } from "./agent-scope.js";
+import { resolveConfiguredProviderFallback } from "./configured-provider-fallback.js";
 import { ensureAuthProfileStore } from "./auth-profiles.js";
 import { clearSessionAuthProfileOverride } from "./auth-profiles/session-override.js";
 import {
@@ -572,6 +575,22 @@ async function agentCommandInternal(
     const hasExplicitRunOverride = Boolean(explicitProviderOverride || explicitModelOverride);
     if (hasExplicitRunOverride && opts.allowModelOverride !== true) {
       throw new Error("Model override is not authorized for this caller.");
+    }
+    const explicitConfiguredPrimary =
+      resolveAgentEffectiveModelPrimary(cfg, sessionAgentId) ||
+      resolveAgentModelPrimaryValue(cfg.agents?.defaults?.model);
+    const hasConfiguredProviderFallback = Boolean(
+      resolveConfiguredProviderFallback({ cfg, defaultProvider: DEFAULT_PROVIDER }),
+    );
+    const hasSessionRuntimeModel = Boolean(sessionEntry?.model?.trim());
+    if (
+      !explicitConfiguredPrimary &&
+      !hasConfiguredProviderFallback &&
+      !hasStoredOverride &&
+      !hasExplicitRunOverride &&
+      !hasSessionRuntimeModel
+    ) {
+      throw new Error('No model configured. Run "coreblow model" or "coreblow onboard".');
     }
     const needsModelCatalog = hasAllowlist || hasStoredOverride || hasExplicitRunOverride;
     let allowedModelKeys = new Set<string>();

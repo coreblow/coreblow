@@ -24,7 +24,7 @@ export async function loadModelCatalogState(
   try {
     const result = await client.request<{
       models?: ModelCatalogEntry[];
-      defaultModel?: string;
+      defaultModel?: string | null;
     }>("models.list", {});
     return {
       models: Array.isArray(result?.models) ? result.models : [],

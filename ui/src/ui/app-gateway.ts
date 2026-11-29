@@ -103,9 +103,7 @@ export class GatewayController {
      this.app.chatModelsLoading = true;
      const state = await loadModelCatalogState(this.client);
      this.app.chatModelCatalog = state.models;
-     if (state.defaultModel) {
-       this.app.chatDefaultModel = state.defaultModel;
-     }
+     this.app.chatDefaultModel = state.defaultModel;
      this.app.chatModelsLoading = false;
   }
 

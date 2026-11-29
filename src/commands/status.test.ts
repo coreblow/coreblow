@@ -505,8 +505,8 @@ describe("statusCommand", () => {
     expect(payload.memoryPlugin.slot).toBe("memory-core");
     expect(payload.sessions.count).toBe(1);
     expect(payload.sessions.paths).toContain("/tmp/sessions.json");
-    expect(payload.sessions.defaults.model).toBeTruthy();
-    expect(payload.sessions.defaults.contextTokens).toBeGreaterThan(0);
+    expect(payload.sessions.defaults.model).toBeNull();
+    expect(payload.sessions.defaults.contextTokens).toBeNull();
     expect(payload.sessions.recent[0].percentUsed).toBe(50);
     expect(payload.sessions.recent[0].cacheRead).toBe(2_000);
     expect(payload.sessions.recent[0].cacheWrite).toBe(1_000);
@@ -527,6 +527,32 @@ describe("statusCommand", () => {
         includeChannelSecurity: true,
       }),
     );
+  });
+
+  it("displays not configured in formatted output when unconfigured and resolves configured primary model", async () => {
+    const unconfiguredLogs = await runStatusAndGetJoinedLogs();
+    expect(unconfiguredLogs).toContain("default not configured");
+    expect(unconfiguredLogs).not.toContain("claude-opus-4-6");
+
+    const { getStatusSummary } = await import("./status.summary.js");
+    const configuredSummary = await getStatusSummary({
+      config: {
+        session: {},
+        agents: {
+          defaults: {
+            model: { primary: "anthropic/claude-opus-4-6" },
+          },
+        },
+      },
+    });
+    expect(configuredSummary.sessions.defaults.model).toBe("claude-opus-4-6");
+    expect(configuredSummary.sessions.defaults.contextTokens).toBeGreaterThan(0);
+
+    const unconfiguredSummary = await getStatusSummary({
+      config: {},
+    });
+    expect(unconfiguredSummary.sessions.defaults.model).toBeNull();
+    expect(unconfiguredSummary.sessions.defaults.contextTokens).toBeNull();
   });
 
   it("surfaces unknown usage when totalTokens is missing", async () => {

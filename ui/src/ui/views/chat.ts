@@ -620,8 +620,7 @@ export class ChatView extends LitElement {
     const busy = this.app.chat.isBusy;
     const loading = this.app.chatModelsLoading;
     const sessionKey = this.app.chat.sessionKey;
-    const defaultModel =
-      this.app.chatDefaultModel || this.app.chatModelCatalog[0]?.id || "";
+    const defaultModel = this.app.chatDefaultModel || "";
 
     const { currentOverride, defaultLabel, options } = resolveChatModelSelectState(
       this.app.chatModelCatalog,
