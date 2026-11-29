@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Box, Text, useInput } from "ink";
 import { saveProviderSetup, type ProviderSetupParams } from "../../cli/setup-state.js";
+import { VERSION } from "../../version.js";
 import { inkPalette } from "./theme.js";
 
 export interface FirstRunWizardProps {
@@ -161,7 +162,7 @@ export const FirstRunWizard: React.FC<FirstRunWizardProps> = ({ onComplete, onCa
     >
       <Box justifyContent="space-between">
         <Text bold color={inkPalette.accent}>
-          CoreBlow v2.1.2 · First-Run Setup Wizard
+          CoreBlow v{VERSION} · First-Run Setup Wizard
         </Text>
         <Text color={inkPalette.dim}>
           Step: {step === "mode_theme" ? "1/3" : step === "provider" || step === "credentials" ? "2/3" : "3/3"}

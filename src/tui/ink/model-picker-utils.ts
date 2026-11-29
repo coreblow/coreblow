@@ -1,8 +1,8 @@
 import type { CoreBlowConfig } from "../../config/types.js";
 
-export type ReasoningEffort = "off" | "low" | "medium" | "high";
+export type ReasoningEffort = "off" | "low" | "medium" | "high" | "max";
 
-const EFFORT_LEVELS: readonly ReasoningEffort[] = ["off", "low", "medium", "high"];
+const EFFORT_LEVELS: readonly ReasoningEffort[] = ["off", "low", "medium", "high", "max"];
 
 /**
  * Normalizes provider and model id to prevent duplicate prefixes like coreblow/coreblow/native.

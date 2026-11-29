@@ -33,6 +33,11 @@ export const SUB_CLI_DESCRIPTORS = [
     hasSubcommands: true,
   },
   {
+    name: "model",
+    description: commandDescription("model", "Interactively select or inspect the active model"),
+    hasSubcommands: false,
+  },
+  {
     name: "models",
     description: commandDescription("models", "Discover, scan, and configure models"),
     hasSubcommands: true,

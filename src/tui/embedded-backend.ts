@@ -4,6 +4,7 @@ import { DEFAULT_PROVIDER } from "../agents/defaults.js";
 import { onAgentEvent, type AgentEventPayload } from "../infra/agent-events.js";
 import { setEmbeddedMode } from "../infra/embedded-mode.js";
 import { defaultRuntime } from "../runtime.js";
+import { VERSION } from "../version.js";
 import type {
   ChatSendOptions,
   TuiAgentsList,
@@ -242,7 +243,7 @@ export class EmbeddedTuiBackend implements TuiBackend {
 
   async getStatus(): Promise<unknown> {
     return {
-      runtimeVersion: "2.1.2",
+      runtimeVersion: VERSION,
       mode: "embedded",
       providerSummary: [
         "Local Embedded CoreBlow ReAct engine",
@@ -317,55 +318,13 @@ export class EmbeddedTuiBackend implements TuiBackend {
     }
   }
 
-  // ponytail: local model list inferred from config; upgrade when dynamic model probing needed.
   async listModels(): Promise<TuiModelChoice[]> {
     try {
-      const { loadConfig } = await import("../config/config.js");
-      const cfg = loadConfig();
-      const result: TuiModelChoice[] = [];
-      const providers = cfg.models?.providers ?? {};
-      for (const [providerId, providerCfg] of Object.entries(providers)) {
-        if (Array.isArray(providerCfg?.models)) {
-          for (const m of providerCfg.models) {
-            if (m?.id) {
-              result.push({
-                id: `${providerId}/${m.id}`,
-                name: m.name ?? m.id,
-                provider: providerId,
-                contextWindow: m.contextWindow,
-                reasoning: m.reasoning,
-              });
-            }
-          }
-        }
-      }
-      const defaultModels = cfg.agents?.defaults?.models ?? {};
-      for (const [modelKey, modelCfg] of Object.entries(defaultModels)) {
-        if (!result.some((r) => r.id === modelKey)) {
-          const [prov, ...rest] = modelKey.split("/");
-          result.push({
-            id: modelKey,
-            name: (modelCfg as { alias?: string })?.alias ?? rest.join("/") ?? modelKey,
-            provider: prov ?? "default",
-          });
-        }
-      }
-      if (result.length === 0) {
-        result.push({
-          id: "coreblow/native",
-          name: "CoreBlow Native Agent",
-          provider: "coreblow",
-        });
-      }
-      return result;
+      const { discoverLiveReadyModels } = await import("../agents/live-model-discovery.js");
+      const discovery = await discoverLiveReadyModels();
+      return discovery.models;
     } catch {
-      return [
-        {
-          id: "coreblow/native",
-          name: "CoreBlow Native Agent",
-          provider: "coreblow",
-        },
-      ];
+      return [];
     }
   }
 

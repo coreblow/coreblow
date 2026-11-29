@@ -89,6 +89,7 @@ export type TuiModelChoice = {
   id: string;
   name: string;
   provider: string;
+  source?: string;
   contextWindow?: number;
   reasoning?: boolean;
 };

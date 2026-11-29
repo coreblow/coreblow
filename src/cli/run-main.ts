@@ -359,6 +359,68 @@ export async function runCli(argv: string[] = process.argv) {
           }
         }
 
+        // Smart startup auth/model readiness guard when config already exists in interactive TTY
+        if (
+          !hasFlag(normalizedArgv, "--bare") &&
+          !hasFlag(normalizedArgv, "--go") &&
+          !isTruthyEnvValue(process.env.CI)
+        ) {
+          const { checkDefaultModelReadiness, discoverLiveReadyModels } = await import(
+            "../agents/live-model-discovery.js"
+          );
+          const readiness = await checkDefaultModelReadiness();
+          if (!readiness.ready) {
+            console.warn(
+              `[coreblow] Default model "${readiness.activeModel}" is not ready: ${readiness.reason ?? "missing credentials"}`,
+            );
+            const discovery = await discoverLiveReadyModels();
+            if (discovery.models.length > 0) {
+              const { runInteractiveModelPicker } = await import("../tui/ink/run-model-picker.js");
+              const outcome = await runInteractiveModelPicker({
+                discovery,
+                currentModel: readiness.activeModel,
+                currentSource: "not configured",
+              });
+              if (outcome.action === "cancelled") {
+                console.log(readiness.guidance);
+                return;
+              }
+              if (outcome.action === "configure") {
+                const [{ onboardCommand }, { defaultRuntime }] = await Promise.all([
+                  import("../commands/onboard.js"),
+                  import("../runtime.js"),
+                ]);
+                await onboardCommand({}, defaultRuntime);
+              }
+            } else {
+              console.log(readiness.guidance);
+              const [{ onboardCommand }, { defaultRuntime }] = await Promise.all([
+                import("../commands/onboard.js"),
+                import("../runtime.js"),
+              ]);
+              try {
+                await onboardCommand(
+                  {},
+                  {
+                    ...defaultRuntime,
+                    exit: (code: number) => {
+                      if (code === 0 || code === 1) {
+                        throw new FirstRunOnboardCancelledError();
+                      }
+                      defaultRuntime.exit(code);
+                    },
+                  },
+                );
+              } catch (err) {
+                if (err instanceof FirstRunOnboardCancelledError) {
+                  return;
+                }
+                throw err;
+              }
+            }
+          }
+        }
+
         // Session resume flags: -c / --continue or -r / --resume
         const { continueFlag, hasResume, resumeValue, initialModal: initialModalFromResume } =
           resolveSessionResumeParams(normalizedArgv);

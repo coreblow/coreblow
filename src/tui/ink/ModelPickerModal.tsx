@@ -1,5 +1,6 @@
-import React, { useState, useMemo } from "react";
+import React, { useMemo, useState } from "react";
 import { Box, Text, useInput } from "ink";
+import type { TuiModelChoice } from "../tui-backend.js";
 import {
   cycleReasoningEffort,
   normalizeModelId,
@@ -7,94 +8,159 @@ import {
   type ReasoningEffort,
 } from "./model-picker-utils.js";
 import { inkPalette } from "./theme.js";
-import type { TuiModelChoice } from "../tui-backend.js";
+
+export interface ModelPickerProviderGroup {
+  id: string;
+  label: string;
+  source?: string;
+  models: TuiModelChoice[];
+}
 
 export interface ModelPickerModalProps {
   models: TuiModelChoice[];
+  providerGroups?: ModelPickerProviderGroup[];
   currentModel?: string;
+  currentSource?: string;
   currentEffort?: ReasoningEffort;
   onSelect: (modelId: string, effort: ReasoningEffort, saveDefault: boolean) => void;
+  onConfigureProvider?: () => void;
   onClose: () => void;
 }
 
-const CURATED_MODELS: TuiModelChoice[] = [
-  { id: "anthropic/claude-3-7-sonnet", name: "Claude 3.7 Sonnet (Hybrid)", provider: "anthropic", reasoning: true },
-  { id: "anthropic/claude-3-5-sonnet", name: "Claude 3.5 Sonnet", provider: "anthropic" },
-  { id: "anthropic/claude-3-5-haiku", name: "Claude 3.5 Haiku", provider: "anthropic" },
-  { id: "openai/gpt-4o", name: "GPT-4o (Omni)", provider: "openai" },
-  { id: "openai/gpt-4o-mini", name: "GPT-4o Mini", provider: "openai" },
-  { id: "openai/o3-mini", name: "o3-mini (Reasoning)", provider: "openai", reasoning: true },
-  { id: "gemini/gemini-2.0-flash", name: "Gemini 2.0 Flash", provider: "gemini" },
-  { id: "gemini/gemini-2.5-flash", name: "Gemini 2.5 Flash", provider: "gemini" },
-  { id: "openrouter/anthropic/claude-3.7-sonnet", name: "Claude 3.7 Sonnet (via OpenRouter)", provider: "openrouter", reasoning: true },
-  { id: "openrouter/deepseek/deepseek-r1", name: "DeepSeek R1 (via OpenRouter)", provider: "openrouter", reasoning: true },
-  { id: "ollama/llama3.3", name: "Llama 3.3 (Local Ollama)", provider: "ollama" },
-  { id: "ollama/qwen2.5-coder", name: "Qwen 2.5 Coder (Local Ollama)", provider: "ollama" },
-  { id: "coreblow/native", name: "CoreBlow Native Agent", provider: "coreblow" },
-];
+const EFFORT_IMPACT_NOTES: Record<ReasoningEffort, string> = {
+  off: "Direct responses with minimal latency and lowest token cost.",
+  low: "Light thinking pass for quick structured answers.",
+  medium: "Balanced reasoning depth for coding and multi-step tool calls.",
+  high: "Deep reasoning pass; increases latency and token usage.",
+  max: "Maximum reasoning budget for hard debugging and verification.",
+};
+
+function buildProviderGroups(
+  models: TuiModelChoice[],
+  explicitGroups?: ModelPickerProviderGroup[],
+): ModelPickerProviderGroup[] {
+  if (explicitGroups && explicitGroups.length > 0) {
+    return explicitGroups.filter((g) => g.models.length > 0);
+  }
+  const map = new Map<string, ModelPickerProviderGroup>();
+  for (const m of models) {
+    const providerKey = (m.provider || splitModelRef(m.id).provider || "default").toLowerCase();
+    const existing = map.get(providerKey);
+    if (existing) {
+      existing.models.push(m);
+    } else {
+      map.set(providerKey, {
+        id: providerKey,
+        label:
+          providerKey === "ollama"
+            ? "Ollama (local)"
+            : `${providerKey.charAt(0).toUpperCase()}${providerKey.slice(1)}`,
+        source: m.source,
+        models: [m],
+      });
+    }
+  }
+  return Array.from(map.values());
+}
 
 export const ModelPickerModal: React.FC<ModelPickerModalProps> = ({
   models,
-  currentModel = "coreblow/native",
+  providerGroups: explicitGroups,
+  currentModel = "unconfigured",
+  currentSource,
   currentEffort = "off",
   onSelect,
+  onConfigureProvider,
   onClose,
 }) => {
   const [filter, setFilter] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const [selectedProviderId, setSelectedProviderId] = useState<string | null>(null);
   const [effort, setEffort] = useState<ReasoningEffort>(currentEffort);
 
-  // Merge provided models with curated defaults if list is short
-  const allModels = useMemo(() => {
-    const list: TuiModelChoice[] = [];
+  const normalizedModels = useMemo(() => {
     const seen = new Set<string>();
-
-    const addModel = (m: TuiModelChoice) => {
+    const out: TuiModelChoice[] = [];
+    for (const m of models) {
       const normalizedId = normalizeModelId(m.provider, m.id);
       if (!seen.has(normalizedId)) {
         seen.add(normalizedId);
-        list.push({ ...m, id: normalizedId });
+        out.push({ ...m, id: normalizedId });
       }
-    };
-
-    for (const m of models) addModel(m);
-    for (const m of CURATED_MODELS) addModel(m);
-
-    return list;
+    }
+    return out;
   }, [models]);
 
-  const filtered = useMemo(() => {
-    const q = filter.trim().toLowerCase();
-    if (!q) return allModels;
-    return allModels.filter(
-      (m) =>
-        m.id.toLowerCase().includes(q) ||
-        m.name.toLowerCase().includes(q) ||
-        m.provider.toLowerCase().includes(q),
-    );
-  }, [allModels, filter]);
+  const groups = useMemo(
+    () => buildProviderGroups(normalizedModels, explicitGroups),
+    [normalizedModels, explicitGroups],
+  );
 
-  const safeIndex = Math.min(Math.max(0, selectedIndex), Math.max(0, filtered.length - 1));
+  // Adaptive 1-step / 2-step flow: show provider step only when >1 provider is ready,
+  // user hasn't picked one yet, and no type-to-filter query is active.
+  const isProviderStep = groups.length > 1 && selectedProviderId === null && filter.trim() === "";
+
+  const activeProviderModels = useMemo(() => {
+    const q = filter.trim().toLowerCase();
+    if (q) {
+      return normalizedModels.filter(
+        (m) =>
+          m.id.toLowerCase().includes(q) ||
+          m.name.toLowerCase().includes(q) ||
+          m.provider.toLowerCase().includes(q),
+      );
+    }
+    if (selectedProviderId) {
+      return groups.find((g) => g.id === selectedProviderId)?.models ?? normalizedModels;
+    }
+    return groups[0]?.models ?? normalizedModels;
+  }, [filter, normalizedModels, selectedProviderId, groups]);
+
+  const providerRowCount = groups.length + (onConfigureProvider ? 1 : 0) + 1; // +Configure +Cancel
+  const modelRowCount = activeProviderModels.length + (onConfigureProvider ? 1 : 0);
+  const maxIndex = Math.max(0, (isProviderStep ? providerRowCount : modelRowCount) - 1);
+  const safeIndex = Math.min(Math.max(0, selectedIndex), maxIndex);
+
+  const resolvedSource =
+    currentSource ??
+    normalizedModels.find((m) => m.id === currentModel)?.source ??
+    splitModelRef(currentModel).provider;
+
+  const activateModelRow = (idx: number, saveDefault: boolean) => {
+    if (onConfigureProvider && idx === activeProviderModels.length) {
+      onConfigureProvider();
+      return;
+    }
+    const chosen = activeProviderModels[idx];
+    if (chosen) {
+      onSelect(chosen.id, effort, saveDefault);
+    }
+  };
+
+  const activateProviderRow = (idx: number) => {
+    if (idx < groups.length) {
+      const group = groups[idx];
+      if (group) {
+        setSelectedProviderId(group.id);
+        setSelectedIndex(0);
+      }
+      return;
+    }
+    if (onConfigureProvider && idx === groups.length) {
+      onConfigureProvider();
+      return;
+    }
+    onClose();
+  };
 
   useInput((input, key) => {
     if (key.escape) {
+      if (!isProviderStep && selectedProviderId !== null && groups.length > 1 && filter === "") {
+        setSelectedProviderId(null);
+        setSelectedIndex(0);
+        return;
+      }
       onClose();
-      return;
-    }
-
-    if (key.return) {
-      const selected = filtered[safeIndex];
-      if (selected) {
-        onSelect(selected.id, effort, true);
-      }
-      return;
-    }
-
-    if (input === "s" && filter.length === 0) {
-      const selected = filtered[safeIndex];
-      if (selected) {
-        onSelect(selected.id, effort, false);
-      }
       return;
     }
 
@@ -104,7 +170,7 @@ export const ModelPickerModal: React.FC<ModelPickerModalProps> = ({
     }
 
     if (key.downArrow) {
-      setSelectedIndex((prev) => Math.min(filtered.length - 1, prev + 1));
+      setSelectedIndex((prev) => Math.min(maxIndex, prev + 1));
       return;
     }
 
@@ -118,15 +184,43 @@ export const ModelPickerModal: React.FC<ModelPickerModalProps> = ({
       return;
     }
 
-    if (key.backspace || key.delete) {
-      setFilter((prev) => prev.slice(0, -1));
-      setSelectedIndex(0);
+    if (key.return) {
+      if (isProviderStep) {
+        activateProviderRow(safeIndex);
+      } else {
+        activateModelRow(safeIndex, true);
+      }
       return;
     }
 
-    if (input && !key.ctrl && !key.meta) {
-      setFilter((prev) => prev + input);
-      setSelectedIndex(0);
+    if (!isProviderStep && input === "s" && filter.length === 0) {
+      activateModelRow(safeIndex, false);
+      return;
+    }
+
+    // Number keys 1-9 jump/select directly when not filtering
+    if (filter.length === 0 && /^[1-9]$/.test(input)) {
+      const idx = Number(input) - 1;
+      if (isProviderStep && idx <= maxIndex) {
+        activateProviderRow(idx);
+        return;
+      }
+      if (!isProviderStep && idx < activeProviderModels.length) {
+        activateModelRow(idx, true);
+        return;
+      }
+    }
+
+    if (!isProviderStep) {
+      if (key.backspace || key.delete) {
+        setFilter((prev) => prev.slice(0, -1));
+        setSelectedIndex(0);
+        return;
+      }
+      if (input && !key.ctrl && !key.meta) {
+        setFilter((prev) => prev + input);
+        setSelectedIndex(0);
+      }
     }
   });
 
@@ -137,55 +231,137 @@ export const ModelPickerModal: React.FC<ModelPickerModalProps> = ({
       borderColor={inkPalette.accent}
       paddingX={1}
       paddingY={0}
-      width={72}
+      width={76}
     >
+      {/* Header */}
       <Box justifyContent="space-between">
         <Text bold color={inkPalette.accent}>
-          CoreBlow Model Switcher
+          Model Selector
         </Text>
         <Text color={inkPalette.dim}>
-          Reasoning Effort: [
-          <Text bold color={inkPalette.accentSoft}>
-            ◀ {effort} ▶
-          </Text>
-          ]
+          Current: <Text color={inkPalette.text}>{currentModel}</Text>
+          {resolvedSource ? ` · ${resolvedSource}` : ""}
         </Text>
       </Box>
 
-      <Box marginY={0}>
-        <Text color={inkPalette.dim}>Search: </Text>
-        <Text color={inkPalette.text}>{filter || "type to filter..."}</Text>
-      </Box>
+      {/* Filter bar (model step) or Provider summary */}
+      {!isProviderStep ? (
+        <Box marginTop={0}>
+          <Text color={inkPalette.dim}>Filter: </Text>
+          <Text color={inkPalette.text}>{filter || "type to filter or press 1-9..."}</Text>
+        </Box>
+      ) : (
+        <Box marginTop={0}>
+          <Text color={inkPalette.dim}>Select an active provider (press 1-9 or Enter):</Text>
+        </Box>
+      )}
 
+      {/* List */}
       <Box flexDirection="column" marginY={1}>
-        {filtered.slice(0, 10).map((m, idx) => {
-          const isSelected = idx === safeIndex;
-          const isCurrent = normalizeModelId(m.provider, m.id) === currentModel;
-          const { provider } = splitModelRef(m.id);
-
-          return (
-            <Box key={m.id} justifyContent="space-between">
-              <Box>
-                <Text color={isSelected ? inkPalette.accent : inkPalette.dim}>
-                  {isSelected ? "❯ " : "  "}
+        {isProviderStep ? (
+          <>
+            {groups.map((group, idx) => {
+              const isSelected = idx === safeIndex;
+              const numLabel = idx < 9 ? `${idx + 1}. ` : "   ";
+              return (
+                <Box key={group.id} justifyContent="space-between">
+                  <Box>
+                    <Text color={isSelected ? inkPalette.accent : inkPalette.dim}>
+                      {isSelected ? "❯ " : "  "}
+                      {numLabel}
+                    </Text>
+                    <Text bold={isSelected} color={isSelected ? inkPalette.text : inkPalette.dim}>
+                      {group.label}
+                    </Text>
+                  </Box>
+                  <Text color={inkPalette.accentSoft}>
+                    {group.models.length} {group.models.length === 1 ? "model" : "models"}
+                  </Text>
+                </Box>
+              );
+            })}
+            {onConfigureProvider && (
+              <Box justifyContent="space-between" marginTop={groups.length > 0 ? 1 : 0}>
+                <Text
+                  bold={safeIndex === groups.length}
+                  color={safeIndex === groups.length ? inkPalette.accent : inkPalette.dim}
+                >
+                  {safeIndex === groups.length ? "❯ " : "  "}Configure another provider...
                 </Text>
-                <Text bold={isSelected} color={isSelected ? inkPalette.text : inkPalette.dim}>
-                  {m.id}
-                </Text>
-                {isCurrent && <Text color={inkPalette.success}> (active)</Text>}
               </Box>
-              <Text color={inkPalette.accentSoft}>[{provider}]</Text>
+            )}
+            <Box>
+              <Text
+                bold={safeIndex === maxIndex}
+                color={safeIndex === maxIndex ? inkPalette.text : inkPalette.dim}
+              >
+                {safeIndex === maxIndex ? "❯ " : "  "}Cancel
+              </Text>
             </Box>
-          );
-        })}
-        {filtered.length === 0 && (
-          <Text color={inkPalette.dim}>No models match "{filter}"</Text>
+          </>
+        ) : (
+          <>
+            {activeProviderModels.slice(0, 9).map((m, idx) => {
+              const isSelected = idx === safeIndex;
+              const isCurrent = normalizeModelId(m.provider, m.id) === currentModel;
+              const numLabel = idx < 9 ? `${idx + 1}. ` : "   ";
+              return (
+                <Box key={m.id} justifyContent="space-between">
+                  <Box>
+                    <Text color={isSelected ? inkPalette.accent : inkPalette.dim}>
+                      {isSelected ? "❯ " : "  "}
+                      {numLabel}
+                    </Text>
+                    <Text bold={isSelected} color={isSelected ? inkPalette.text : inkPalette.dim}>
+                      {m.id}
+                    </Text>
+                    {isCurrent && <Text color={inkPalette.success}> ✓</Text>}
+                  </Box>
+                  <Text color={inkPalette.dim}>{m.source ?? splitModelRef(m.id).provider}</Text>
+                </Box>
+              );
+            })}
+            {activeProviderModels.length === 0 && (
+              <Text color={inkPalette.dim}>
+                {filter
+                  ? `No ready models match "${filter}".`
+                  : "No active models detected. Configure a provider below or run `coreblow onboard`."}
+              </Text>
+            )}
+            {onConfigureProvider && (
+              <Box marginTop={1}>
+                <Text
+                  bold={safeIndex === activeProviderModels.length}
+                  color={
+                    safeIndex === activeProviderModels.length ? inkPalette.accent : inkPalette.dim
+                  }
+                >
+                  {safeIndex === activeProviderModels.length ? "❯ " : "  "}Configure another provider...
+                </Text>
+              </Box>
+            )}
+          </>
         )}
       </Box>
 
-      <Box borderStyle="single" borderTop borderColor={inkPalette.border} justifyContent="space-between">
+      {/* Inline Reasoning Effort Selector */}
+      <Box flexDirection="column" borderStyle="single" borderTop borderColor={inkPalette.border}>
+        <Box justifyContent="space-between">
+          <Text color={inkPalette.dim}>
+            Reasoning Effort:{" "}
+            <Text bold color={inkPalette.accentSoft}>
+              ◀ {effort} ▶
+            </Text>
+          </Text>
+          <Text color={inkPalette.dim}>Left/Right</Text>
+        </Box>
+        <Text color={inkPalette.dim}>{EFFORT_IMPACT_NOTES[effort]}</Text>
+      </Box>
+
+      {/* Footer */}
+      <Box marginTop={0}>
         <Text color={inkPalette.dim}>
-          <Text bold color={inkPalette.text}>Enter</Text>: Set Default · <Text bold color={inkPalette.text}>s</Text>: Session Only · <Text bold color={inkPalette.text}>◀▶</Text>: Effort · <Text bold color={inkPalette.text}>Esc</Text>: Cancel
+          s to use this session only · Enter to save · Esc to cancel
         </Text>
       </Box>
     </Box>

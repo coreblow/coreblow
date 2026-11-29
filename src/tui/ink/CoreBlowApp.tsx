@@ -15,6 +15,7 @@ import {
   type ExecutionBackendConfig,
 } from "../../execution/execution-backend.js";
 import { getCheckpointManager } from "../../security/checkpoint-manager.js";
+import { VERSION } from "../../version.js";
 import { buildSandboxedCommand, type SandboxMode } from "../../security/os-sandbox.js";
 import { getSqliteSession, isSqliteAvailable } from "../../sessions/sqlite-session-store.js";
 import { getUnifiedSession } from "../../sessions/unified-session-store.js";
@@ -120,13 +121,15 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
     {
       id: "init",
       role: "system",
-      text: "CoreBlow v2.1.2 ready · Type / for commands, @ for context, ! for local shell, Ctrl+P for sessions.",
+      text: `CoreBlow v${VERSION} ready · Type / for commands, @ for context, ! for local shell, Ctrl+P for sessions.`,
     },
   ]);
   const [inputVal, setInputVal] = useState("");
   const [cursorPos, setCursorPos] = useState(0);
   const [activeModel, setActiveModel] = useState<string>(
-    resolveAgentModelPrimaryValue(cfg.agents?.defaults?.model) || "coreblow/native",
+    opts.model?.trim() ||
+      resolveAgentModelPrimaryValue(cfg.agents?.defaults?.model) ||
+      "coreblow/native",
   );
   const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort>("off");
   const [permissionMode, setPermissionMode] = useState<PermissionMode>("manual");
@@ -252,12 +255,19 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
         } else if (payload?.state === "error") {
           setIsBusy(false);
           setActiveRunId(null);
+          const rawErr = String(payload.errorMessage || "Unknown error");
+          const needsAuthHint =
+            /(api key|auth|credential|unauthorized|no api key found)/i.test(rawErr) &&
+            !rawErr.includes("coreblow model");
+          const text = needsAuthHint
+            ? `${rawErr}\nRun \`coreblow model\` to select an active model or \`coreblow onboard\` to configure a provider.`
+            : rawErr;
           setMessages((prev) => [
             ...prev,
             {
               id: String(Date.now()),
               role: "error",
-              text: payload.errorMessage || "Unknown error",
+              text,
             },
           ]);
         }
@@ -900,7 +910,7 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
           <Box>
             <Text color={inkPalette.accent}>◆ </Text>
             <Text bold color={inkPalette.text}>
-              CoreBlow v2.1
+              CoreBlow v{VERSION}
             </Text>
             <Text color={inkPalette.dim}> · {shortenCwd()}</Text>
             {uiMode === "pro" && sandboxMode !== "off" && (
@@ -988,6 +998,7 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
             models={modelsList}
             currentModel={activeModel}
             currentEffort={reasoningEffort}
+            onConfigureProvider={() => setModal("setup")}
             onSelect={(newModel, effort, saveDefault) => {
               const prevProvider = splitModelRef(activeModel).provider;
               const nextProvider = splitModelRef(newModel).provider;

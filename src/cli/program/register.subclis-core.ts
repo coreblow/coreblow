@@ -99,7 +99,7 @@ const entrySpecs: readonly CommandGroupDescriptorSpec<SubCliRegistrar>[] = [
       exportName: "registerSystemCli",
     },
     {
-      commandNames: ["models"],
+      commandNames: ["models", "model"],
       loadModule: () => import("../models-cli.js"),
       exportName: "registerModelsCli",
     },

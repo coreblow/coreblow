@@ -19,6 +19,7 @@ import {
 } from "@mariozechner/pi-tui";
 import { resolveAgentIdByWorkspacePath, resolveDefaultAgentId } from "../../agents/agent-scope.js";
 import { loadConfig } from "../../config/config.js";
+import { VERSION } from "../../version.js";
 import {
   buildAgentMainSessionKey,
   normalizeAgentId,
@@ -289,7 +290,7 @@ export async function runLegacyPiTui(opts: TuiOptions) {
   const modeBadge = isEmbedded ? "local embedded" : "gateway :18789";
   chatLog.addSystem(
     [
-      `CoreBlow v2.1.2 · [${modeBadge}] · ${process.cwd()}`,
+      `CoreBlow v${VERSION} · [${modeBadge}] · ${process.cwd()}`,
       `Shortcuts: /help commands · Ctrl+L model · Ctrl+P sessions · Ctrl+O tools · Ctrl+C exit`,
     ].join("\n"),
   );
