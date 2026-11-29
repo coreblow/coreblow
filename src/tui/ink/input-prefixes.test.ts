@@ -18,24 +18,22 @@ describe("input-prefixes", () => {
   describe("filterSlashCommands & Tab completion", () => {
     it("returns all commands when input is empty or just /", () => {
       const all = filterSlashCommands("/");
-      expect(all.length).toBeGreaterThan(5);
+      expect(all.length).toBeGreaterThan(20);
       expect(all.some((c) => c.cmd === "/model")).toBe(true);
       expect(all.some((c) => c.cmd === "/help")).toBe(true);
-      expect(all.some((c) => c.cmd === "/chat")).toBe(true);
+      expect(all.some((c) => c.cmd === "/goal")).toBe(true);
       expect(all.some((c) => c.cmd === "/agent")).toBe(true);
-      expect(all.some((c) => c.cmd === "/tool")).toBe(true);
+      expect(all.some((c) => c.cmd === "/skills")).toBe(true);
     });
 
-    it("filters commands matching query substring", () => {
+    it("filters commands matching query substring or alias", () => {
       const matches = filterSlashCommands("/mod");
       expect(matches.length).toBe(2);
       expect(matches.some((c) => c.cmd === "/model")).toBe(true);
       expect(matches.some((c) => c.cmd === "/mode")).toBe(true);
 
-      const chatMatch = filterSlashCommands("/cha");
-      expect(chatMatch.length).toBe(2);
-      expect(chatMatch.some((c) => c.cmd === "/chat")).toBe(true);
-      expect(chatMatch.some((c) => c.cmd === "/channels")).toBe(true);
+      const channelMatch = filterSlashCommands("/cha");
+      expect(channelMatch.some((c) => c.cmd === "/bots")).toBe(true);
     });
 
     it("includes discovered CoreBlow skills in matching", () => {
@@ -46,9 +44,9 @@ describe("input-prefixes", () => {
     it("resolves tab completion target cleanly including selected non-zero index", () => {
       const matches = filterSlashCommands("/");
       const top = resolveTabCompletion("/", matches);
-      expect(top).toBe("/help ");
+      expect(top).toBe(`${matches[0]!.cmd} `);
       const second = resolveTabCompletion("/", matches, 1);
-      expect(second).toBe("/model ");
+      expect(second).toBe(`${matches[1]!.cmd} `);
     });
 
     it("steps slash selection index down/up with wrap-around", () => {

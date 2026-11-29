@@ -36,6 +36,7 @@ const BASE_METHODS = [
   "talk.speak",
   "talk.mode",
   "models.list",
+  "commands.list",
   "tools.catalog",
   "tools.effective",
   "agents.list",
