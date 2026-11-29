@@ -28,6 +28,7 @@ describe("gateway commands.list", () => {
     expect(cmdNames).toContain("/goal");
     expect(cmdNames).toContain("/model");
     expect(cmdNames).toContain("/kanban");
+    expect(cmdNames).toContain("/curator");
     expect(cmdNames).toContain("/skills");
     expect(cmdNames).toContain("/status");
     expect(cmdNames).toContain("/version");
