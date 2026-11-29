@@ -11,7 +11,9 @@ import {
   COREBLOW_SPIRAL_PALETTE,
   detectAnsiColorMode,
   renderSpiralAnsiLines,
+  SPIRAL_DIMENSIONS,
   type AnsiColorMode,
+  type SpiralSize,
 } from "../tui/ink/coreblow-spiral.js";
 import { VERSION } from "../version.js";
 
@@ -165,16 +167,25 @@ function formatSwatches(mode: AnsiColorMode): string {
   return COREBLOW_BRAND_SWATCHES.map((s) => `${ansiBg(s, mode)}   \x1b[0m`).join("");
 }
 
+function selectFetchSpiralSize(columns: number, requested?: SpiralSize): SpiralSize {
+  if (requested) {
+    return requested;
+  }
+  return columns >= 84 ? "md" : "sm";
+}
+
 export function formatCoreBlowFetch(
   info: CoreBlowFetchInfo,
   opts?: {
     colorMode?: AnsiColorMode;
     columns?: number;
+    size?: SpiralSize;
   },
 ): string {
   const mode = opts?.colorMode ?? detectAnsiColorMode();
   const columns = opts?.columns ?? process.stdout.columns ?? 100;
-  const spiralLines = renderSpiralAnsiLines({ colorMode: mode });
+  const spiralSize = selectFetchSpiralSize(columns, opts?.size);
+  const spiralLines = renderSpiralAnsiLines({ colorMode: mode, size: spiralSize });
 
   const orange = ansiFg(COREBLOW_SPIRAL_PALETTE.C, mode);
   const ivory = ansiFg(COREBLOW_SPIRAL_PALETTE.F, mode);
@@ -214,7 +225,7 @@ export function formatCoreBlowFetch(
 
   const divider = `${orange}│${reset}`;
   const totalRows = Math.max(spiralLines.length, infoLines.length);
-  const blankLogo = " ".repeat(38);
+  const blankLogo = "\u2800".repeat(SPIRAL_DIMENSIONS[spiralSize].width);
   const combined: string[] = [""];
 
   for (let i = 0; i < totalRows; i += 1) {
