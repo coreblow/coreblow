@@ -84,5 +84,5 @@ export function buildStatusSessionsOverviewValue(params: {
     params.sessions.paths.length > 1
       ? `${params.sessions.paths.length} stores`
       : (params.sessions.paths[0] ?? "unknown");
-  return `${params.sessions.count} active · default ${params.sessions.defaults.model ?? "unknown"}${defaultCtx} · ${storeLabel}`;
+  return `${params.sessions.count} active · default ${params.sessions.defaults.model ?? "not configured"}${defaultCtx} · ${storeLabel}`;
 }

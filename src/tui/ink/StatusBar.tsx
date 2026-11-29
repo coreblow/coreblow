@@ -49,7 +49,11 @@ export const StatusBar: React.FC<StatusBarProps> = ({
   });
 
   const modeBadge = getPermissionModeBadge(permissionMode);
-  const modelShortName = model.split("/").pop() || model;
+  const trimmedModel = model.trim();
+  const modelShortName =
+    !trimmedModel || trimmedModel === "not configured"
+      ? "not configured"
+      : trimmedModel.split("/").pop() || trimmedModel;
 
   // Basic Mode
   if (uiMode === "basic") {

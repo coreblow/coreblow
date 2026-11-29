@@ -170,7 +170,7 @@ export async function formatTuiStatusReport(params: {
 
   return [
     `── CoreBlow v${VERSION} Status ──`,
-    `  • Model: ${params.activeModel} (effort: ${params.reasoningEffort})`,
+    `  • Model: ${params.activeModel || "not configured"} (effort: ${params.reasoningEffort})`,
     `  • Backend: ${params.backendBadge} · ${gatewayState}`,
     `  • Session: ${params.sessionKey} (${params.messageCount} entries)`,
     `  • Mode: ${params.uiMode.toUpperCase()} · Sandbox: ${params.sandboxMode}`,
@@ -320,7 +320,7 @@ export async function formatDoctorSummary(skillsCount: number): Promise<string> 
     `── CoreBlow Diagnostics ──`,
     `  • Version: v${VERSION} (${process.platform}/${process.arch})`,
     `  • Config: ${configExists ? `ok (${configPath})` : "not created yet (defaults active)"}`,
-    `  • Default model: ${readiness.activeModel} · ready=${readiness.ready ? "yes" : "no"}${readiness.reason ? ` (${readiness.reason})` : ""}`,
+    `  • Default model: ${readiness.activeModel ?? "not configured"} · ready=${readiness.ready ? "yes" : "no"}${readiness.reason ? ` (${readiness.reason})` : ""}`,
     `  • Local Ollama: ${ollamaModels.length > 0 ? `${ollamaModels.length} ready models` : "none detected"}`,
     `  • Skills loaded: ${skillsCount} · MCP servers: ${mcpCount}`,
     !readiness.ready

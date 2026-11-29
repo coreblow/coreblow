@@ -58,7 +58,7 @@ function resolveConfiguredStatusModelRef(params: {
   defaultProvider: string;
   defaultModel: string;
   agentId?: string;
-}): { provider: string; model: string } {
+}): { provider: string | null; model: string | null } {
   const agentRawModel = params.agentId
     ? resolveAgentModelPrimaryValue(
         params.cfg.agents?.list?.find((entry) => entry?.id === params.agentId)?.model,
@@ -95,7 +95,7 @@ function resolveConfiguredStatusModelRef(params: {
     return fallbackProvider;
   }
 
-  return { provider: params.defaultProvider, model: params.defaultModel };
+  return { provider: null, model: null };
 }
 
 function resolveConfiguredProviderContextWindow(
@@ -148,7 +148,7 @@ function resolveSessionModelRef(
     | SessionEntry
     | Pick<SessionEntry, "model" | "modelProvider" | "modelOverride" | "providerOverride">,
   agentId?: string,
-): { provider: string; model: string } {
+): { provider: string | null; model: string | null } {
   const resolved = resolveConfiguredStatusModelRef({
     cfg,
     defaultProvider: DEFAULT_PROVIDER,

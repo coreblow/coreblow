@@ -81,4 +81,21 @@ describe("WelcomeHero component", () => {
     expect(plain).toContain("/pool · /help");
     expect(lines.length).toBe(5);
   });
+
+  it("renders not configured cleanly when no model is configured", () => {
+    const raw = renderToString(
+      React.createElement(WelcomeHero, {
+        model: "",
+        uiMode: "pro",
+        backendBadge: "Local",
+        columns: 100,
+        cwd: sampleWorkspace,
+      }),
+    );
+    const plain = stripAnsi(raw);
+
+    expect(plain).toContain("not configured · Local · pro ●");
+    expect(plain).not.toContain("claude-opus");
+    expect(plain).not.toContain("coreblow/native");
+  });
 });

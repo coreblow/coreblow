@@ -438,6 +438,48 @@ describe("modelsStatusCommand auth overview", () => {
     }
   });
 
+  it("reports null/not configured when agents.defaults.model.primary is unset", async () => {
+    const originalLoadConfig = mocks.loadConfig.getMockImplementation();
+    const originalEnvImpl = mocks.resolveEnvApiKey.getMockImplementation();
+    const originalProfiles = { ...mocks.store.profiles };
+    mocks.store.profiles = {};
+    mocks.resolveEnvApiKey.mockImplementation(() => null);
+    mocks.loadConfig.mockReturnValue({
+      agents: { defaults: {} },
+      models: { providers: {} },
+      env: { shellEnv: { enabled: false } },
+    });
+
+    try {
+      const jsonRuntime = createRuntime();
+      await modelsStatusCommand({ json: true }, jsonRuntime as never);
+      const payload = JSON.parse(String((jsonRuntime.log as Mock).mock.calls[0]?.[0]));
+      expect(payload.defaultModel).toBeNull();
+      expect(payload.resolvedDefault).toBeNull();
+      expect(payload.auth.missingProvidersInUse).toEqual([]);
+
+      const plainRuntime = createRuntime();
+      await modelsStatusCommand({ plain: true }, plainRuntime as never);
+      expect((plainRuntime.log as Mock).mock.calls[0]?.[0]).toBe("not configured");
+
+      const tableRuntime = createRuntime();
+      await modelsStatusCommand({}, tableRuntime as never);
+      const text = (tableRuntime.log as Mock).mock.calls.map((c: unknown[]) => String(c[0])).join("\n");
+      expect(text).toContain("not configured");
+      expect(text).not.toContain("anthropic/claude-opus-4-6");
+    } finally {
+      mocks.store.profiles = originalProfiles;
+      if (originalLoadConfig) {
+        mocks.loadConfig.mockImplementation(originalLoadConfig);
+      }
+      if (originalEnvImpl) {
+        mocks.resolveEnvApiKey.mockImplementation(originalEnvImpl);
+      } else if (defaultResolveEnvApiKeyImpl) {
+        mocks.resolveEnvApiKey.mockImplementation(defaultResolveEnvApiKeyImpl);
+      }
+    }
+  });
+
   afterAll(() => {
     vi.doUnmock("../../agents/agent-paths.js");
     vi.doUnmock("../../agents/agent-scope.js");

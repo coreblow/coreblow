@@ -96,9 +96,10 @@ export async function modelsStatusCommand(
       });
 
   const rawDefaultsModel = resolveAgentModelPrimaryValue(cfg.agents?.defaults?.model) ?? "";
-  const rawModel = agentModelPrimary ?? rawDefaultsModel;
-  const resolvedLabel = `${resolved.provider}/${resolved.model}`;
-  const defaultLabel = rawModel || resolvedLabel;
+  const rawModel = (agentModelPrimary ?? rawDefaultsModel).trim();
+  const hasConfiguredModel = Boolean(rawModel);
+  const resolvedLabel = hasConfiguredModel ? `${resolved.provider}/${resolved.model}` : "";
+  const defaultLabel = hasConfiguredModel ? rawModel || resolvedLabel : "";
   const defaultsFallbacks = resolveAgentModelFallbackValues(cfg.agents?.defaults?.model);
   const fallbacks = agentFallbacksOverride ?? defaultsFallbacks;
   const imageModel = resolveAgentModelPrimaryValue(cfg.agents?.defaults?.imageModel) ?? "";
@@ -330,8 +331,8 @@ export async function modelsStatusCommand(
       configPath,
       ...(agentId ? { agentId } : {}),
       agentDir,
-      defaultModel: defaultLabel,
-      resolvedDefault: resolvedLabel,
+      defaultModel: defaultLabel || null,
+      resolvedDefault: resolvedLabel || null,
       fallbacks,
       imageModel: imageModel || null,
       imageFallbacks,
@@ -370,7 +371,7 @@ export async function modelsStatusCommand(
   }
 
   if (opts.plain) {
-    runtime.log(resolvedLabel);
+    runtime.log(resolvedLabel || "not configured");
     if (opts.check) {
       runtime.exit(checkStatus);
     }
@@ -382,8 +383,11 @@ export async function modelsStatusCommand(
   const label = (value: string) => colorize(rich, theme.accent, value.padEnd(14));
   const labelWithSource = (value: string, source?: ModelConfigSource) =>
     label(source ? `${value} (${source})` : value);
-  const displayDefault =
-    rawModel && rawModel !== resolvedLabel ? `${resolvedLabel} (from ${rawModel})` : resolvedLabel;
+  const displayDefault = hasConfiguredModel
+    ? rawModel && rawModel !== resolvedLabel
+      ? `${resolvedLabel} (from ${rawModel})`
+      : resolvedLabel
+    : "not configured";
 
   runtime.log(
     `${label("Config")}${colorize(rich, theme.muted, ":")} ${colorize(rich, theme.info, shortenHomePath(configPath))}`,
@@ -400,7 +404,7 @@ export async function modelsStatusCommand(
       rich,
       theme.muted,
       ":",
-    )} ${colorize(rich, theme.success, displayDefault)}`,
+    )} ${colorize(rich, hasConfiguredModel ? theme.success : theme.muted, displayDefault)}`,
   );
   runtime.log(
     `${labelWithSource(

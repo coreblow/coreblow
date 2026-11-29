@@ -38,7 +38,11 @@ export async function runInteractiveModelPicker(params: {
         currentSource={params.currentSource}
         currentEffort={params.currentEffort ?? "off"}
         onSelect={(modelId, effort, saveDefault) => {
-          const prevProvider = splitModelRef(params.currentModel).provider;
+          const isUnconfiguredCurrent =
+            !params.currentModel ||
+            params.currentModel === "not configured" ||
+            params.currentModel === "unconfigured";
+          const prevProvider = isUnconfiguredCurrent ? "" : splitModelRef(params.currentModel).provider;
           const nextProvider = splitModelRef(modelId).provider;
           const normalized = normalizeModelId(nextProvider, modelId);
 

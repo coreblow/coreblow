@@ -530,7 +530,7 @@ export async function statusCommand(
       Item: t("status.items.sessions"),
       Value: t("status.sessions_overview", {
         count: String(summary.sessions.count),
-        model: defaults.model ?? t("common.unknown"),
+        model: defaults.model ?? "not configured",
         context: defaultCtx,
         store: storeLabel,
       }),

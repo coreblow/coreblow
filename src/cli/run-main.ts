@@ -371,15 +371,15 @@ export async function runCli(argv: string[] = process.argv) {
           const readiness = await checkDefaultModelReadiness();
           if (!readiness.ready) {
             console.warn(
-              `[coreblow] Default model "${readiness.activeModel}" is not ready: ${readiness.reason ?? "missing credentials"}`,
+              `[coreblow] ${readiness.activeModel ? `Default model "${readiness.activeModel}" is not ready` : "No default model configured"}: ${readiness.reason ?? "missing credentials"}`,
             );
             const discovery = await discoverLiveReadyModels();
             if (discovery.models.length > 0) {
               const { runInteractiveModelPicker } = await import("../tui/ink/run-model-picker.js");
               const outcome = await runInteractiveModelPicker({
                 discovery,
-                currentModel: readiness.activeModel,
-                currentSource: "not configured",
+                currentModel: readiness.activeModel ?? "not configured",
+                currentSource: readiness.activeModel ? "not configured" : undefined,
               });
               if (outcome.action === "cancelled") {
                 console.log(readiness.guidance);

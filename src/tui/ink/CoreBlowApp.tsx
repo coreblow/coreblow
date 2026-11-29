@@ -140,7 +140,7 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
   const [activeModel, setActiveModel] = useState<string>(
     opts.model?.trim() ||
       resolveAgentModelPrimaryValue(cfg.agents?.defaults?.model) ||
-      "coreblow/native",
+      "",
   );
   const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort>("off");
   const [permissionMode, setPermissionMode] = useState<PermissionMode>("manual");
@@ -520,7 +520,7 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
           );
           const metrics = calculateContextMetrics({
             usedTokens: estimatedTokens,
-            provider: splitModelRef(activeModel).provider,
+            provider: activeModel ? splitModelRef(activeModel).provider : undefined,
           });
           const lines = [
             `── Session Usage & Estimated Cost ──`,
@@ -1279,7 +1279,9 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
   }, [messages]);
 
   const hasTurns = messages.some((m) => m.role === "user" || m.role === "assistant");
-  const modelShortName = activeModel.split("/").pop() || activeModel;
+  const modelShortName = activeModel
+    ? activeModel.split("/").pop() || activeModel
+    : "not configured";
 
   return (
     <Box
@@ -1388,11 +1390,11 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
         <Box marginY={1}>
           <ModelPickerModal
             models={modelsList}
-            currentModel={activeModel}
+            currentModel={activeModel || "not configured"}
             currentEffort={reasoningEffort}
             onConfigureProvider={() => setModal("setup")}
             onSelect={(newModel, effort, saveDefault) => {
-              const prevProvider = splitModelRef(activeModel).provider;
+              const prevProvider = activeModel ? splitModelRef(activeModel).provider : "";
               const nextProvider = splitModelRef(newModel).provider;
               const normalized = normalizeModelId(nextProvider, newModel);
 
@@ -1690,7 +1692,7 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
           {/* Whisper-Quiet Borderless 1-Line Footer */}
           <StatusBar
             model={activeModel}
-            provider={splitModelRef(activeModel).provider}
+            provider={activeModel ? splitModelRef(activeModel).provider : undefined}
             permissionMode={permissionMode}
             backendBadge={backendBadge}
             uiMode={uiMode}

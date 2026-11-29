@@ -60,14 +60,19 @@ export function resolveChatModelSelectState(
    defaultModel: string,
 ): ChatModelSelectState {
    const currentOverride = resolveChatModelOverrideValue(overrides, sessionKey);
-   const defaultEntry = catalog.find(m => m.id === defaultModel);
-   const defaultLabel = defaultEntry ? `Default (${defaultEntry.name})` : defaultModel ? `Default (${defaultModel})` : "Default model";
+   const trimmedDefault = defaultModel.trim();
+   const defaultEntry = trimmedDefault ? catalog.find((m) => m.id === trimmedDefault) : undefined;
+   const defaultLabel = defaultEntry
+      ? `Default (${defaultEntry.name})`
+      : trimmedDefault
+        ? `Default (${trimmedDefault})`
+        : "Select model...";
 
    return {
       currentOverride,
-      defaultModel,
+      defaultModel: trimmedDefault,
       defaultLabel,
-      options: buildChatModelOptions(catalog, currentOverride, defaultModel),
+      options: buildChatModelOptions(catalog, currentOverride, trimmedDefault),
    };
 }
 
