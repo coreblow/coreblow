@@ -66,13 +66,77 @@ export function filterSlashCommands(
 }
 
 /**
- * Returns tab completion target for the top match.
+ * Returns tab completion target for the selected (default top) match.
  */
-export function resolveTabCompletion(input: string, matches: SlashCommandMatch[]): string {
-  if (matches.length > 0 && matches[0]) {
-    return `${matches[0].cmd} `;
+export function resolveTabCompletion(
+  input: string,
+  matches: SlashCommandMatch[],
+  selectedIndex = 0,
+): string {
+  if (matches.length === 0) {
+    return input;
   }
-  return input;
+  const clamped = Math.max(0, Math.min(selectedIndex, matches.length - 1));
+  const target = matches[clamped];
+  return target ? `${target.cmd} ` : input;
+}
+
+/**
+ * Steps the highlighted slash-command index forward or backward with wrap-around.
+ */
+export function stepSlashSelectionIndex(
+  currentIndex: number,
+  delta: number,
+  totalMatches: number,
+): number {
+  if (totalMatches <= 0) {
+    return 0;
+  }
+  const clamped = Math.max(0, Math.min(currentIndex, totalMatches - 1));
+  return (((clamped + delta) % totalMatches) + totalMatches) % totalMatches;
+}
+
+/**
+ * Computes a bounded sliding window over slash-command matches so keyboard navigation
+ * can reach every matching command while keeping the popup compact.
+ */
+export function getVisibleSlashWindow(
+  matches: SlashCommandMatch[],
+  selectedIndex: number,
+  windowSize = 5,
+): { items: SlashCommandMatch[]; windowStart: number; activeIndex: number } {
+  if (matches.length === 0) {
+    return { items: [], windowStart: 0, activeIndex: 0 };
+  }
+  const activeIndex = Math.max(0, Math.min(selectedIndex, matches.length - 1));
+  const boundedWindow = Math.max(1, windowSize);
+  const maxStart = Math.max(0, matches.length - boundedWindow);
+  const windowStart = Math.min(
+    Math.max(0, activeIndex - Math.floor(boundedWindow / 2)),
+    maxStart,
+  );
+  return {
+    items: matches.slice(windowStart, windowStart + boundedWindow),
+    windowStart,
+    activeIndex,
+  };
+}
+
+/**
+ * Checks whether the slash-command autocomplete popup should be shown and active.
+ */
+export function isSlashPopupActive(
+  inputVal: string,
+  matches: SlashCommandMatch[],
+  dismissed: boolean,
+): boolean {
+  return (
+    !dismissed &&
+    inputVal.startsWith("/") &&
+    !inputVal.includes(" ") &&
+    !inputVal.includes("\n") &&
+    matches.length > 0
+  );
 }
 
 /**
