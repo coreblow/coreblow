@@ -74,6 +74,10 @@ export function configureProgramHelp(program: Command, ctx: ProgramContext) {
       "Resume session by id or open interactive session picker",
     )
     .option(
+      "--fetch",
+      "Display CoreBlow runtime & system fetch card",
+    )
+    .option(
       "--container <name>",
       t("cli_help.root.options.container"),
     )

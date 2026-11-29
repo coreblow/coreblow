@@ -1334,6 +1334,8 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
           uiMode={uiMode}
           backendBadge={backendBadge}
           columns={terminalColumns}
+          sessionKey={sessionKeyRef.current}
+          skills={installedSkills}
         />
       )}
 

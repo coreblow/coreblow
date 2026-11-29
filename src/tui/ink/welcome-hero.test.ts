@@ -21,47 +21,59 @@ describe("WelcomeHero component", () => {
     expect(abbreviateHomePath(os.homedir())).toBe("~");
   });
 
-  it("renders wide left-aligned layout with Micro 8-bit mascot + COREBLOW block wordmark when columns = 100", () => {
+  it("renders wide two-column dashboard with coreblow symbol logo, Available Tools, and Available Skills when columns = 110", () => {
     const raw = renderToString(
       React.createElement(WelcomeHero, {
         model: "anthropic/claude-3-7-sonnet",
         uiMode: "pro",
         backendBadge: "Local",
-        columns: 100,
+        columns: 110,
         cwd: sampleWorkspace,
+        sessionKey: "agent:main:main",
+        skills: [
+          { name: "github", cmd: "/github", desc: "GitHub ops", source: "bundled" },
+          { name: "weather", cmd: "/weather", desc: "Forecast", source: "bundled" },
+          { name: "my-local", cmd: "/my-local", desc: "Workspace skill", source: "workspace" },
+        ],
       }),
+      { columns: 110 },
     );
     const plain = stripAnsi(raw);
 
-    expect(plain).toContain(`CoreBlow v${VERSION}`);
-    expect(plain).toContain("claude-3-7-sonnet · Local · pro ●");
+    expect(plain).toContain(`CoreBlow v${VERSION} · CoreFlow · Local`);
+    expect(plain).toContain("claude-3-7-sonnet · pro");
     expect(plain).toContain("~/coreblow");
-    expect(plain).toContain("/model · /sessions · /desktop · /pool · /help");
-    expect(plain.split("\n").filter((l) => l.trim().length > 0).length).toBe(8);
-    expect(plain).not.toContain("╭");
-    expect(plain).not.toContain("╰");
+    expect(plain).toContain("Session: main");
+    expect(plain).toContain("Available Tools");
+    expect(plain).toContain("coreflow: goal, plan, kanban, swarm");
+    expect(plain).toContain("Available Skills");
+    expect(plain).toContain("workspace: my-local");
+    expect(plain).toContain("20 tools · 3 skills · /help for commands");
+    expect(plain).toContain("╭");
+    expect(plain).toContain("╰");
   });
 
-  it("renders standard wordmark layout with Gateway backend status when columns = 74", () => {
+  it("renders wide dashboard with Gateway backend status when columns = 96", () => {
     const raw = renderToString(
       React.createElement(WelcomeHero, {
         model: "anthropic/claude-3-7-sonnet",
         uiMode: "basic",
         backendBadge: "Gateway :18789",
-        columns: 74,
+        columns: 96,
         cwd: sampleWorkspace,
       }),
+      { columns: 96 },
     );
     const plain = stripAnsi(raw);
 
-    expect(plain).toContain(`CoreBlow v${VERSION}`);
-    expect(plain).toContain("claude-3-7-sonnet · Gateway :18789 · basic ●");
+    expect(plain).toContain(`CoreBlow v${VERSION} · CoreFlow · Gateway :18789`);
+    expect(plain).toContain("claude-3-7-sonnet · basic");
     expect(plain).toContain("~/coreblow");
-    expect(plain).toContain("/model · /sessions · /desktop · /pool · /help");
-    expect(plain.split("\n").filter((l) => l.trim().length > 0).length).toBe(8);
+    expect(plain).toContain("Available Tools");
+    expect(plain).toContain("Available Skills");
   });
 
-  it("falls back to compact 5-row mascot layout without wordmark when columns = 58", () => {
+  it("falls back to compact borderless header when columns = 58", () => {
     const raw = renderToString(
       React.createElement(WelcomeHero, {
         model: "openai/gpt-4o",
@@ -74,9 +86,9 @@ describe("WelcomeHero component", () => {
     const plain = stripAnsi(raw);
     const lines = plain.split("\n").filter((l) => l.trim().length > 0);
 
-    expect(plain).toContain(`CoreBlow v${VERSION}`);
+    expect(plain).toContain(`▌ CoreBlow v${VERSION} · CoreFlow`);
     expect(plain).toContain("gpt-4o · Local · pro ●");
-    expect(plain).toContain("~/coreblow");
+    expect(plain).toContain("~/coreblow · 20 tools · 0 skills");
     expect(plain).toContain("/model · /sessions · /desktop");
     expect(plain).toContain("/pool · /help");
     expect(lines.length).toBe(5);
@@ -88,13 +100,15 @@ describe("WelcomeHero component", () => {
         model: "",
         uiMode: "pro",
         backendBadge: "Local",
-        columns: 100,
+        columns: 110,
         cwd: sampleWorkspace,
       }),
+      { columns: 110 },
     );
     const plain = stripAnsi(raw);
 
-    expect(plain).toContain("not configured · Local · pro ●");
+    expect(plain).toContain("not configured");
+    expect(plain).toContain("Local");
     expect(plain).not.toContain("claude-opus");
     expect(plain).not.toContain("coreblow/native");
   });
