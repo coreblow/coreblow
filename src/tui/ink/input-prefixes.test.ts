@@ -5,9 +5,12 @@ import {
   expandPastedChips,
   filterSlashCommands,
   getPermissionModeBadge,
+  getVisibleSlashWindow,
   isDangerousShellCommand,
+  isSlashPopupActive,
   parseShellEscape,
   resolveTabCompletion,
+  stepSlashSelectionIndex,
   DraftStashStack,
 } from "./input-prefixes.js";
 
@@ -40,11 +43,48 @@ describe("input-prefixes", () => {
       expect(matches.some((c) => c.cmd === "/office-docs")).toBe(true);
     });
 
-    it("resolves tab completion target cleanly", () => {
-      const matches = filterSlashCommands("/re");
-      const completed = resolveTabCompletion("/re", matches);
-      expect(completed.startsWith("/re")).toBe(true);
-      expect(completed.endsWith(" ")).toBe(true);
+    it("resolves tab completion target cleanly including selected non-zero index", () => {
+      const matches = filterSlashCommands("/");
+      const top = resolveTabCompletion("/", matches);
+      expect(top).toBe("/help ");
+      const second = resolveTabCompletion("/", matches, 1);
+      expect(second).toBe("/model ");
+    });
+
+    it("steps slash selection index down/up with wrap-around", () => {
+      expect(stepSlashSelectionIndex(0, 1, 5)).toBe(1);
+      expect(stepSlashSelectionIndex(4, 1, 5)).toBe(0);
+      expect(stepSlashSelectionIndex(0, -1, 5)).toBe(4);
+      expect(stepSlashSelectionIndex(2, -1, 5)).toBe(1);
+      expect(stepSlashSelectionIndex(0, 1, 0)).toBe(0);
+    });
+
+    it("computes a bounded sliding window over slash matches", () => {
+      const matches = filterSlashCommands("/");
+      const topWin = getVisibleSlashWindow(matches, 0, 5);
+      expect(topWin.windowStart).toBe(0);
+      expect(topWin.activeIndex).toBe(0);
+      expect(topWin.items).toHaveLength(5);
+
+      const midWin = getVisibleSlashWindow(matches, 4, 5);
+      expect(midWin.windowStart).toBe(2);
+      expect(midWin.activeIndex).toBe(4);
+      expect(midWin.items[midWin.activeIndex - midWin.windowStart]?.cmd).toBe(matches[4]?.cmd);
+
+      const endWin = getVisibleSlashWindow(matches, matches.length - 1, 5);
+      expect(endWin.windowStart).toBe(matches.length - 5);
+      expect(endWin.activeIndex).toBe(matches.length - 1);
+    });
+
+    it("gates slash popup visibility cleanly", () => {
+      const matches = filterSlashCommands("/");
+      expect(isSlashPopupActive("/", matches, false)).toBe(true);
+      expect(isSlashPopupActive("/mo", filterSlashCommands("/mo"), false)).toBe(true);
+      expect(isSlashPopupActive("/", matches, true)).toBe(false);
+      expect(isSlashPopupActive("/model ", matches, false)).toBe(false);
+      expect(isSlashPopupActive("/\n", matches, false)).toBe(false);
+      expect(isSlashPopupActive("hello", matches, false)).toBe(false);
+      expect(isSlashPopupActive("/unknown-xyz", [], false)).toBe(false);
     });
   });
 

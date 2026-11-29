@@ -36,12 +36,16 @@ import { FirstRunWizard } from "./FirstRunWizard.js";
 import {
   cyclePermissionMode,
   getPermissionModeBadge,
+  getVisibleSlashWindow,
   collapsePastedText,
   expandPastedChips,
   filterSlashCommands,
+  isSlashPopupActive,
   parseShellEscape,
   isDangerousShellCommand,
   executeLocalShell,
+  resolveTabCompletion,
+  stepSlashSelectionIndex,
   DraftStashStack,
   type PermissionMode,
 } from "./input-prefixes.js";
@@ -126,6 +130,8 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
   ]);
   const [inputVal, setInputVal] = useState("");
   const [cursorPos, setCursorPos] = useState(0);
+  const [slashSelectedIndex, setSlashSelectedIndex] = useState(0);
+  const [slashPopupDismissed, setSlashPopupDismissed] = useState(false);
   const [activeModel, setActiveModel] = useState<string>(
     opts.model?.trim() ||
       resolveAgentModelPrimaryValue(cfg.agents?.defaults?.model) ||
@@ -600,6 +606,8 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
 
     setInputVal("");
     setCursorPos(0);
+    setSlashSelectedIndex(0);
+    setSlashPopupDismissed(false);
 
     // 1. Slash command
     if (rawText.startsWith("/")) {
@@ -737,6 +745,17 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
     }
   }, [inputVal, backend, opts.deliver, reasoningEffort, handleSlashCommand, sandboxMode]);
 
+  // Autocomplete matching for slash commands (computed before useInput for fresh key handling)
+  const slashMatches = useMemo(
+    () => (inputVal.startsWith("/") ? filterSlashCommands(inputVal) : []),
+    [inputVal],
+  );
+  const slashPopupOpen = isSlashPopupActive(inputVal, slashMatches, slashPopupDismissed);
+  const visibleSlashWindow = useMemo(
+    () => getVisibleSlashWindow(slashMatches, slashSelectedIndex, 5),
+    [slashMatches, slashSelectedIndex],
+  );
+
   // Main input handler when no modal is active
   useInput((input, key) => {
     if (modal !== "none") {
@@ -747,6 +766,34 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
     if (key.tab && (key.shift || input === "\x1b[Z")) {
       setPermissionMode((prev) => cyclePermissionMode(prev));
       return;
+    }
+
+    // Slash autocomplete navigation (Up/Down/Tab/Esc)
+    if (slashPopupOpen) {
+      if (key.downArrow) {
+        setSlashSelectedIndex((prev) => stepSlashSelectionIndex(prev, 1, slashMatches.length));
+        return;
+      }
+      if (key.upArrow) {
+        setSlashSelectedIndex((prev) => stepSlashSelectionIndex(prev, -1, slashMatches.length));
+        return;
+      }
+      if (key.tab) {
+        const completed = resolveTabCompletion(
+          inputVal,
+          slashMatches,
+          visibleSlashWindow.activeIndex,
+        );
+        setInputVal(completed);
+        setCursorPos(completed.length);
+        setSlashSelectedIndex(0);
+        setSlashPopupDismissed(false);
+        return;
+      }
+      if (key.escape) {
+        setSlashPopupDismissed(true);
+        return;
+      }
     }
 
     // Ctrl+P: Sessions modal
@@ -761,6 +808,8 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
         const count = draftStackRef.current.push(inputVal);
         setInputVal("");
         setCursorPos(0);
+        setSlashSelectedIndex(0);
+        setSlashPopupDismissed(false);
         setDraftCount(count);
         setStatusMsg(`Draft stashed (📌 ${count}).`);
       } else {
@@ -768,6 +817,8 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
         if (popped) {
           setInputVal(popped);
           setCursorPos(popped.length);
+          setSlashSelectedIndex(0);
+          setSlashPopupDismissed(false);
           setDraftCount(draftStackRef.current.count());
           setStatusMsg("Draft restored from stash.");
         }
@@ -787,6 +838,8 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
       if (inputVal.length > 0) {
         setInputVal("");
         setCursorPos(0);
+        setSlashSelectedIndex(0);
+        setSlashPopupDismissed(false);
         setStatusMsg("Cleared input. Press Ctrl+C again to exit.");
         setLastCtrlCAt(now);
         return;
@@ -840,6 +893,17 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
         setCursorPos((prev) => prev);
         return;
       }
+      if (slashPopupOpen) {
+        const selected = slashMatches[visibleSlashWindow.activeIndex];
+        if (selected) {
+          setInputVal("");
+          setCursorPos(0);
+          setSlashSelectedIndex(0);
+          setSlashPopupDismissed(false);
+          void handleSlashCommand(selected.cmd);
+          return;
+        }
+      }
       void handleSubmit();
       return;
     }
@@ -848,6 +912,8 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
       if (cursorPos > 0) {
         setInputVal((prev) => prev.slice(0, cursorPos - 1) + prev.slice(cursorPos));
         setCursorPos((prev) => Math.max(0, prev - 1));
+        setSlashSelectedIndex(0);
+        setSlashPopupDismissed(false);
       }
       return;
     }
@@ -864,6 +930,8 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
 
     // Detect large paste burst
     if (input && !key.ctrl && !key.meta) {
+      setSlashSelectedIndex(0);
+      setSlashPopupDismissed(false);
       const collapsed = collapsePastedText(input, pastedChipsRef.current.size);
       if (collapsed.isChip && collapsed.chipLabel) {
         pastedChipsRef.current.set(collapsed.chipLabel, collapsed.fullContent);
@@ -878,9 +946,6 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
       setCursorPos((prev) => prev + input.length);
     }
   });
-
-  // Autocomplete matching
-  const slashMatches = inputVal.startsWith("/") ? filterSlashCommands(inputVal) : [];
 
   const estimatedTokens = useMemo(() => {
     return messages.reduce((acc, m) => acc + Math.ceil(m.text.length / 3.8), 0);
@@ -1239,7 +1304,7 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
       {modal === "none" && (
         <Box flexDirection="column" marginTop={1}>
           {/* Autocomplete suggestions rendered ABOVE the composer */}
-          {slashMatches.length > 0 && inputVal.startsWith("/") && (
+          {slashPopupOpen && (
             <Box
               flexDirection="column"
               borderStyle="round"
@@ -1247,15 +1312,19 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
               paddingX={1}
               marginBottom={0}
             >
-              {slashMatches.slice(0, 5).map((m, idx) => (
-                <Box key={m.cmd} justifyContent="space-between">
-                  <Text color={idx === 0 ? inkPalette.accent : inkPalette.dim}>
-                    {idx === 0 ? "❯ " : "  "}
-                    {m.cmd}
-                  </Text>
-                  <Text color={inkPalette.dim}>{m.desc}</Text>
-                </Box>
-              ))}
+              {visibleSlashWindow.items.map((m, idx) => {
+                const absoluteIdx = visibleSlashWindow.windowStart + idx;
+                const isSelected = absoluteIdx === visibleSlashWindow.activeIndex;
+                return (
+                  <Box key={m.cmd} justifyContent="space-between">
+                    <Text color={isSelected ? inkPalette.accent : inkPalette.dim}>
+                      {isSelected ? "❯ " : "  "}
+                      {m.cmd}
+                    </Text>
+                    <Text color={inkPalette.dim}>{m.desc}</Text>
+                  </Box>
+                );
+              })}
             </Box>
           )}
 
