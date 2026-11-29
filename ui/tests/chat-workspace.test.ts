@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { render } from "lit";
+import { loadSlashCommandsState } from "../src/ui/controllers/commands.ts";
 import { ChatView } from "../src/ui/views/chat.ts";
 import type { CoreBlowApp } from "../src/ui/app.ts";
 
@@ -35,6 +36,8 @@ function createMockApp(): CoreBlowApp {
     chatDefaultModel: "ollama/gemma4:12b",
     chatModelsLoading: false,
     chatModelOverrides: {},
+    chatSlashCommands: [],
+    chatSlashSkills: [],
     approvalQueue: [],
     gateway: {
       getClient: () => null,
@@ -112,6 +115,63 @@ describe("ChatView workspace ergonomics", () => {
     view.inputText = "/go";
     const matches = (view as any).getMatchingSlashCommands() as Array<{ command: string }>;
     expect(matches.map((m) => m.command)).toEqual(["/goal"]);
+  });
+
+  it("syncs Web Chat slash commands and skills dynamically from Gateway commands.list", async () => {
+    const mockClient = {
+      connected: true,
+      request: async (method: string) => {
+        if (method === "commands.list") {
+          return {
+            commands: [
+              {
+                cmd: "/goal",
+                aliases: [],
+                argHint: "[objective|status|draft|clear]",
+                category: "coreflow",
+                desc: "Set or inspect persistent CoreFlow /goal contract",
+                immediate: false,
+              },
+              {
+                cmd: "/kanban",
+                aliases: [],
+                argHint: "[status|board]",
+                category: "coreflow",
+                desc: "Inspect active CoreFlow Kanban board tasks",
+                immediate: false,
+              },
+            ],
+            skills: [
+              {
+                name: "github",
+                cmd: "/github",
+                desc: "GitHub CLI workflow helper",
+                source: "bundled",
+              },
+            ],
+          };
+        }
+        return {};
+      },
+    };
+
+    const synced = await loadSlashCommandsState(mockClient as any);
+    expect(synced.commands.map((c) => c.command)).toEqual(["/goal", "/kanban"]);
+    expect(synced.skills.map((s) => s.command)).toEqual(["/github"]);
+    expect(synced.skills[0]?.isSkill).toBe(true);
+
+    const view = new ChatView();
+    const app = createMockApp();
+    app.chatSlashCommands = synced.commands;
+    app.chatSlashSkills = synced.skills;
+    view.app = app;
+    view.inputText = "/";
+    const allMatches = (view as any).getMatchingSlashCommands() as Array<{
+      command: string;
+      isSkill?: boolean;
+    }>;
+    expect(allMatches.map((m) => m.command)).toEqual(["/goal", "/kanban", "/github"]);
+    expect(allMatches[2]?.isSkill).toBe(true);
   });
 
   it("renders context ring with token utilization against 78% compaction threshold", () => {
