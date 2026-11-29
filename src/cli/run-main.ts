@@ -110,6 +110,7 @@ const KNOWN_ROOT_OR_HEADLESS_VALUE_FLAGS = new Set([
 const KNOWN_ROOT_OR_HEADLESS_BOOL_FLAGS = new Set([
   "--bare",
   "--go",
+  "--fetch",
   "--simple",
   "-c",
   "--continue",
@@ -283,6 +284,15 @@ export async function runCli(argv: string[] = process.argv) {
     }
 
     const primaryCommand = getPrimaryCommand(normalizedArgv);
+
+    if (
+      (hasFlag(normalizedArgv, "--fetch") || primaryCommand === "fetch") &&
+      !hasHelpOrVersion(normalizedArgv)
+    ) {
+      const { runFetchCommand } = await import("./fetch.js");
+      await runFetchCommand({ json: hasFlag(normalizedArgv, "--json") });
+      return;
+    }
 
     const isPipedStdin = Boolean(!process.stdin.isTTY && !process.env.VITEST);
 

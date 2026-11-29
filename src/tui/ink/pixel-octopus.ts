@@ -10,7 +10,14 @@ export const OCTOPUS_PALETTE = {
   W: "#FFFFFF",
 } as const satisfies Record<string, string | null>;
 
-export const WORDMARK_ORANGE = "#FF6A00";
+export const WORDMARK_ORANGE = "#E95420";
+const WORDMARK_ORANGE_GRADIENT: readonly string[] = [
+  "#FFB200",
+  "#FF7A1A",
+  "#E95420",
+  "#E95420",
+  "#B8360D",
+];
 export const WORDMARK_WIDTH = 47; // 8 letters * 5 cols + 7 single-space gaps
 
 export type OctopusPaletteKey = keyof typeof OCTOPUS_PALETTE;
@@ -21,6 +28,7 @@ export interface PixelSegment {
   color?: string;
   backgroundColor?: string;
   inverse?: boolean;
+  bold?: boolean;
 }
 
 export interface RenderPixelGridOptions {
@@ -49,13 +57,13 @@ export const OCTOPUS_STANDARD_GRID: readonly string[] = OCTOPUS_MICRO_GRID;
 export const OCTOPUS_COMPACT_GRID: readonly string[] = OCTOPUS_MICRO_GRID;
 
 const WORDMARK_FONT: Record<string, readonly string[]> = {
-  C: ["#####", "#    ", "#    ", "#    ", "#####"],
-  O: ["#####", "#   #", "#   #", "#   #", "#####"],
-  R: ["#### ", "#   #", "#### ", "#  # ", "#   #"],
-  E: ["#####", "#    ", "#### ", "#    ", "#####"],
-  B: ["#### ", "#   #", "#### ", "#   #", "#### "],
-  L: ["#    ", "#    ", "#    ", "#    ", "#####"],
-  W: ["#   #", "#   #", "# # #", "## ##", "#   #"],
+  C: ["▄████", "██   ", "██   ", "██   ", "▀████"],
+  O: ["▄███▄", "██ ██", "██ ██", "██ ██", "▀███▀"],
+  R: ["████▄", "██ ██", "████▀", "██ █▄", "██ ██"],
+  E: ["█████", "██   ", "████ ", "██   ", "█████"],
+  B: ["████▄", "██ ██", "████▄", "██ ██", "████▀"],
+  L: ["██   ", "██   ", "██   ", "██   ", "█████"],
+  W: ["█   █", "█   █", "█ █ █", "█████", "▀█ █▀"],
 };
 
 const WORDMARK_TEXT = "COREBLOW";
@@ -163,9 +171,9 @@ export function renderPixelGridRows(
 }
 
 /**
- * Renders the 5-row "COREBLOW" pixel block wordmark without horizontal line-height gaps.
- * "CORE" uses terminal-adaptive inverse cells (dark on Light terminals, light on Dark terminals);
- * "BLOW" uses solid CoreBlow Orange background cells.
+ * Renders the 5-row "COREBLOW" beveled half-block wordmark without rectangular block noise.
+ * "CORE" uses adaptive foreground color (dark on Light terminals, light on Dark terminals);
+ * "BLOW" uses a smooth 5-step CoreBlow Amber -> Core Orange (#E95420) foreground gradient.
  */
 export function renderWordmarkRows(options: RenderPixelGridOptions = {}): PixelSegment[][] {
   const monochrome = options.monochrome ?? isMonochromeMode();
@@ -173,6 +181,7 @@ export function renderWordmarkRows(options: RenderPixelGridOptions = {}): PixelS
 
   for (let row = 0; row < 5; row += 1) {
     const mergedSegments: PixelSegment[] = [];
+    const rowOrange = WORDMARK_ORANGE_GRADIENT[row] ?? WORDMARK_ORANGE;
 
     for (let letterIndex = 0; letterIndex < WORDMARK_TEXT.length; letterIndex += 1) {
       if (letterIndex > 0) {
@@ -183,15 +192,15 @@ export function renderWordmarkRows(options: RenderPixelGridOptions = {}): PixelS
       const isOrange = letterIndex >= WORDMARK_ORANGE_START;
 
       for (let col = 0; col < glyphRow.length; col += 1) {
-        const filled = glyphRow[col] === "#";
-        if (!filled) {
+        const glyphChar = glyphRow[col] ?? " ";
+        if (glyphChar === " ") {
           appendMergedSegment(mergedSegments, { char: " " });
         } else if (monochrome) {
-          appendMergedSegment(mergedSegments, { char: "█" });
+          appendMergedSegment(mergedSegments, { char: glyphChar });
         } else if (isOrange) {
-          appendMergedSegment(mergedSegments, { char: " ", backgroundColor: WORDMARK_ORANGE });
+          appendMergedSegment(mergedSegments, { char: glyphChar, color: rowOrange });
         } else {
-          appendMergedSegment(mergedSegments, { char: " ", inverse: true });
+          appendMergedSegment(mergedSegments, { char: glyphChar });
         }
       }
     }

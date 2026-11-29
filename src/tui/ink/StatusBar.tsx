@@ -59,10 +59,10 @@ export const StatusBar: React.FC<StatusBarProps> = ({
   if (uiMode === "basic") {
     return (
       <Box paddingX={1} justifyContent="space-between">
-        <Text color={inkPalette.dim}>
+        <Text dimColor>
           Shift+Tab {modeBadge.label} · Ctrl+P sessions
         </Text>
-        <Text color={inkPalette.dim}>
+        <Text dimColor>
           {modelShortName} · {backendBadge}
         </Text>
       </Box>
@@ -73,7 +73,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({
   if (columns < 56) {
     return (
       <Box paddingX={1} justifyContent="space-between">
-        <Text color={inkPalette.text}>
+        <Text>
           {modelShortName} ·{" "}
           <Text color={metrics.color}>{metrics.percentage}%</Text>
         </Text>
@@ -91,10 +91,10 @@ export const StatusBar: React.FC<StatusBarProps> = ({
     return (
       <Box paddingX={1} justifyContent="space-between">
         <Box>
-          <Text color={inkPalette.text}>{modelShortName} </Text>
+          <Text>{modelShortName} </Text>
           <Text color={modeBadge.color}>[{modeBadge.label}] </Text>
           <Text color={metrics.color}>{metrics.percentage}% </Text>
-          <Text color={inkPalette.dim}>· ${metrics.costUsd.toFixed(2)}</Text>
+          <Text dimColor>· ${metrics.costUsd.toFixed(2)}</Text>
           {isBusy && (
             <Text color={inkPalette.accent}> · ⠹ {statusMsg || "busy"}</Text>
           )}
@@ -107,17 +107,17 @@ export const StatusBar: React.FC<StatusBarProps> = ({
   return (
     <Box paddingX={1} justifyContent="space-between">
       <Box>
-        <Text color={inkPalette.text}>
+        <Text>
           {modelShortName}{" "}
         </Text>
         <Text color={modeBadge.color}>[{modeBadge.label}] · </Text>
-        <Text color={inkPalette.dim}>
+        <Text dimColor>
           {metrics.formattedUsed}/{metrics.formattedMax}{" "}
         </Text>
         <Text color={metrics.color}>
           {metrics.bar} {metrics.percentage}%{" "}
         </Text>
-        <Text color={inkPalette.dim}>
+        <Text dimColor>
           · ${metrics.costUsd.toFixed(2)}
         </Text>
         {isBusy && (

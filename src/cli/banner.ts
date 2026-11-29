@@ -66,6 +66,7 @@ export function formatBanner(opts?: BannerOptions): string {
     const cols = opts?.columns ?? process.stdout.columns ?? 80;
     const rich = opts?.richTty ?? process.stdout.isTTY ?? false;
     const useColor = rich && !opts?.noColor;
+    void cols;
 
     const ver = `v${version}`;
     const tag = pickBannerTagline(opts?.taglineMode ?? 'random');
@@ -73,17 +74,15 @@ export function formatBanner(opts?: BannerOptions): string {
 
     const bold = useColor ? '\x1b[1m' : '';
     const dim = useColor ? '\x1b[2m' : '';
-    const cyan = useColor ? '\x1b[36m' : '';
+    const orange = useColor ? '\x1b[38;2;233;84;32m' : '';
+    const ivory = useColor ? '\x1b[38;2;242;240;235m' : '';
+    const muted = useColor ? '\x1b[38;2;150;147;141m' : '';
     const reset = useColor ? '\x1b[0m' : '';
-    const yellow = useColor ? '\x1b[33m' : '';
 
-    const logo = `${bold}${cyan}╔═══════════════════════════╗${reset}`;
-    const title = `${bold}${cyan}║     COREBLOW GATEWAY      ║${reset}`;
-    const border = `${bold}${cyan}╚═══════════════════════════╝${reset}`;
-    const versionLine = `  ${dim}${t('cli.version', { version: ver })}${commitSuffix}${reset}`;
-    const taglineLine = tag ? `  ${yellow}${tag}${reset}` : '';
+    const title = `${orange}▌${reset} ${bold}${orange}CORE${ivory}BLOW${reset} ${muted}GATEWAY${reset}  ${dim}${t('cli.version', { version: ver })}${commitSuffix}${reset}`;
+    const taglineLine = tag ? `${orange}▌${reset} ${muted}${tag}${reset}` : '';
 
-    const lines = [logo, title, border, versionLine];
+    const lines = [title];
     if (taglineLine) lines.push(taglineLine);
     lines.push('');
 
@@ -119,10 +118,10 @@ export function hasQuietFlag(argv: string[]): boolean {
 export function formatCliBannerLine(ver?: string, opts?: { richTty?: boolean }): string {
     const useColor = opts?.richTty ?? false;
     const bold = useColor ? '\x1b[1m' : '';
-    const cyan = useColor ? '\x1b[36m' : '';
+    const orange = useColor ? '\x1b[38;2;233;84;32m' : '';
     const reset = useColor ? '\x1b[0m' : '';
     const displayVersion = ver ?? version;
-    return `${bold}${cyan}CoreBlow${reset} ${t('cli.version', { version: `v${displayVersion}` })}`;
+    return `${bold}${orange}CoreBlow${reset} ${t('cli.version', { version: `v${displayVersion}` })}`;
 }
 
 /**
