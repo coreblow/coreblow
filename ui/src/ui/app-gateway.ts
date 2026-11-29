@@ -1,6 +1,7 @@
 import { CoreBlowApp } from "./app.ts";
 import { GatewayBrowserClient, type GatewayEventFrame } from "./gateway.ts";
 import type { ChatEventPayload, AgentEventPayload } from "./app-chat.ts";
+import { loadSlashCommandsState } from "./controllers/commands.ts";
 import { loadModelCatalogState } from "./controllers/models.ts";
 import type { ToolApprovalEntry } from "./views/tool-approval-modal.ts";
 
@@ -18,6 +19,7 @@ export class GatewayController {
            this.app.addEventLog("Connected to Gateway Server");
            this.requestInitialData();
            this.loadModelCatalog();
+           this.loadSlashCommandsCatalog();
         },
         onEvent: (evt) => {
            this.handleGatewayEvent(evt);
@@ -105,6 +107,13 @@ export class GatewayController {
        this.app.chatDefaultModel = state.defaultModel;
      }
      this.app.chatModelsLoading = false;
+  }
+
+  private async loadSlashCommandsCatalog() {
+     if (!this.client) return;
+     const state = await loadSlashCommandsState(this.client);
+     this.app.chatSlashCommands = state.commands;
+     this.app.chatSlashSkills = state.skills;
   }
 
   private handleApprovalRequest(payload: Record<string, unknown>) {

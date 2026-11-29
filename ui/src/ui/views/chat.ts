@@ -12,24 +12,14 @@ import type {
   ToolStreamEntry,
 } from "../app-chat.ts";
 import { resolveChatModelSelectState, switchChatModel } from "../chat-model-select.ts";
+import {
+  FALLBACK_WEB_SLASH_COMMANDS,
+  formatSlashCategoryBadge,
+  loadSlashCommandsState,
+  type ChatSlashCommandItem,
+} from "../controllers/commands.ts";
 import type { ApprovalDecision } from "./tool-approval-modal.ts";
 import "./tool-approval-modal.ts";
-
-type ChatSlashCommandDef = {
-  command: string;
-  description: string;
-  immediate?: boolean;
-};
-
-const CHAT_SLASH_COMMANDS: readonly ChatSlashCommandDef[] = [
-  { command: "/goal", description: "Set or inspect persistent session /goal contract" },
-  { command: "/model", description: "Focus model selector for active session", immediate: true },
-  { command: "/clear", description: "Clear visible messages in current view", immediate: true },
-  { command: "/compact", description: "Compact session context history" },
-  { command: "/new", description: "Start a fresh chat session", immediate: true },
-  { command: "/status", description: "Check current session and runtime status" },
-  { command: "/help", description: "Show available Web Chat slash commands", immediate: true },
-];
 
 const ALLOWED_IMAGE_MIME_TYPES = new Set([
   "image/png",
@@ -63,9 +53,34 @@ export class ChatView extends LitElement {
   @state() private pendingAttachments: ChatImageAttachment[] = [];
   @state() private attachmentError = "";
   @state() private isDragOver = false;
+  private slashSyncAttempted = false;
 
   createRenderRoot() {
     return this; // light DOM
+  }
+
+  connectedCallback() {
+    super.connectedCallback();
+    void this.ensureSlashCatalogLoaded();
+  }
+
+  private async ensureSlashCatalogLoaded() {
+    if (this.slashSyncAttempted || !this.app) {
+      return;
+    }
+    if (Array.isArray(this.app.chatSlashCommands) && this.app.chatSlashCommands.length > 0) {
+      this.slashSyncAttempted = true;
+      return;
+    }
+    const client = this.app.gateway?.getClient?.();
+    if (!client?.connected) {
+      return;
+    }
+    this.slashSyncAttempted = true;
+    const state = await loadSlashCommandsState(client);
+    this.app.chatSlashCommands = state.commands;
+    this.app.chatSlashSkills = state.skills;
+    this.requestUpdate();
   }
 
   toggleWorkspaceDrawer = () => {
@@ -133,7 +148,17 @@ export class ChatView extends LitElement {
     }
   }
 
-  private getMatchingSlashCommands(): readonly ChatSlashCommandDef[] {
+  private getActiveSlashCommands(): readonly ChatSlashCommandItem[] {
+    const synced = this.app?.chatSlashCommands;
+    return Array.isArray(synced) && synced.length > 0 ? synced : FALLBACK_WEB_SLASH_COMMANDS;
+  }
+
+  private getActiveSlashSkills(): readonly ChatSlashCommandItem[] {
+    const synced = this.app?.chatSlashSkills;
+    return Array.isArray(synced) ? synced : [];
+  }
+
+  private getMatchingSlashCommands(): readonly ChatSlashCommandItem[] {
     if (this.slashPopupDismissed) {
       return [];
     }
@@ -142,10 +167,18 @@ export class ChatView extends LitElement {
       return [];
     }
     const q = val.toLowerCase();
-    return CHAT_SLASH_COMMANDS.filter((c) => c.command.startsWith(q));
+    const commands = this.getActiveSlashCommands().filter(
+      (c) =>
+        c.command.toLowerCase().includes(q) ||
+        Boolean(c.aliases?.some((alias) => alias.toLowerCase().includes(q))),
+    );
+    const skills = this.getActiveSlashSkills().filter(
+      (s) => s.command.toLowerCase().includes(q) || s.description.toLowerCase().includes(q),
+    );
+    return [...commands, ...skills];
   }
 
-  private executeOrInsertSlashCommand(def: ChatSlashCommandDef, submitImmediate: boolean) {
+  private executeOrInsertSlashCommand(def: ChatSlashCommandItem, submitImmediate: boolean) {
     this.slashPopupDismissed = false;
     if (submitImmediate && def.immediate) {
       this.inputText = "";
@@ -154,28 +187,54 @@ export class ChatView extends LitElement {
         this.app.requestUpdate();
         return;
       }
-      if (def.command === "/new") {
+      if (def.command === "/new" || def.command === "/reset") {
         this.handleNewSession();
         return;
       }
-      if (def.command === "/model") {
+      if (def.command === "/model" || def.command === "/models") {
         this.modelSelectEl?.focus();
         return;
       }
       if (def.command === "/help") {
-        const helpText = CHAT_SLASH_COMMANDS.map((c) => `- \`${c.command}\` — ${c.description}`).join("\n");
+        const activeCommands = this.getActiveSlashCommands();
+        const activeSkills = this.getActiveSlashSkills();
+        const cmdLines = activeCommands
+          .map((c) => `- \`${c.command}${c.argHint ? ` ${c.argHint}` : ""}\` — ${c.description}`)
+          .join("\n");
+        const skillNote =
+          activeSkills.length > 0
+            ? `\n\n**Installed Skills (${activeSkills.length})**: ${activeSkills
+                .slice(0, 10)
+                .map((s) => `\`${s.command}\``)
+                .join(", ")}${activeSkills.length > 10 ? ", …" : ""}`
+            : "";
         this.app.chat.messages = [
           ...this.app.chat.messages,
           {
             id: `help-${Date.now()}`,
             role: "system",
             ts: Date.now(),
-            content: `**Web Chat Slash Commands**\n${helpText}`,
+            content: `**Web Chat Slash Commands**\n${cmdLines}${skillNote}`,
           },
         ];
         this.app.requestUpdate();
         return;
       }
+      if (this.app.connected) {
+        this.inputText = def.command;
+        this.handleSend();
+        return;
+      }
+    }
+    if (
+      submitImmediate &&
+      this.app.connected &&
+      (this.inputText.trim().toLowerCase() === def.command ||
+        (!def.isSkill && !def.argHint?.includes("<")))
+    ) {
+      this.inputText = def.command;
+      this.handleSend();
+      return;
     }
     this.inputText = `${def.command} `;
     this.slashPopupDismissed = true;
@@ -917,21 +976,28 @@ export class ChatView extends LitElement {
                   data-testid="chat-slash-popup"
                   role="listbox"
                   aria-label="Slash commands"
-                  style="position: absolute; bottom: 100%; left: var(--shell-pad); right: var(--shell-pad); margin-bottom: 6px; background: var(--bg-elevated, #171C1F); border: 1px solid var(--border); border-radius: var(--radius-md); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); z-index: 40; padding: 4px;"
+                  style="position: absolute; bottom: 100%; left: var(--shell-pad); right: var(--shell-pad); margin-bottom: 6px; max-height: 280px; overflow-y: auto; background: var(--bg-elevated, #171C1F); border: 1px solid var(--border); border-radius: var(--radius-md); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); z-index: 40; padding: 4px;"
                 >
-                  ${slashMatches.map((item, idx) => html`
-                    <button
-                      type="button"
-                      data-testid="chat-slash-item"
-                      role="option"
-                      aria-selected=${idx === activeIdx}
-                      @click=${() => this.executeOrInsertSlashCommand(item, Boolean(item.immediate))}
-                      style="width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 10px; border: none; border-radius: var(--radius-sm); cursor: pointer; font-size: 12px; text-align: left; background: ${idx === activeIdx ? 'rgba(233, 84, 32, 0.16)' : 'transparent'}; color: ${idx === activeIdx ? 'var(--foreground)' : 'var(--muted)'};"
-                    >
-                      <span style="font-family: var(--mono); font-weight: 600; color: var(--accent, #E95420);">${item.command}</span>
-                      <span style="flex: 1; font-size: 11px;">${item.description}</span>
-                    </button>
-                  `)}
+                  ${slashMatches.map((item, idx) => {
+                    const badge = formatSlashCategoryBadge(item);
+                    return html`
+                      <button
+                        type="button"
+                        data-testid="chat-slash-item"
+                        role="option"
+                        aria-selected=${idx === activeIdx}
+                        @click=${() => this.executeOrInsertSlashCommand(item, Boolean(item.immediate))}
+                        style="width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 10px; border: none; border-radius: var(--radius-sm); cursor: pointer; font-size: 12px; text-align: left; background: ${idx === activeIdx ? 'rgba(233, 84, 32, 0.16)' : 'transparent'}; color: ${idx === activeIdx ? '#F2F0EB' : '#96938D'};"
+                      >
+                        <span style="display: inline-flex; align-items: baseline; gap: 6px; min-width: 170px; flex-shrink: 0;">
+                          <span style="font-family: var(--mono); font-weight: 600; color: #E95420;">${item.command}</span>
+                          ${item.argHint ? html`<span style="font-family: var(--mono); font-size: 10px; color: #96938D;">${item.argHint}</span>` : ""}
+                        </span>
+                        <span style="flex: 1; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${item.description}</span>
+                        <span style="font-family: var(--mono); font-size: 10px; padding: 1px 6px; border-radius: 999px; flex-shrink: 0; background: ${item.isSkill ? 'rgba(233, 84, 32, 0.14)' : 'rgba(150, 147, 141, 0.14)'}; color: ${item.isSkill ? '#E95420' : '#96938D'};">${badge}</span>
+                      </button>
+                    `;
+                  })}
                 </div>
               `;
             })()}

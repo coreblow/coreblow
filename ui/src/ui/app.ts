@@ -57,6 +57,10 @@ export class CoreBlowApp extends LitElement {
   @state() chatModelsLoading = false;
   @state() chatModelOverrides: Record<string, string | null> = {};
 
+  // Synced slash commands & installed skills catalog
+  @state() chatSlashCommands: import('./controllers/commands.ts').ChatSlashCommandItem[] = [];
+  @state() chatSlashSkills: import('./controllers/commands.ts').ChatSlashCommandItem[] = [];
+
   // Tool approval queue
   @state() approvalQueue: import('./views/tool-approval-modal.ts').ToolApprovalEntry[] = [];
 
