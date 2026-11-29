@@ -49,8 +49,8 @@ describe("WelcomeHero component", () => {
     expect(plain).toContain("Available Skills");
     expect(plain).toContain("workspace: my-local");
     expect(plain).toContain("20 tools · 3 skills · /help for commands");
-    expect(plain).toContain("╭");
-    expect(plain).toContain("╰");
+    expect(plain).toContain("───");
+    expect(plain).not.toContain("╭");
   });
 
   it("renders wide dashboard with Gateway backend status when columns = 96", () => {
@@ -71,6 +71,29 @@ describe("WelcomeHero component", () => {
     expect(plain).toContain("~/coreblow");
     expect(plain).toContain("Available Tools");
     expect(plain).toContain("Available Skills");
+  });
+
+  it("renders perfected 30x14 Braille swirl logo with C O R E B L O W signature and balanced layout when columns >= 94", () => {
+    const raw = renderToString(
+      React.createElement(WelcomeHero, {
+        model: "anthropic/claude-3-7-sonnet",
+        uiMode: "pro",
+        backendBadge: "Local",
+        columns: 112,
+        cwd: sampleWorkspace,
+      }),
+      { columns: 112 },
+    );
+    const plain = stripAnsi(raw);
+    const nonEmptyLines = plain.split("\n").filter((line) => line.trim().length > 0);
+
+    expect(plain).toContain("⣿⣿⣿⣿");
+    expect(plain).toContain("C O R E B L O W");
+    expect(plain).toContain("Available Tools");
+    expect(plain).toContain("Quick Commands:");
+    expect(plain).toContain("/model");
+    expect(plain).toContain("/resume");
+    expect(nonEmptyLines.length).toBeLessThanOrEqual(24);
   });
 
   it("falls back to compact borderless header when columns = 58", () => {

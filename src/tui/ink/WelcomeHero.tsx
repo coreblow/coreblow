@@ -8,6 +8,8 @@ import type { InstalledSkillMetadata } from "../slash-registry.js";
 import {
   COREBLOW_BRAND_SWATCHES,
   renderSpiralInkRows,
+  SPIRAL_DIMENSIONS,
+  type SpiralSize,
 } from "./coreblow-spiral.js";
 import {
   isMonochromeMode,
@@ -22,7 +24,7 @@ import { inkPalette } from "./theme.js";
 
 const CORE_ORANGE = "#E95420";
 const SLASH_COMMANDS = ["model", "sessions", "desktop", "pool", "help"] as const;
-const SPIRAL_WIDTH = 38;
+const QUICK_COMMANDS = ["model", "resume", "plan", "skills", "help"] as const;
 const WIDE_DASHBOARD_MIN_COLUMNS = 94;
 
 const COREBLOW_TOOLSETS: ReadonlyArray<{ group: string; tools: string }> = [
@@ -135,13 +137,15 @@ export const CoreBlowWordmark: React.FC<{ monochrome?: boolean }> = ({ monochrom
   return <PixelRowBlock rows={rows} keyPrefix="wordmark" />;
 };
 
-export const CoreBlowSpiral: React.FC<{ monochrome?: boolean; lightMode?: boolean }> = ({
-  monochrome,
-  lightMode,
-}) => {
+export const CoreBlowSpiral: React.FC<{
+  monochrome?: boolean;
+  lightMode?: boolean;
+  size?: SpiralSize;
+}> = ({ monochrome, lightMode, size }) => {
   const rows = renderSpiralInkRows({
     ...(monochrome !== undefined ? { monochrome } : {}),
     ...(lightMode !== undefined ? { lightMode } : {}),
+    ...(size !== undefined ? { size } : {}),
   });
   return <PixelRowBlock rows={rows} keyPrefix="spiral" />;
 };
@@ -210,8 +214,8 @@ function groupInstalledSkills(
   for (const key of order) {
     const list = buckets.get(key);
     if (!list || list.length === 0) continue;
-    const shown = list.slice(0, 4).join(", ");
-    const extra = list.length > 4 ? `, +${list.length - 4} more` : "";
+    const shown = list.slice(0, 3).join(", ");
+    const extra = list.length > 3 ? `, +${list.length - 3} more` : "";
     rows.push({ group: key, summary: `${shown}${extra}` });
   }
   return rows.slice(0, 6);
@@ -241,90 +245,122 @@ export const WelcomeHero: React.FC<WelcomeHeroProps> = ({
   const shortSession = sessionKey.split(":").pop() || sessionKey;
 
   if (showWideDashboard) {
-    const leftBudget = SPIRAL_WIDTH;
-    const displayCwd = truncateDisplayPath(abbreviateHomePath(cwd), leftBudget);
+    const spiralSize: SpiralSize = "md";
+    const spiralWidth = SPIRAL_DIMENSIONS[spiralSize].width;
+    const leftBudget = Math.max(30, spiralWidth);
+    const columnGutter = columns >= 104 ? 5 : 3;
+    const innerAvailable = Math.max(88, columns - 6);
+    const contentWidth = Math.min(innerAvailable, 108);
+    const sessionLinePrefix = ` · Session: ${shortSession}`;
+    const cwdBudget = Math.max(10, leftBudget - sessionLinePrefix.length);
+    const displayCwd = truncateDisplayPath(abbreviateHomePath(cwd), cwdBudget);
 
     return (
       <Box flexDirection="column" paddingX={1} paddingY={0}>
         <Box
           flexDirection="column"
           borderStyle="round"
+          borderLeft={false}
+          borderRight={false}
           borderColor={inkPalette.border}
           paddingX={2}
-          paddingY={1}
+          paddingY={0}
         >
-          {/* Centered Top Identity Line */}
-          <Box justifyContent="center" marginBottom={1}>
-            <Text bold color={CORE_ORANGE}>
-              CoreBlow v{normalizedVersion}
-            </Text>
-            <Text dimColor> · CoreFlow · {backendBadge} · </Text>
-            <Text color={isHealthy ? inkPalette.success : inkPalette.error}>●</Text>
-          </Box>
+          <Box flexDirection="column" width={contentWidth} alignSelf="center">
+            {/* Centered Top Identity Line over Hero Content */}
+            <Box width={contentWidth} justifyContent="center" marginBottom={1}>
+              <Text bold color={CORE_ORANGE}>
+                CoreBlow v{normalizedVersion}
+              </Text>
+              <Text dimColor> · CoreFlow · {backendBadge} · </Text>
+              <Text color={isHealthy ? inkPalette.success : inkPalette.error}>●</Text>
+            </Box>
 
-          {/* Two-Column Content */}
-          <Box flexDirection="row" alignItems="flex-start">
-            {/* Left Column: Official coreblow Symbol Logo + Session Context */}
-            <Box flexDirection="column" width={SPIRAL_WIDTH} marginRight={3} flexShrink={0}>
-              <CoreBlowSpiral lightMode={lightMode} />
-              <Box marginTop={1} flexDirection="column">
-                <Box>
-                  <Text
-                    bold={modelShortName !== "not configured"}
-                    color={modelShortName !== "not configured" ? CORE_ORANGE : undefined}
-                    dimColor={modelShortName === "not configured"}
-                  >
-                    {modelShortName}
+            {/* Symmetrical Two-Column Dashboard */}
+            <Box flexDirection="row" alignItems="flex-start">
+              {/* Left Column: Centered Circular 30x14 Braille Swirl + Wordmark + Context + Swatches */}
+              <Box
+                flexDirection="column"
+                width={leftBudget}
+                marginRight={columnGutter}
+                flexShrink={0}
+              >
+                <CoreBlowSpiral lightMode={lightMode} size={spiralSize} />
+                <Box width={leftBudget} justifyContent="center" marginTop={1}>
+                  <Text bold color={CORE_ORANGE}>
+                    C O R E B L O W
                   </Text>
-                  <Text dimColor> · {uiMode}</Text>
                 </Box>
-                <Text dimColor>{displayCwd}</Text>
-                <Text dimColor>Session: {shortSession}</Text>
-                <Box marginTop={1}>
+                <Box flexDirection="column" marginTop={1}>
+                  <Box width={leftBudget} justifyContent="center">
+                    <Text
+                      bold={modelShortName !== "not configured"}
+                      color={modelShortName !== "not configured" ? CORE_ORANGE : undefined}
+                      dimColor={modelShortName === "not configured"}
+                    >
+                      {modelShortName}
+                    </Text>
+                    <Text dimColor> · {uiMode}</Text>
+                  </Box>
+                  <Box width={leftBudget} justifyContent="center">
+                    <Text dimColor>
+                      {displayCwd}
+                      {sessionLinePrefix}
+                    </Text>
+                  </Box>
+                </Box>
+                <Box width={leftBudget} justifyContent="center">
                   <BrandSwatches />
                 </Box>
               </Box>
-            </Box>
 
-            {/* Right Column: Available Tools + Available Skills */}
-            <Box flexDirection="column" flexGrow={1} flexShrink={1}>
-              <Text bold color={CORE_ORANGE}>
-                Available Tools
-              </Text>
-              {COREBLOW_TOOLSETS.map((entry) => (
-                <Box key={entry.group}>
-                  <Text dimColor>{entry.group}: </Text>
-                  <Text>{entry.tools}</Text>
-                </Box>
-              ))}
-              <Text dimColor>(and {EXTRA_TOOLSETS_COUNT} more toolsets...)</Text>
-
-              <Box marginTop={1} flexDirection="column">
+              {/* Right Column: Available Tools + Available Skills + Quick Commands */}
+              <Box flexDirection="column" flexGrow={1} flexShrink={1}>
                 <Text bold color={CORE_ORANGE}>
-                  Available Skills
+                  Available Tools
                 </Text>
-                {skillGroups.length > 0 ? (
-                  skillGroups.map((entry) => (
-                    <Box key={entry.group}>
-                      <Box flexShrink={0}>
-                        <Text dimColor>{entry.group}: </Text>
+                {COREBLOW_TOOLSETS.map((entry) => (
+                  <Box key={entry.group}>
+                    <Text dimColor>{entry.group}: </Text>
+                    <Text>{entry.tools}</Text>
+                  </Box>
+                ))}
+                <Text dimColor>(and {EXTRA_TOOLSETS_COUNT} more toolsets...)</Text>
+
+                <Box marginTop={1} flexDirection="column">
+                  <Text bold color={CORE_ORANGE}>
+                    Available Skills
+                  </Text>
+                  {skillGroups.length > 0 ? (
+                    skillGroups.map((entry) => (
+                      <Box key={entry.group}>
+                        <Box flexShrink={0}>
+                          <Text dimColor>{entry.group}: </Text>
+                        </Box>
+                        <Text>{entry.summary}</Text>
                       </Box>
-                      <Text>{entry.summary}</Text>
-                    </Box>
-                  ))
-                ) : (
-                  <Text dimColor>Run /skills to browse installed skills</Text>
-                )}
-              </Box>
+                    ))
+                  ) : (
+                    <Text dimColor>Run /skills to browse installed skills</Text>
+                  )}
+                </Box>
 
-              <Box marginTop={1}>
-                <Text dimColor>
-                  {COREBLOW_TOOL_COUNT} tools · {skills.length} skills ·{" "}
-                </Text>
-                <Text bold color={CORE_ORANGE}>
-                  /
-                </Text>
-                <Text dimColor>help for commands</Text>
+                <Box marginTop={1}>
+                  <Text bold color={CORE_ORANGE}>
+                    Quick Commands:{" "}
+                  </Text>
+                  <SlashCommandInlineList commands={QUICK_COMMANDS} />
+                </Box>
+
+                <Box marginTop={1}>
+                  <Text dimColor>
+                    {COREBLOW_TOOL_COUNT} tools · {skills.length} skills ·{" "}
+                  </Text>
+                  <Text bold color={CORE_ORANGE}>
+                    /
+                  </Text>
+                  <Text dimColor>help for commands</Text>
+                </Box>
               </Box>
             </Box>
           </Box>
