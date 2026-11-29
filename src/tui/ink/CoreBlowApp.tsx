@@ -1638,15 +1638,9 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
       {/* 4. Bottom-Pinned Rounded Orange Composer & Whisper-Quiet Footer */}
       {modal === "none" && (
         <Box flexDirection="column" marginTop={1}>
-          {/* Autocomplete suggestions rendered ABOVE the composer */}
+          {/* Autocomplete suggestions rendered borderless ABOVE the composer */}
           {slashPopupOpen && (
-            <Box
-              flexDirection="column"
-              borderStyle="round"
-              borderColor={inkPalette.border}
-              paddingX={1}
-              marginBottom={0}
-            >
+            <Box flexDirection="column" paddingX={1} marginBottom={0}>
               {visibleSlashWindow.items.map((m, idx) => {
                 const absoluteIdx = visibleSlashWindow.windowStart + idx;
                 const isSelected = absoluteIdx === visibleSlashWindow.activeIndex;
