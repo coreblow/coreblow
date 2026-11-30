@@ -1083,13 +1083,55 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
     [slashMatches, slashSelectedIndex],
   );
 
-  // Main input handler when no modal is active
-  useInput((input, key) => {
-    if (modal !== "none") {
-      return;
-    }
+  // Global shortcuts active across all states (modals + composer)
+  useInput(
+    (input, key) => {
+      if (key.ctrl && input === "d") {
+        exit();
+        return;
+      }
 
-    // Shift+Tab: cycle permission mode
+      if (key.ctrl && input === "c") {
+        const now = Date.now();
+        if (modal !== "none") {
+          if (modal === "approval") {
+            setPendingApproval(null);
+          }
+          setModal("none");
+          setStatusMsg("Closed modal. Press Ctrl+C again to exit.");
+          setLastCtrlCAt(now);
+          return;
+        }
+        if (inputVal.length > 0) {
+          setInputVal("");
+          setCursorPos(0);
+          setSlashSelectedIndex(0);
+          setSlashPopupDismissed(false);
+          setStatusMsg("Cleared input. Press Ctrl+C again to exit.");
+          setLastCtrlCAt(now);
+          return;
+        }
+        if (lastCtrlCAt > 0 && now - lastCtrlCAt <= 1500) {
+          exit();
+          return;
+        }
+        setStatusMsg("Press Ctrl+C again to exit.");
+        setLastCtrlCAt(now);
+        return;
+      }
+
+      if (modal === "help" && (key.escape || key.return || input === "q" || input === "Q")) {
+        setModal("none");
+        return;
+      }
+    },
+    { isActive: true },
+  );
+
+  // Main input handler when no modal is active
+  useInput(
+    (input, key) => {
+      // Shift+Tab: cycle permission mode
     if (key.tab && (key.shift || input === "\x1b[Z")) {
       setPermissionMode((prev) => cyclePermissionMode(prev));
       return;
@@ -1156,32 +1198,6 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
     // Ctrl+O: Toggle tool output expand/collapse
     if (key.ctrl && input === "o") {
       setToolsExpanded((prev) => !prev);
-      return;
-    }
-
-    // Ctrl+C: Safe exit behavior
-    if (key.ctrl && input === "c") {
-      const now = Date.now();
-      if (inputVal.length > 0) {
-        setInputVal("");
-        setCursorPos(0);
-        setSlashSelectedIndex(0);
-        setSlashPopupDismissed(false);
-        setStatusMsg("Cleared input. Press Ctrl+C again to exit.");
-        setLastCtrlCAt(now);
-        return;
-      }
-      if (lastCtrlCAt > 0 && now - lastCtrlCAt <= 1500) {
-        exit();
-        return;
-      }
-      setStatusMsg("Press Ctrl+C again to exit.");
-      setLastCtrlCAt(now);
-      return;
-    }
-
-    if (key.ctrl && input === "d") {
-      exit();
       return;
     }
 
@@ -1272,7 +1288,7 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
       setInputVal((prev) => prev.slice(0, cursorPos) + input + prev.slice(cursorPos));
       setCursorPos((prev) => prev + input.length);
     }
-  });
+  }, { isActive: modal === "none" });
 
   const estimatedTokens = useMemo(() => {
     return messages.reduce((acc, m) => acc + Math.ceil(m.text.length / 3.8), 0);
@@ -1634,7 +1650,7 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
             ))}
           </Box>
           <Text color={inkPalette.dim}>
-            Type /skills to list skills · Up/Down + Tab/Enter to pick · Esc to close.
+            Type /skills to list skills · Esc, q, or Enter to close.
           </Text>
         </Box>
       )}

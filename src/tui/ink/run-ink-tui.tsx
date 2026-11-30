@@ -22,5 +22,17 @@ export async function runInkTui(opts: TuiOptions): Promise<void> {
     await app.waitUntilExit();
   } finally {
     backend.stop();
+    if (process.stdin.isTTY && typeof process.stdin.setRawMode === "function") {
+      try {
+        process.stdin.setRawMode(false);
+      } catch {
+        // Ignore TTY teardown errors on already-closed streams
+      }
+    }
+    try {
+      process.stdin.pause();
+    } catch {
+      // Ignore stdin pause errors during exit
+    }
   }
 }

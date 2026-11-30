@@ -1,0 +1,140 @@
+import { PassThrough } from "node:stream";
+import { render } from "ink";
+import React from "react";
+import { describe, expect, it, vi } from "vitest";
+import type { TuiBackend } from "../tui-backend.js";
+import { CoreBlowApp } from "./CoreBlowApp.js";
+
+function createMockStreams() {
+  const stdin = new PassThrough() as PassThrough & {
+    isTTY?: boolean;
+    setRawMode?: (mode: boolean) => void;
+    ref?: () => void;
+    unref?: () => void;
+  };
+  stdin.isTTY = true;
+  stdin.setRawMode = () => {};
+  stdin.ref = () => {};
+  stdin.unref = () => {};
+
+  const chunks: string[] = [];
+  const stdout = new PassThrough() as PassThrough & { columns?: number; rows?: number };
+  stdout.columns = 100;
+  stdout.rows = 32;
+  stdout.on("data", (chunk) => {
+    chunks.push(chunk.toString("utf8"));
+  });
+
+  return {
+    stdin,
+    stdout,
+    getOutput: () => chunks.join(""),
+  };
+}
+
+function createMockBackend(): TuiBackend {
+  return {
+    connection: { url: "local embedded" },
+    start: vi.fn(),
+    stop: vi.fn(),
+    sendChat: vi.fn(async () => ({ runId: "run_1" })),
+    abortChat: vi.fn(async () => ({ ok: true, aborted: true })),
+    loadHistory: vi.fn(async () => ({ messages: [] })),
+    listSessions: vi.fn(async () => ({ ts: Date.now(), path: "embedded", count: 0, sessions: [] })),
+    listAgents: vi.fn(async () => ({ defaultId: "main", mainKey: "main", scope: "per-sender" as const, agents: [] })),
+    patchSession: vi.fn(async () => ({ ok: true as const, path: "embedded", key: "main", entry: { sessionId: "main", updatedAt: Date.now() } })),
+    resetSession: vi.fn(async () => ({ ok: true })),
+    getGatewayStatus: vi.fn(async () => ({})),
+    listModels: vi.fn(async () => [
+      { id: "anthropic/claude-3-5-sonnet", name: "Claude 3.5 Sonnet", provider: "anthropic" },
+    ]),
+  };
+}
+
+describe("CoreBlowApp modal deadlocks & global shortcuts", () => {
+  it.each(["\x1b", "q"])("closes /help modal when pressing %j", async (keySeq) => {
+    const { stdin, stdout, getOutput } = createMockStreams();
+    const instance = render(
+      React.createElement(CoreBlowApp, {
+        backend: createMockBackend(),
+        opts: { initialModal: "help" },
+      }),
+      {
+        stdin: stdin as unknown as NodeJS.ReadStream,
+        stdout: stdout as unknown as NodeJS.WriteStream,
+        patchConsole: false,
+        debug: true,
+        exitOnCtrlC: false,
+      },
+    );
+
+    await new Promise((r) => setTimeout(r, 40));
+    expect(getOutput()).toContain("CoreBlow Slash Commands");
+
+    stdin.write(keySeq);
+    await new Promise((r) => setTimeout(r, 40));
+    expect(getOutput()).toContain("Type a message, /command");
+    instance.unmount();
+  });
+
+  it("closes active modal on Ctrl+C and exits on repeat Ctrl+C", async () => {
+    const { stdin, stdout, getOutput } = createMockStreams();
+    let exited = false;
+    const instance = render(
+      React.createElement(CoreBlowApp, {
+        backend: createMockBackend(),
+        opts: { initialModal: "sessions" },
+      }),
+      {
+        stdin: stdin as unknown as NodeJS.ReadStream,
+        stdout: stdout as unknown as NodeJS.WriteStream,
+        patchConsole: false,
+        debug: true,
+        exitOnCtrlC: false,
+      },
+    );
+    void instance.waitUntilExit().then(() => {
+      exited = true;
+    });
+
+    await new Promise((r) => setTimeout(r, 40));
+    expect(getOutput()).toContain("CoreBlow Sessions");
+
+    // First Ctrl+C closes modal instead of being swallowed
+    stdin.write("\x03");
+    await new Promise((r) => setTimeout(r, 40));
+    expect(exited).toBe(false);
+    expect(getOutput()).toContain("Type a message, /command");
+
+    // Second Ctrl+C exits cleanly
+    stdin.write("\x03");
+    await new Promise((r) => setTimeout(r, 40));
+    expect(exited).toBe(true);
+  });
+
+  it("exits cleanly on Ctrl+D even while a modal is open", async () => {
+    const { stdin, stdout } = createMockStreams();
+    let exited = false;
+    const instance = render(
+      React.createElement(CoreBlowApp, {
+        backend: createMockBackend(),
+        opts: { initialModal: "help" },
+      }),
+      {
+        stdin: stdin as unknown as NodeJS.ReadStream,
+        stdout: stdout as unknown as NodeJS.WriteStream,
+        patchConsole: false,
+        debug: true,
+        exitOnCtrlC: false,
+      },
+    );
+    void instance.waitUntilExit().then(() => {
+      exited = true;
+    });
+
+    await new Promise((r) => setTimeout(r, 40));
+    stdin.write("\x04");
+    await new Promise((r) => setTimeout(r, 40));
+    expect(exited).toBe(true);
+  });
+});
