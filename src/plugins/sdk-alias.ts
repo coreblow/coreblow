@@ -412,6 +412,10 @@ export function buildPluginLoaderJitiOptions(aliasMap: Record<string, string>) {
     // Prefer Node's native sync ESM loader for built dist/*.js modules so
     // bundled plugins and plugin-sdk subpaths stay on the canonical module graph.
     tryNative: true,
+    // Keep heavy schema/LLM packages on Node's native loader even when a .ts
+    // plugin forces tryNative: false, avoiding jiti's recursive per-file
+    // createJiti + normalizeAliases CPU spin across hundreds of .mjs files.
+    nativeModules: ["typebox", "@sinclair/typebox", "@mariozechner/pi-ai", "zod", "ajv"],
     extensions: [".ts", ".tsx", ".mts", ".cts", ".mtsx", ".ctsx", ".js", ".mjs", ".cjs", ".json"],
     ...(Object.keys(aliasMap).length > 0
       ? {
