@@ -1,5 +1,5 @@
 import React from "react";
-import { Box, Text } from "ink";
+import { Box, Text, useInput } from "ink";
 import { inkPalette } from "./theme.js";
 
 export type DiffLineType = "add" | "del" | "hunk" | "meta" | "context";
@@ -41,13 +41,24 @@ export interface DiffViewProps {
   maxLines?: number;
   title?: string;
   onClose?: () => void;
+  isActive?: boolean;
 }
 
 export const DiffView: React.FC<DiffViewProps> = ({
   diff,
   maxLines = 18,
   title = "CoreBlow Session Diff",
+  onClose,
+  isActive = true,
 }) => {
+  useInput(
+    (input, key) => {
+      if (key.escape || key.return || input === "q" || input === "Q") {
+        onClose?.();
+      }
+    },
+    { isActive },
+  );
   const lines = parseUnifiedDiff(diff);
   const visible = lines.slice(0, maxLines);
   const remaining = lines.length - visible.length;
@@ -91,7 +102,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
       </Box>
 
       <Box borderStyle="single" borderTop borderColor={inkPalette.border}>
-        <Text color={inkPalette.dim}>Press Esc to close</Text>
+        <Text color={inkPalette.dim}>Press Esc, q, or Enter to close</Text>
       </Box>
     </Box>
   );

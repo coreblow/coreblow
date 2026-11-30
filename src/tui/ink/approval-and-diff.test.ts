@@ -1,5 +1,8 @@
-import { describe, expect, it } from "vitest";
-import { classifyDiffLine, parseUnifiedDiff } from "./DiffView.js";
+import { describe, expect, it, vi } from "vitest";
+import React from "react";
+import { PassThrough } from "node:stream";
+import { render } from "ink";
+import { classifyDiffLine, DiffView, parseUnifiedDiff } from "./DiffView.js";
 import { type ApprovalDecision } from "./ApprovalModal.js";
 
 describe("approval-and-diff", () => {
@@ -66,6 +69,44 @@ describe("approval-and-diff", () => {
 
       expect(record.decision).toBe("deny");
       expect(record.comment).toContain("read-only mode");
+    });
+  });
+
+  describe("DiffView keyboard close", () => {
+    function createMockStreams() {
+      const stdin = new PassThrough() as PassThrough & {
+        isTTY?: boolean;
+        setRawMode?: (mode: boolean) => void;
+        ref?: () => void;
+        unref?: () => void;
+      };
+      stdin.isTTY = true;
+      stdin.setRawMode = () => {};
+      stdin.ref = () => {};
+      stdin.unref = () => {};
+      const stdout = new PassThrough() as PassThrough & { columns?: number; rows?: number };
+      stdout.columns = 100;
+      stdout.rows = 32;
+      return { stdin, stdout };
+    }
+
+    it.each(["\x1b", "q", "\r"])("calls onClose when pressing %j", async (keySeq) => {
+      const onClose = vi.fn();
+      const { stdin, stdout } = createMockStreams();
+      const instance = render(
+        React.createElement(DiffView, { diff: "+hello", onClose }),
+        {
+          stdin: stdin as unknown as NodeJS.ReadStream,
+          stdout: stdout as unknown as NodeJS.WriteStream,
+          patchConsole: false,
+          exitOnCtrlC: false,
+        },
+      );
+      await new Promise((r) => setTimeout(r, 30));
+      stdin.write(keySeq);
+      await new Promise((r) => setTimeout(r, 30));
+      instance.unmount();
+      expect(onClose).toHaveBeenCalledTimes(1);
     });
   });
 });
