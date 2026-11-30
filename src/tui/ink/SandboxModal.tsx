@@ -10,12 +10,14 @@ export interface SandboxModalProps {
   currentMode: SandboxMode;
   onSelectMode: (mode: SandboxMode) => void;
   onClose: () => void;
+  isActive?: boolean;
 }
 
 export const SandboxModal: React.FC<SandboxModalProps> = ({
   currentMode,
   onSelectMode,
   onClose,
+  isActive = true,
 }) => {
   const modes: Array<{ id: SandboxMode; label: string; desc: string }> = [
     {
@@ -61,7 +63,7 @@ export const SandboxModal: React.FC<SandboxModalProps> = ({
     if (key.downArrow) {
       setSelectedIndex((prev) => Math.min(modes.length - 1, prev + 1));
     }
-  });
+  }, { isActive });
 
   return (
     <Box

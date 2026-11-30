@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import { Box, Text, useInput } from "ink";
 import {
   getBotChannelsStatus,
@@ -12,9 +12,26 @@ import { inkPalette } from "./theme.js";
 export interface BotsModalProps {
   onClose: () => void;
   initialChannels?: BotChannelStatus[];
+  isActive?: boolean;
 }
 
-export const BotsModal: React.FC<BotsModalProps> = ({ onClose, initialChannels }) => {
+export const BotsModal: React.FC<BotsModalProps> = ({
+  onClose,
+  initialChannels,
+  isActive = true,
+}) => {
+  const unmountedRef = useRef(false);
+  const testTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    unmountedRef.current = false;
+    return () => {
+      unmountedRef.current = true;
+      if (testTimerRef.current) {
+        clearTimeout(testTimerRef.current);
+        testTimerRef.current = null;
+      }
+    };
+  }, []);
   const [channels, setChannels] = useState<BotChannelStatus[]>(
     () => initialChannels || getSyncBotChannelsStatus(),
   );
@@ -26,10 +43,13 @@ export const BotsModal: React.FC<BotsModalProps> = ({ onClose, initialChannels }
   const refreshChannels = useCallback(async () => {
     try {
       const list = await getBotChannelsStatus();
+      if (unmountedRef.current) return;
       setChannels(list);
       const isOnline = await isGatewayReachable("http://127.0.0.1:18789", 800);
+      if (unmountedRef.current) return;
       setGatewayOnline(isOnline);
     } catch (err) {
+      if (unmountedRef.current) return;
       setStatusNotice(`Failed to load channel states: ${String(err)}`);
     }
   }, []);
@@ -59,7 +79,12 @@ export const BotsModal: React.FC<BotsModalProps> = ({ onClose, initialChannels }
   // Send test ping
   const testChannel = useCallback((ch: BotChannelStatus) => {
     setStatusNotice(`Probing ${ch.name} connection health...`);
-    setTimeout(() => {
+    if (testTimerRef.current) {
+      clearTimeout(testTimerRef.current);
+    }
+    testTimerRef.current = setTimeout(() => {
+      testTimerRef.current = null;
+      if (unmountedRef.current) return;
       setStatusNotice(
         `✓ ${ch.name}: Connection ${ch.status} · Loop-guard: ${ch.loopProtection}${ch.lastError ? ` · Error: ${ch.lastError}` : ""}`,
       );
@@ -129,7 +154,7 @@ export const BotsModal: React.FC<BotsModalProps> = ({ onClose, initialChannels }
     if (key.downArrow) {
       setSelectedIndex((prev) => Math.min(channels.length - 1, prev + 1));
     }
-  });
+  }, { isActive });
 
   return (
     <Box

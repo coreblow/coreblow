@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from "react";
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { Box, Text, useInput } from "ink";
 import type { CronJob, CronSchedule } from "../../cron/types.js";
 import { loadCronStore, saveCronStore, resolveCronStorePath } from "../../cron/store.js";
@@ -8,6 +8,7 @@ import { inkPalette } from "./theme.js";
 
 export interface CronModalProps {
   onClose: () => void;
+  isActive?: boolean;
 }
 
 type ModalSubView = "list" | "create" | "logs" | "confirm_delete";
@@ -29,7 +30,14 @@ function formatSchedule(schedule: CronSchedule): string {
   return "custom";
 }
 
-export const CronModal: React.FC<CronModalProps> = ({ onClose }) => {
+export const CronModal: React.FC<CronModalProps> = ({ onClose, isActive = true }) => {
+  const unmountedRef = useRef(false);
+  useEffect(() => {
+    unmountedRef.current = false;
+    return () => {
+      unmountedRef.current = true;
+    };
+  }, []);
   const [subView, setSubView] = useState<ModalSubView>("list");
   const [jobs, setJobs] = useState<CronJob[]>([]);
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -51,6 +59,7 @@ export const CronModal: React.FC<CronModalProps> = ({ onClose }) => {
       const res = (await callGatewayFromCli("cron.list", { timeout: "4000" }, {
         includeDisabled: true,
       })) as { jobs?: CronJob[] };
+      if (unmountedRef.current) return;
       if (Array.isArray(res?.jobs)) {
         setJobs(res.jobs);
         return;
@@ -62,8 +71,10 @@ export const CronModal: React.FC<CronModalProps> = ({ onClose }) => {
     try {
       const storePath = resolveCronStorePath();
       const store = await loadCronStore(storePath);
+      if (unmountedRef.current) return;
       setJobs(store.jobs || []);
     } catch (err) {
+      if (unmountedRef.current) return;
       setStatusNotice(`Failed to load jobs: ${String(err)}`);
     }
   }, []);
@@ -252,7 +263,15 @@ export const CronModal: React.FC<CronModalProps> = ({ onClose }) => {
     // 3. Create job wizard subview
     if (subView === "create") {
       if (key.escape) {
-        setSubView("list");
+        if (createStep === "target") {
+          setCreateStep("prompt");
+        } else if (createStep === "prompt") {
+          setCreateStep("schedule");
+        } else if (createStep === "schedule") {
+          setCreateStep("name");
+        } else {
+          setSubView("list");
+        }
         return;
       }
       if (createStep === "name") {
@@ -361,7 +380,7 @@ export const CronModal: React.FC<CronModalProps> = ({ onClose }) => {
     if (key.downArrow) {
       setSelectedIndex((prev) => Math.min(jobs.length - 1, prev + 1));
     }
-  });
+  }, { isActive });
 
   return (
     <Box

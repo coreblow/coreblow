@@ -10,9 +10,10 @@ import { inkPalette } from "./theme.js";
 
 export interface MemoryModalProps {
   onClose: () => void;
+  isActive?: boolean;
 }
 
-export const MemoryModal: React.FC<MemoryModalProps> = ({ onClose }) => {
+export const MemoryModal: React.FC<MemoryModalProps> = ({ onClose, isActive = true }) => {
   const [activeTab, setActiveTab] = useState<"active" | "proposals">("active");
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [refreshTrigger, setRefreshTrigger] = useState(0);
@@ -86,7 +87,7 @@ export const MemoryModal: React.FC<MemoryModalProps> = ({ onClose }) => {
         setRefreshTrigger((prev) => prev + 1);
       }
     }
-  });
+  }, { isActive });
 
   return (
     <Box

@@ -7,6 +7,7 @@ import { inkPalette } from "./theme.js";
 export interface FirstRunWizardProps {
   onComplete: (setup: ProviderSetupParams) => void;
   onCancel?: () => void;
+  isActive?: boolean;
 }
 
 type WizardStep = "mode_theme" | "provider" | "credentials" | "model" | "saving";
@@ -50,7 +51,11 @@ const CURATED_MODELS_BY_PROVIDER: Record<string, string[]> = {
   ],
 };
 
-export const FirstRunWizard: React.FC<FirstRunWizardProps> = ({ onComplete, onCancel }) => {
+export const FirstRunWizard: React.FC<FirstRunWizardProps> = ({
+  onComplete,
+  onCancel,
+  isActive = true,
+}) => {
   const [step, setStep] = useState<WizardStep>("mode_theme");
   const [mode, setMode] = useState<"basic" | "pro">("pro");
   const [theme, setTheme] = useState<"auto" | "dark" | "light">("auto");
@@ -64,8 +69,21 @@ export const FirstRunWizard: React.FC<FirstRunWizardProps> = ({ onComplete, onCa
   const availableModels = CURATED_MODELS_BY_PROVIDER[selectedProvider.id] || ["coreblow/native"];
 
   useInput((input, key) => {
-    if (key.escape && onCancel) {
-      onCancel();
+    if (key.escape) {
+      setErrorMsg(null);
+      if (step === "model") {
+        setStep(selectedProvider.id === "ollama" ? "provider" : "credentials");
+        return;
+      }
+      if (step === "credentials") {
+        setStep("provider");
+        return;
+      }
+      if (step === "provider") {
+        setStep("mode_theme");
+        return;
+      }
+      onCancel?.();
       return;
     }
 
@@ -149,7 +167,7 @@ export const FirstRunWizard: React.FC<FirstRunWizardProps> = ({ onComplete, onCa
           });
       }
     }
-  });
+  }, { isActive });
 
   return (
     <Box

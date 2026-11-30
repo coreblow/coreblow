@@ -14,11 +14,13 @@ import { inkPalette } from "./theme.js";
 export interface SessionPickerModalProps {
   onSelect: (sessionId: string) => void;
   onClose: () => void;
+  isActive?: boolean;
 }
 
 export const SessionPickerModal: React.FC<SessionPickerModalProps> = ({
   onSelect,
   onClose,
+  isActive = true,
 }) => {
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -143,7 +145,7 @@ export const SessionPickerModal: React.FC<SessionPickerModalProps> = ({
       setQuery((prev) => prev + input);
       setSelectedIndex(0);
     }
-  });
+  }, { isActive });
 
   return (
     <Box

@@ -25,6 +25,7 @@ export interface ModelPickerModalProps {
   onSelect: (modelId: string, effort: ReasoningEffort, saveDefault: boolean) => void;
   onConfigureProvider?: () => void;
   onClose: () => void;
+  isActive?: boolean;
 }
 
 const EFFORT_IMPACT_NOTES: Record<ReasoningEffort, string> = {
@@ -72,6 +73,7 @@ export const ModelPickerModal: React.FC<ModelPickerModalProps> = ({
   onSelect,
   onConfigureProvider,
   onClose,
+  isActive = true,
 }) => {
   const [filter, setFilter] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -160,16 +162,22 @@ export const ModelPickerModal: React.FC<ModelPickerModalProps> = ({
     onClose();
   };
 
-  useInput((input, key) => {
-    if (key.escape) {
-      if (!isProviderStep && selectedProviderId !== null && groups.length > 1 && filter === "") {
-        setSelectedProviderId(null);
-        setSelectedIndex(0);
+  useInput(
+    (input, key) => {
+      if (key.escape) {
+        if (!isProviderStep && filter.length > 0) {
+          setFilter("");
+          setSelectedIndex(0);
+          return;
+        }
+        if (!isProviderStep && selectedProviderId !== null && groups.length > 1) {
+          setSelectedProviderId(null);
+          setSelectedIndex(0);
+          return;
+        }
+        onClose();
         return;
       }
-      onClose();
-      return;
-    }
 
     if (key.upArrow) {
       setSelectedIndex((prev) => Math.max(0, prev - 1));
@@ -229,7 +237,7 @@ export const ModelPickerModal: React.FC<ModelPickerModalProps> = ({
         setSelectedIndex(0);
       }
     }
-  });
+  }, { isActive });
 
   return (
     <Box

@@ -8,9 +8,10 @@ import { inkPalette } from "./theme.js";
 
 export interface PoolModalProps {
   onClose: () => void;
+  isActive?: boolean;
 }
 
-export const PoolModal: React.FC<PoolModalProps> = ({ onClose }) => {
+export const PoolModal: React.FC<PoolModalProps> = ({ onClose, isActive = true }) => {
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [refreshTrigger, setRefreshTrigger] = useState(0);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
@@ -67,7 +68,7 @@ export const PoolModal: React.FC<PoolModalProps> = ({ onClose }) => {
     if (key.downArrow) {
       setSelectedIndex((prev) => Math.min(flatCredentials.length - 1, prev + 1));
     }
-  });
+  }, { isActive });
 
   const lifetimeCost = maskedData.telemetry?.lifetime?.estimatedCostUsd || 0;
   const lifetimeTokens = maskedData.telemetry?.lifetime?.totalTokens || 0;

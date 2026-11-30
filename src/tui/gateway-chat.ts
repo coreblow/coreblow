@@ -202,8 +202,26 @@ export class GatewayChatClient {
     this.client.stop();
   }
 
-  async waitForReady() {
-    await this.readyPromise;
+  async waitForReady(timeoutMs = 10_000) {
+    if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+      await this.readyPromise;
+      return;
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        this.readyPromise,
+        new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(() => {
+            reject(new Error(`Gateway connection timed out after ${timeoutMs}ms`));
+          }, timeoutMs);
+        }),
+      ]);
+    } finally {
+      if (timer) {
+        clearTimeout(timer);
+      }
+    }
   }
 
   async sendChat(opts: ChatSendOptions): Promise<{ runId: string }> {

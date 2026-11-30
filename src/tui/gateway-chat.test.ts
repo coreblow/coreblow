@@ -424,4 +424,13 @@ describe("GatewayChatClient", () => {
         .deviceIdentity,
     ).toBeUndefined();
   });
+
+  it("rejects waitForReady when timeoutMs elapses without hello-ok", async () => {
+    const client = new GatewayChatClient({
+      url: "ws://127.0.0.1:18789",
+      token: "test-token",
+    });
+
+    await expect(client.waitForReady(30)).rejects.toThrow(/timed out after 30ms/i);
+  });
 });
