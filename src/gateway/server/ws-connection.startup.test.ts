@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { WebSocketServer } from "ws";
 import { GATEWAY_CLIENT_MODES, GATEWAY_CLIENT_NAMES } from "../protocol/client-info.js";
 import { PROTOCOL_VERSION } from "../protocol/index.js";
@@ -27,8 +27,17 @@ function createRequestContext() {
   };
 }
 
+const STARTUP_WAIT_TIMEOUT_MS = 30_000;
+
 describe("attachGatewayWsConnectionHandler startup readiness", () => {
-  it("returns a retryable startup-unavailable connect response while sidecars are pending", async () => {
+  beforeAll(async () => {
+    // Pre-warm the on-demand message handler graph so cold CI module transforms do not race waitFor.
+    await import("./ws-connection/message-handler.js");
+  }, 45_000);
+
+  it(
+    "returns a retryable startup-unavailable connect response while sidecars are pending",
+    async () => {
     const listeners = new Map<string, (...args: unknown[]) => void>();
     const wss = {
       on: vi.fn((event: string, handler: (...args: unknown[]) => void) => {
@@ -114,7 +123,7 @@ describe("attachGatewayWsConnectionHandler startup readiness", () => {
           ),
         ).toBe(true);
       },
-      { timeout: 15_000 },
+      { timeout: STARTUP_WAIT_TIMEOUT_MS },
     );
 
     const response = sent.find(
@@ -150,7 +159,9 @@ describe("attachGatewayWsConnectionHandler startup readiness", () => {
           GATEWAY_STARTUP_CLOSE_REASON,
         );
       },
-      { timeout: 15_000 },
+      { timeout: STARTUP_WAIT_TIMEOUT_MS },
     );
-  });
+  },
+  45_000,
+);
 });
