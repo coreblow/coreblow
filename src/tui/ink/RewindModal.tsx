@@ -9,12 +9,14 @@ export interface RewindModalProps {
   sessionId?: string;
   onRollback: (checkpointId: string, mode: RewindMode) => void;
   onClose: () => void;
+  isActive?: boolean;
 }
 
 export const RewindModal: React.FC<RewindModalProps> = ({
   sessionId,
   onRollback,
   onClose,
+  isActive = true,
 }) => {
   const [checkpoints, setCheckpoints] = useState<FileCheckpoint[]>([]);
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -64,7 +66,7 @@ export const RewindModal: React.FC<RewindModalProps> = ({
     if (key.downArrow) {
       setSelectedIndex((prev) => Math.min(checkpoints.length - 1, prev + 1));
     }
-  });
+  }, { isActive });
 
   return (
     <Box

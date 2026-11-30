@@ -1,5 +1,6 @@
-import { execSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import process from "node:process";
+import { promisify } from "node:util";
 import { Box, Text, useInput, useApp } from "ink";
 import React, { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import {
@@ -101,6 +102,8 @@ type ActiveModal =
   | "bots"
   | "backend";
 
+const execFileAsync = promisify(execFile);
+
 function shortenCwd(cwd: string = process.cwd()): string {
   const home = process.env.HOME || "";
   if (home && cwd.startsWith(home)) {
@@ -135,6 +138,17 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
   ]);
   const [inputVal, setInputVal] = useState("");
   const [cursorPos, setCursorPos] = useState(0);
+  const cursorPosRef = useRef(0);
+  const updateCursorPos = useCallback((next: number | ((prev: number) => number)) => {
+    setCursorPos((prev) => {
+      const resolved = typeof next === "function" ? next(prev) : next;
+      cursorPosRef.current = resolved;
+      return resolved;
+    });
+  }, []);
+  useEffect(() => {
+    cursorPosRef.current = cursorPos;
+  }, [cursorPos]);
   const [slashSelectedIndex, setSlashSelectedIndex] = useState(0);
   const [slashPopupDismissed, setSlashPopupDismissed] = useState(false);
   const [activeModel, setActiveModel] = useState<string>(
@@ -281,7 +295,7 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
               ];
             });
           }
-        } else if (payload?.state === "final") {
+        } else if (payload?.state === "final" || payload?.state === "aborted") {
           setIsBusy(false);
           setActiveRunId(null);
         } else if (payload?.state === "error") {
@@ -456,8 +470,11 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
         }
         case "/diff": {
           try {
-            const out = execSync("git diff", { encoding: "utf8", timeout: 5000 });
-            setDiffString(out || "");
+            const { stdout } = await execFileAsync("git", ["diff"], {
+              encoding: "utf8",
+              timeout: 5000,
+            });
+            setDiffString(stdout || "");
             setModal("diff");
           } catch (err) {
             setMessages((prev) => [
@@ -1223,71 +1240,71 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
       return;
     }
 
-    // Multi-line / newline shortcuts: Ctrl+J or \ + Enter
-    if (key.ctrl && input === "j") {
-      setInputVal((prev) => prev.slice(0, cursorPos) + "\n" + prev.slice(cursorPos));
-      setCursorPos((prev) => prev + 1);
-      return;
-    }
-
-    if (key.return) {
-      if (inputVal.endsWith("\\")) {
-        setInputVal((prev) => prev.slice(0, -1) + "\n");
-        setCursorPos((prev) => prev);
+      // Multi-line / newline shortcuts: Ctrl+J or \ + Enter
+      if (key.ctrl && input === "j") {
+        const pos = cursorPosRef.current;
+        setInputVal((prev) => prev.slice(0, pos) + "\n" + prev.slice(pos));
+        updateCursorPos(pos + 1);
         return;
       }
-      if (slashPopupOpen) {
-        const selected = slashMatches[visibleSlashWindow.activeIndex];
-        if (selected) {
-          setInputVal("");
-          setCursorPos(0);
-          setSlashSelectedIndex(0);
-          setSlashPopupDismissed(false);
-          void handleSlashCommand(selected.cmd);
+
+      if (key.return || (!key.ctrl && !key.meta && (input === "\r" || input === "\n"))) {
+        if (inputVal.endsWith("\\")) {
+          setInputVal((prev) => prev.slice(0, -1) + "\n");
           return;
         }
-      }
-      void handleSubmit();
-      return;
-    }
-
-    if (key.backspace || key.delete) {
-      if (cursorPos > 0) {
-        setInputVal((prev) => prev.slice(0, cursorPos - 1) + prev.slice(cursorPos));
-        setCursorPos((prev) => Math.max(0, prev - 1));
-        setSlashSelectedIndex(0);
-        setSlashPopupDismissed(false);
-      }
-      return;
-    }
-
-    if (key.leftArrow) {
-      setCursorPos((prev) => Math.max(0, prev - 1));
-      return;
-    }
-
-    if (key.rightArrow) {
-      setCursorPos((prev) => Math.min(inputVal.length, prev + 1));
-      return;
-    }
-
-    // Detect large paste burst
-    if (input && !key.ctrl && !key.meta) {
-      setSlashSelectedIndex(0);
-      setSlashPopupDismissed(false);
-      const collapsed = collapsePastedText(input, pastedChipsRef.current.size);
-      if (collapsed.isChip && collapsed.chipLabel) {
-        pastedChipsRef.current.set(collapsed.chipLabel, collapsed.fullContent);
-        setInputVal(
-          (prev) => prev.slice(0, cursorPos) + collapsed.displayText + prev.slice(cursorPos),
-        );
-        setCursorPos((prev) => prev + collapsed.displayText.length);
+        if (slashPopupOpen) {
+          const selected = slashMatches[visibleSlashWindow.activeIndex];
+          if (selected) {
+            setInputVal("");
+            updateCursorPos(0);
+            setSlashSelectedIndex(0);
+            setSlashPopupDismissed(false);
+            void handleSlashCommand(selected.cmd);
+            return;
+          }
+        }
+        void handleSubmit();
         return;
       }
 
-      setInputVal((prev) => prev.slice(0, cursorPos) + input + prev.slice(cursorPos));
-      setCursorPos((prev) => prev + input.length);
-    }
+      if (key.backspace || key.delete) {
+        const pos = cursorPosRef.current;
+        if (pos > 0) {
+          setInputVal((prev) => prev.slice(0, pos - 1) + prev.slice(pos));
+          updateCursorPos(Math.max(0, pos - 1));
+          setSlashSelectedIndex(0);
+          setSlashPopupDismissed(false);
+        }
+        return;
+      }
+
+      if (key.leftArrow) {
+        updateCursorPos((prev) => Math.max(0, prev - 1));
+        return;
+      }
+
+      if (key.rightArrow) {
+        updateCursorPos((prev) => Math.min(inputVal.length, prev + 1));
+        return;
+      }
+
+      // Detect large paste burst
+      if (input && !key.ctrl && !key.meta) {
+        setSlashSelectedIndex(0);
+        setSlashPopupDismissed(false);
+        const pos = cursorPosRef.current;
+        const collapsed = collapsePastedText(input, pastedChipsRef.current.size);
+        if (collapsed.isChip && collapsed.chipLabel) {
+          pastedChipsRef.current.set(collapsed.chipLabel, collapsed.fullContent);
+          setInputVal((prev) => prev.slice(0, pos) + collapsed.displayText + prev.slice(pos));
+          updateCursorPos(pos + collapsed.displayText.length);
+          return;
+        }
+
+        setInputVal((prev) => prev.slice(0, pos) + input + prev.slice(pos));
+        updateCursorPos(pos + input.length);
+      }
   }, { isActive: modal === "none" });
 
   const estimatedTokens = useMemo(() => {

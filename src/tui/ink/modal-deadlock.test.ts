@@ -137,4 +137,36 @@ describe("CoreBlowApp modal deadlocks & global shortcuts", () => {
     await new Promise((r) => setTimeout(r, 40));
     expect(exited).toBe(true);
   });
+
+  it("clears isBusy when backend emits chat state=aborted", async () => {
+    const { stdin, stdout, getOutput } = createMockStreams();
+    const backend = createMockBackend();
+    const instance = render(
+      React.createElement(CoreBlowApp, {
+        backend,
+        opts: {},
+      }),
+      {
+        stdin: stdin as unknown as NodeJS.ReadStream,
+        stdout: stdout as unknown as NodeJS.WriteStream,
+        patchConsole: false,
+        debug: true,
+        exitOnCtrlC: false,
+      },
+    );
+
+    await new Promise((r) => setTimeout(r, 40));
+    // Submit a prompt to enter isBusy=true
+    stdin.write("hello");
+    await new Promise((r) => setTimeout(r, 20));
+    stdin.write("\r");
+    await new Promise((r) => setTimeout(r, 40));
+
+    // Emit backend aborted event
+    backend.onEvent?.({ event: "chat", payload: { runId: "run_1", state: "aborted" } });
+    await new Promise((r) => setTimeout(r, 40));
+
+    expect(getOutput()).not.toContain("Ctrl+C to interrupt");
+    instance.unmount();
+  });
 });

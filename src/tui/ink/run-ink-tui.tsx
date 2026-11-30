@@ -35,4 +35,7 @@ export async function runInkTui(opts: TuiOptions): Promise<void> {
       // Ignore stdin pause errors during exit
     }
   }
+  if (!process.env.VITEST) {
+    process.exit(0);
+  }
 }

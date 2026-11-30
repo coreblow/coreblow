@@ -12,6 +12,7 @@ export interface BackendModalProps {
   currentConfig: ExecutionBackendConfig;
   onSelectBackend: (config: ExecutionBackendConfig, saveDefault: boolean) => void;
   onClose: () => void;
+  isActive?: boolean;
 }
 
 const BACKEND_DEFS: Array<{
@@ -32,6 +33,7 @@ export const BackendModal: React.FC<BackendModalProps> = ({
   currentConfig,
   onSelectBackend,
   onClose,
+  isActive = true,
 }) => {
   const [selectedIndex, setSelectedIndex] = useState(
     Math.max(
@@ -136,7 +138,7 @@ export const BackendModal: React.FC<BackendModalProps> = ({
     if (key.downArrow) {
       setSelectedIndex((prev) => Math.min(BACKEND_DEFS.length - 1, prev + 1));
     }
-  });
+  }, { isActive });
 
   return (
     <Box

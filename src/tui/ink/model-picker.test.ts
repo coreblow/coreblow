@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import React from "react";
-import { renderToString } from "ink";
+import { PassThrough } from "node:stream";
+import { render, renderToString } from "ink";
 import {
   cleanupStaleProviderConfig,
   cycleReasoningEffort,
@@ -122,6 +123,69 @@ describe("model-picker-utils", () => {
       expect(output).toContain("Current: not configured");
       expect(output).not.toContain("· coreblow");
       expect(output).not.toContain("claude-opus");
+    });
+
+    it("steps back on Esc: clears filter -> returns to provider list -> closes modal", async () => {
+      const stdin = new PassThrough() as PassThrough & {
+        isTTY?: boolean;
+        setRawMode?: (mode: boolean) => void;
+        ref?: () => void;
+        unref?: () => void;
+      };
+      stdin.isTTY = true;
+      stdin.setRawMode = () => {};
+      stdin.ref = () => {};
+      stdin.unref = () => {};
+      const chunks: string[] = [];
+      const stdout = new PassThrough() as PassThrough & { columns?: number; rows?: number };
+      stdout.columns = 100;
+      stdout.rows = 32;
+      stdout.on("data", (c) => chunks.push(c.toString("utf8")));
+
+      const onClose = vi.fn();
+      const instance = render(
+        React.createElement(ModelPickerModal, {
+          models: [
+            { id: "anthropic/claude-3-5-sonnet", name: "Claude 3.5 Sonnet", provider: "anthropic" },
+            { id: "openai/gpt-4o", name: "GPT-4o", provider: "openai" },
+          ],
+          onSelect: () => {},
+          onClose,
+        }),
+        {
+          stdin: stdin as unknown as NodeJS.ReadStream,
+          stdout: stdout as unknown as NodeJS.WriteStream,
+          patchConsole: false,
+          debug: true,
+          exitOnCtrlC: false,
+        },
+      );
+
+      await new Promise((r) => setTimeout(r, 30));
+      // Enter provider 1 -> enters model list step
+      stdin.write("\r");
+      await new Promise((r) => setTimeout(r, 30));
+      expect(chunks.join("")).toContain("Filter:");
+
+      // Type filter "c" (avoiding "s" which is the session-select shortcut when filter is empty)
+      stdin.write("c");
+      await new Promise((r) => setTimeout(r, 20));
+      // 1st Esc clears filter, stays in model list
+      stdin.write("\x1b");
+      await new Promise((r) => setTimeout(r, 30));
+      expect(onClose).not.toHaveBeenCalled();
+
+      // 2nd Esc steps back to provider list
+      stdin.write("\x1b");
+      await new Promise((r) => setTimeout(r, 30));
+      expect(onClose).not.toHaveBeenCalled();
+      expect(chunks.join("")).toContain("Select an active provider");
+
+      // 3rd Esc closes modal
+      stdin.write("\x1b");
+      await new Promise((r) => setTimeout(r, 30));
+      expect(onClose).toHaveBeenCalledTimes(1);
+      instance.unmount();
     });
   });
 });

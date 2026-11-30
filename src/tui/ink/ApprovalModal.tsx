@@ -9,6 +9,7 @@ export interface ApprovalModalProps {
   commandOrPath: string;
   description?: string;
   onDecision: (decision: ApprovalDecision, comment?: string) => void;
+  isActive?: boolean;
 }
 
 export const ApprovalModal: React.FC<ApprovalModalProps> = ({
@@ -16,6 +17,7 @@ export const ApprovalModal: React.FC<ApprovalModalProps> = ({
   commandOrPath,
   description,
   onDecision,
+  isActive = true,
 }) => {
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [isCommentActive, setIsCommentActive] = useState(false);
@@ -90,7 +92,7 @@ export const ApprovalModal: React.FC<ApprovalModalProps> = ({
       const decision = choices[selectedIndex]?.id || "deny";
       onDecision(decision, comment.trim() || undefined);
     }
-  });
+  }, { isActive });
 
   return (
     <Box
