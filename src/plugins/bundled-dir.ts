@@ -12,16 +12,27 @@ function isSourceCheckoutRoot(packageRoot: string): boolean {
   );
 }
 
+function isRunningFromBuiltDist(): boolean {
+  try {
+    const selfPath = path.normalize(fileURLToPath(import.meta.url));
+    return (
+      selfPath.includes(`${path.sep}dist${path.sep}`) ||
+      selfPath.includes(`${path.sep}dist-runtime${path.sep}`)
+    );
+  } catch {
+    return false;
+  }
+}
+
 function resolveBundledDirFromPackageRoot(
   packageRoot: string,
   preferSourceCheckout: boolean,
 ): string | undefined {
   const sourceExtensionsDir = path.join(packageRoot, "extensions");
   const builtExtensionsDir = path.join(packageRoot, "dist", "extensions");
-  if (
-    (preferSourceCheckout || isSourceCheckoutRoot(packageRoot)) &&
-    fs.existsSync(sourceExtensionsDir)
-  ) {
+  const preferSource =
+    preferSourceCheckout || (!isRunningFromBuiltDist() && isSourceCheckoutRoot(packageRoot));
+  if (preferSource && fs.existsSync(sourceExtensionsDir)) {
     return sourceExtensionsDir;
   }
   // Local source checkouts stage a runtime-complete bundled plugin tree under

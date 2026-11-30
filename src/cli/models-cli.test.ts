@@ -112,4 +112,21 @@ describe("models cli", () => {
       expect(error.exitCode).toBe(0);
     }
   });
+
+  it("outputs valid JSON for `model --json` without hanging", async () => {
+    const { runModelPickerCommand } = await import("./models-cli.js");
+    const logs: string[] = [];
+    const runtime = {
+      log: (msg: string) => logs.push(msg),
+      error: (msg: string) => logs.push(msg),
+      exit: () => undefined,
+    };
+
+    await runModelPickerCommand({ json: true }, runtime as never);
+
+    expect(logs.length).toBe(1);
+    const parsed = JSON.parse(logs[0] ?? "{}") as Record<string, unknown>;
+    expect(Array.isArray(parsed.providers)).toBe(true);
+    expect(Array.isArray(parsed.models)).toBe(true);
+  });
 });

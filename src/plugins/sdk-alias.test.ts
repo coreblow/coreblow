@@ -656,6 +656,9 @@ describe("plugin sdk alias helpers", () => {
 
     expect(options.tryNative).toBe(true);
     expect(options.interopDefault).toBe(true);
+    expect(options.nativeModules).toEqual(
+      expect.arrayContaining(["typebox", "@mariozechner/pi-ai"]),
+    );
     expect(options.extensions).toContain(".js");
     expect(options.extensions).toContain(".ts");
     expect("alias" in options).toBe(false);
