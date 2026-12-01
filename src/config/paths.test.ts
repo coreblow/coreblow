@@ -196,6 +196,10 @@ describe("state + config path candidates", () => {
       const env = { COREBLOW_STATE_DIR: overrideDir } as NodeJS.ProcessEnv;
       const resolved = resolveConfigPath(env, overrideDir, () => root);
       expect(resolved).toBe(path.join(overrideDir, "coreblow.json"));
+      expect(resolveConfigPathCandidate(env, () => root)).toBe(
+        path.join(overrideDir, "coreblow.json"),
+      );
+      expect(resolveDefaultConfigCandidates(env, () => root)).not.toContain(legacyConfig);
     });
   });
 });

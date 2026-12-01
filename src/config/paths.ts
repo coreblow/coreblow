@@ -198,11 +198,14 @@ export function resolveDefaultConfigCandidates(
   }
 
   const candidates: string[] = [];
-  const coreblowStateDir = env.COREBLOW_STATE_DIR?.trim();
+  const coreblowStateDir = env.COREBLOW_STATE_DIR?.trim() || env.OPENCLAW_STATE_DIR?.trim();
   if (coreblowStateDir) {
     const resolved = resolveUserPath(coreblowStateDir, env, effectiveHomedir);
-    candidates.push(path.join(resolved, CONFIG_FILENAME));
-    candidates.push(...LEGACY_CONFIG_FILENAMES.map((name) => path.join(resolved, name)));
+    // Keep state-dir overrides strictly isolated from ~/.coreblow defaults.
+    return [
+      path.join(resolved, CONFIG_FILENAME),
+      ...LEGACY_CONFIG_FILENAMES.map((name) => path.join(resolved, name)),
+    ];
   }
 
   const defaultDirs = [newStateDir(effectiveHomedir), ...legacyStateDirs(effectiveHomedir)];

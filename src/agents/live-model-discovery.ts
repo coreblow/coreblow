@@ -117,8 +117,9 @@ async function probeLocalOllamaModels(params: {
   fetchFn: typeof fetch;
 }): Promise<{ reachable: boolean; models: TuiModelChoice[] }> {
   try {
+    const budgetMs = Math.min(3000, Math.max(200, params.timeoutMs));
     const res = await params.fetchFn(`${params.baseUrl}/api/tags`, {
-      signal: AbortSignal.timeout(Math.min(1200, Math.max(200, params.timeoutMs))),
+      signal: AbortSignal.timeout(budgetMs),
     });
     if (!res.ok) {
       return { reachable: false, models: [] };
@@ -185,7 +186,10 @@ export async function discoverLiveReadyModels(params?: {
   const env = params?.env ?? process.env;
   const cfg = params?.config ?? loadConfig();
   const fetchFn = params?.fetchFn ?? fetch;
-  const timeoutMs = params?.probeTimeoutMs ?? 1000;
+  const timeoutMs = params?.probeTimeoutMs ?? 2500;
+  // Perform synchronous auth-profile and config resolution before starting the probe timer.
+  const authProfileProviders = getAuthProfileProviders(params?.agentDir);
+  const ollamaBaseUrl = resolveOllamaBaseUrl(cfg, env);
 
   const groupMap = new Map<string, LiveProviderGroup>();
   const modelSeen = new Set<string>();
@@ -209,8 +213,7 @@ export async function discoverLiveReadyModels(params?: {
     group.models.push({ ...choice, id: normalizedId });
   };
 
-  // 1. Live local Ollama probe (short timeout <= 1200ms; silent fallback if stopped)
-  const ollamaBaseUrl = resolveOllamaBaseUrl(cfg, env);
+  // 1. Live local Ollama probe (short timeout <= 2000ms; silent fallback if stopped)
   const ollamaProbe = await probeLocalOllamaModels({
     baseUrl: ollamaBaseUrl,
     timeoutMs,
@@ -258,7 +261,6 @@ export async function discoverLiveReadyModels(params?: {
   }
 
   // 3. Cloud providers with active env API keys or saved auth profiles
-  const authProfileProviders = getAuthProfileProviders(params?.agentDir);
   for (const spec of CLOUD_PROVIDER_ENV_KEYS) {
     const matchedEnvKey = spec.envKeys.find((k) => Boolean(env[k]?.trim()));
     const hasAuthProfile =
@@ -314,18 +316,21 @@ export async function checkDefaultModelReadiness(params?: {
   probeTimeoutMs?: number;
   fetchFn?: typeof fetch;
   agentDir?: string;
+  discovery?: LiveModelDiscoveryResult;
 }): Promise<DefaultModelReadiness> {
   const env = params?.env ?? process.env;
   const cfg = params?.config ?? loadConfig();
   const rawPrimary = resolveAgentModelPrimaryValue(cfg.agents?.defaults?.model)?.trim() ?? "";
 
-  const discovery = await discoverLiveReadyModels({
-    config: cfg,
-    env,
-    probeTimeoutMs: params?.probeTimeoutMs,
-    fetchFn: params?.fetchFn,
-    agentDir: params?.agentDir,
-  });
+  const discovery =
+    params?.discovery ??
+    (await discoverLiveReadyModels({
+      config: cfg,
+      env,
+      probeTimeoutMs: params?.probeTimeoutMs,
+      fetchFn: params?.fetchFn,
+      agentDir: params?.agentDir,
+    }));
 
   if (!rawPrimary) {
     return {

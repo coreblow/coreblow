@@ -1,3 +1,4 @@
+import { CONTROL_UI_VERSION } from "./version.ts";
 import { generateUUID } from "./uuid.ts";
 
 export type GatewayEventFrame = {
@@ -249,7 +250,7 @@ export class GatewayBrowserClient {
             this.request<GatewayHelloOk>("connect", {
               minProtocol: 3,
               maxProtocol: 3,
-              client: { id: "coreblow-control-ui", version: "2.3.1", platform: "web", mode: "ui" },
+              client: { id: "coreblow-control-ui", version: CONTROL_UI_VERSION, platform: "web", mode: "ui" },
               role,
               scopes,
               ...(device ? { device } : {}),

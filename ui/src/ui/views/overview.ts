@@ -3,6 +3,7 @@ import { customElement, property, state } from "lit/decorators.js";
 import { i18n, I18nController, isSupportedLocale, SUPPORTED_LOCALES, t } from "../../i18n/index.ts";
 import type { CoreBlowApp } from "../app.ts";
 import { renderIcon, type IconName } from "../icons.ts";
+import { formatCoreBlowVersion } from "../version.ts";
 
 type GoalContractSummary = {
   id: string;
@@ -17,6 +18,8 @@ type GoalContractSummary = {
 export class OverviewView extends LitElement {
   private i18nController = new I18nController(this);
   @property({ attribute: false }) app!: CoreBlowApp;
+  @property({ type: Boolean }) connected = false;
+  @property({ type: String }) version = formatCoreBlowVersion();
   @state() private estopPaused = false;
   @state() private estopLoading = false;
   @state() private estopReason = "";
@@ -192,7 +195,8 @@ export class OverviewView extends LitElement {
   }
 
   render() {
-    const connected = this.app.connected;
+    const connected = this.app ? this.app.connected : this.connected;
+    const displayVersion = this.version || formatCoreBlowVersion(this.app?.gatewayVersion);
     const modelCount = this.app.chatModelCatalog.length;
     const sessionKey = this.app.chat.sessionKey;
     const approvalCount = this.app.approvalQueue.length;
@@ -230,7 +234,7 @@ export class OverviewView extends LitElement {
                 </h1>
                 <span
                   style="font-size: 11px; padding: 2px 8px; border-radius: 12px; background: var(--accent-subtle); color: var(--accent); font-weight: 700; font-family: var(--mono);"
-                  >v2.3.1</span
+                  >${displayVersion}</span
                 >
               </div>
               <div style="font-size: 12px; color: var(--muted); margin-top: 2px;">

@@ -1,8 +1,18 @@
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+const rootPkgPath = path.resolve(here, "../package.json");
+const rootVersion = (() => {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(rootPkgPath, "utf8")) as { version?: string };
+    return parsed.version?.trim() || "2.6.0";
+  } catch {
+    return "2.6.0";
+  }
+})();
 
 function normalizeBase(input: string): string {
   const trimmed = input.trim();
@@ -23,6 +33,9 @@ export default defineConfig(() => {
   const base = envBase ? normalizeBase(envBase) : "./";
   return {
     base,
+    define: {
+      __COREBLOW_VERSION__: JSON.stringify(rootVersion),
+    },
     publicDir: path.resolve(here, "public"),
     optimizeDeps: {
       include: ["lit/directives/repeat.js"],
