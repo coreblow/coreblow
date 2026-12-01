@@ -2119,7 +2119,8 @@
       "tar": ">=7.5.19",
       "proxy-addr": ">=2.0.8",
       "simple-git": ">=4.0.1",
-      "@simple-git/argv-parser": ">=2.0.1"
+      "@simple-git/argv-parser": ">=2.0.1",
+      "cross-spawn": "^7.1.0"
     }
   }
 }
