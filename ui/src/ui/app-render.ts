@@ -2,6 +2,7 @@ import { html } from "lit";
 import { CoreBlowApp } from "./app.ts";
 import { icons, renderIcon } from "./icons.ts";
 import { TAB_GROUPS, iconForTab, titleForTab } from "./navigation.ts";
+import { formatCoreBlowVersion } from "./version.ts";
 import "./views/overview.ts";
 import "./views/chat.ts";
 import "./views/sessions.ts";
@@ -242,7 +243,7 @@ export function renderApp(app: CoreBlowApp) {
                 <span
                   style="font-family: var(--mono); font-weight: 600; color: var(--muted); font-size: 10px; letter-spacing: 0.02em;"
                 >
-                  v2.3.1
+                  ${formatCoreBlowVersion(app.gatewayVersion)}
                 </span>
                 <a
                   href="https://docs.coreblow.com"
@@ -269,7 +270,11 @@ export function renderApp(app: CoreBlowApp) {
 
 function renderCurrentTab(app: CoreBlowApp) {
   if (app.tab === "overview") {
-    return html`<coreblow-overview-view .app=${app}></coreblow-overview-view>`;
+    return html`<coreblow-overview-view
+      .app=${app}
+      .connected=${app.connected}
+      .version=${formatCoreBlowVersion(app.gatewayVersion)}
+    ></coreblow-overview-view>`;
   }
   if (app.tab === "chat") {
     return html`<coreblow-chat-view

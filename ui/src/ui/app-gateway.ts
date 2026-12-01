@@ -16,6 +16,7 @@ export class GatewayController {
         token: this.app.settings.token,
         onHello: (hello) => {
            this.app.connected = true;
+           this.app.gatewayVersion = hello?.server?.version?.trim() || null;
            this.app.addEventLog("Connected to Gateway Server");
            this.requestInitialData();
            this.loadModelCatalog();

@@ -20,6 +20,7 @@ export class CoreBlowApp extends LitElement {
   @state() settings: UiSettings = loadSettings();
   @state() tab: Tab = "overview";
   @state() connected = false;
+  @state() gatewayVersion: string | null = null;
 
   constructor() {
     super();

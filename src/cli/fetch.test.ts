@@ -13,6 +13,7 @@ describe("coreblow --fetch card", () => {
     expect(info.providers).toBe("none configured");
     expect(info.runtime).toBe("CoreFlow AI Gateway");
     expect(info.gatewayOnline).toBe(false);
+    expect(info.status).toBe("Local (Gateway offline)");
   });
 
   it("reports configured primary model and active providers accurately", async () => {
@@ -54,5 +55,13 @@ describe("coreblow --fetch card", () => {
     expect(narrow).not.toContain("\x1b[");
     expect(narrow).not.toContain("│");
     expect(narrow).toContain("COREBLOW");
+    expect(narrow).toContain("○ Local (Gateway offline)");
+    expect(narrow).not.toContain("Operational");
+
+    const onlineFormatted = formatCoreBlowFetch(
+      { ...info, gatewayOnline: true, status: "Gateway Online (:18789)" },
+      { colorMode: "none", columns: 60 },
+    );
+    expect(onlineFormatted).toContain("● Gateway Online (:18789)");
   });
 });

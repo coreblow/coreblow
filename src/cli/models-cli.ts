@@ -37,10 +37,8 @@ export async function runModelPickerCommand(
   const { checkDefaultModelReadiness, discoverLiveReadyModels } = await import(
     "../agents/live-model-discovery.js"
   );
-  const [readiness, discovery] = await Promise.all([
-    checkDefaultModelReadiness(),
-    discoverLiveReadyModels(),
-  ]);
+  const discovery = await discoverLiveReadyModels();
+  const readiness = await checkDefaultModelReadiness({ discovery });
 
   if (opts.json) {
     const { writeRuntimeJson } = await import("../runtime.js");

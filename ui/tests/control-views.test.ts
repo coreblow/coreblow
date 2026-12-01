@@ -549,5 +549,25 @@ describe("Dedicated Control Views Smoke Tests (Offline & Connected)", () => {
       expect(host.querySelector('button[aria-label="Toggle Light / Dark Mode"]')).not.toBeNull();
       expect(host.querySelector('button[aria-label="Open Command Palette (⌘K)"]')).not.toBeNull();
     });
+
+    it("renders dynamic version badge without stale v2.3.1 and syncs Overview connected prop", () => {
+      const app = createMockApp({ connected: true });
+      (app as any).gatewayVersion = "2.6.0";
+      (app as any).theme = "core";
+      (app as any).themeMode = "dark";
+      (app as any).navDrawerOpen = false;
+      (app as any).setTheme = vi.fn();
+      (app as any).toggleThemeMode = vi.fn();
+      const host = document.createElement("div");
+      render(renderApp(app), host);
+      expect(host.textContent).toContain("v2.6.0");
+      expect(host.textContent).not.toContain("v2.3.1");
+      expect(host.textContent).toContain("Gateway: Online");
+
+      const overviewEl = host.querySelector("coreblow-overview-view") as OverviewView | null;
+      expect(overviewEl).not.toBeNull();
+      expect(overviewEl?.connected).toBe(true);
+      expect(overviewEl?.version).toBe("v2.6.0");
+    });
   });
 });

@@ -101,7 +101,7 @@ function collectConfiguredProviders(
   return list.length > 4 ? `${list.slice(0, 4).join(", ")} (+${list.length - 4})` : list.join(", ");
 }
 
-async function probeGatewayPort(port: number, timeoutMs = 60): Promise<boolean> {
+async function probeGatewayPort(port: number, timeoutMs = 150): Promise<boolean> {
   return await new Promise<boolean>((resolve) => {
     let settled = false;
     const finish = (ok: boolean) => {
@@ -154,8 +154,8 @@ export async function collectCoreBlowFetchInfo(params?: {
     providers: collectConfiguredProviders(cfg, env),
     memory: memoryLabel,
     status: gatewayOnline
-      ? `Operational (Gateway :${gatewayPort})`
-      : "Ready (local CLI)",
+      ? `Gateway Online (:${gatewayPort})`
+      : "Local (Gateway offline)",
     gatewayOnline,
   };
 }
@@ -202,7 +202,7 @@ export function formatCoreBlowFetch(
   const field = (label: string, value: string) =>
     `${bold}${orange}${label.padEnd(10)}${reset}${muted}:${reset} ${ivory}${value}${reset}`;
 
-  const statusDot = info.gatewayOnline ? `${green}●${reset}` : `${orange}●${reset}`;
+  const statusDot = info.gatewayOnline ? `${green}●${reset}` : `${muted}○${reset}`;
   const infoLines = [
     `${bold}${orange}coreblow${reset}${muted}@${reset}${bold}${ivory}runtime${reset}`,
     `${muted}${"─".repeat(38)}${reset}`,
