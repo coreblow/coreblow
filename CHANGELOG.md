@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 Entries are listed newest-first within each version block.
 Changelog covers user-facing changes only; internal/meta notes are omitted.
 
+## [2.6.1-beta.1] - 2026-12-02
+
+### Highlights
+
+- **CLI & TUI Experience:** Unified chat entrypoint, live-detected `coreblow model` picker with unconfigured default model kept empty, `30x14` Braille hero & orbital logo dashboard (`--fetch`), unified slash-command & skills registry, native terminal foreground legibility across Light/Dark themes, borderless `/help`, startup race & Esc/Ctrl+C/Ctrl+D modal deadlock fixes, and UX polish including faster cold start on `coreblow model --json` by avoiding eager TypeBox/jiti warmup.
+- **Staged Installer & Safe Uninstall:** Upgraded `scripts/install.sh` to a 100% POSIX `sh` staged bootstrapper (`--manifest`, `--stage`, `--json`, `--dry-run`, `--channel`, SHA-256 Node.js 22 LTS verification, broken checkout quarantine, dirty-tree autostash, atomic `# CoreBlow` RC entries, `install-receipt.json`), added a `zsh` `compdef` guard in `src/cli/completion-cli.ts`, and hardened `coreblow uninstall` (`--full`, `--keep-data`, `--data`, `--gui`, Whole-Home/workspace/sibling-profile guards, Desktop/shell cleanup, and runtime/source preservation under `--data`).
+- **Web Control UI:** Added Workspace Drawer (`workspace.files`/`workspace.read`), `/goal` contract management, `/` slash-command and skills autocomplete synced with `commands.list`, image attachments, and dynamic version & Gateway status sync.
+- **Security & Release Hardening:** Added transitive `cross-spawn` override (`GHSA-ghv9-86vm-4v8m`), SemVer prerelease release workflow guards (`npm --tag beta`, GitHub Pre-release `make_latest: false`, Docker `:beta`), canonical `docs.coreblow.com` links, and cross-repo docs snapshot freshness enforcement.
+
 ## [2.6.0] - 2026-11-27
 
 ### Highlights
