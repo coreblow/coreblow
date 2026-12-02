@@ -1,3 +1,4 @@
+import fs from "node:fs/promises";
 import path from "node:path";
 import { cancel, confirm, isCancel, multiselect, note, select } from "@clack/prompts";
 import { formatCliCommand } from "../cli/command-format.js";
@@ -18,13 +19,21 @@ import {
   cleanupShellRcFiles,
   detectCliInstallInfo,
   discoverSiblingProfiles,
+  resolveBootstrapArtifacts,
   resolveCacheCleanupTargets,
   resolveDesktopCleanupTargets,
   type CliInstallInfo,
   type SiblingProfile,
 } from "./uninstall-system.js";
 
-type UninstallScope = "service" | "state" | "workspace" | "app" | "caches" | "shellRc";
+type UninstallScope =
+  | "service"
+  | "state"
+  | "workspace"
+  | "app"
+  | "caches"
+  | "shellRc"
+  | "bootstrapRuntime";
 type InteractiveModeChoice = "keep-data" | "full" | "custom" | "cancel";
 
 export type UninstallOptions = {
@@ -64,6 +73,7 @@ function addKeepDataScopes(scopes: Set<UninstallScope>): void {
   scopes.add("service");
   scopes.add("app");
   scopes.add("shellRc");
+  scopes.add("bootstrapRuntime");
 }
 
 function buildScopeSelection(opts: UninstallOptions): {
@@ -152,6 +162,31 @@ async function removeTargets(
       dryRun,
       label: target,
     });
+  }
+}
+
+async function removeBootstrapRuntimeArtifacts(
+  stateDir: string,
+  runtime: RuntimeEnv,
+  dryRun: boolean,
+): Promise<void> {
+  const bootstrap = resolveBootstrapArtifacts(stateDir);
+  const candidates = [bootstrap.nodeRuntimeDir, bootstrap.receiptPath, bootstrap.stampPath];
+  for (const candidate of candidates) {
+    const exists = await fs
+      .lstat(candidate)
+      .then(() => true)
+      .catch(() => false);
+    if (!exists) {
+      continue;
+    }
+    await removePath(candidate, runtime, { dryRun, label: candidate });
+  }
+  if (!dryRun) {
+    const remaining = await fs.readdir(bootstrap.runtimeDir).catch(() => null);
+    if (remaining !== null && remaining.length === 0) {
+      await fs.rmdir(bootstrap.runtimeDir).catch(() => {});
+    }
   }
 }
 
@@ -427,7 +462,7 @@ export async function uninstallCommand(runtime: RuntimeEnv, opts: UninstallOptio
     return;
   }
 
-  if (scopes.has("state") || scopes.has("caches")) {
+  if (scopes.has("state") || scopes.has("caches") || scopes.has("bootstrapRuntime")) {
     const stateCheck = assertSafeStateDir(stateDir);
     if (!stateCheck.safe) {
       runtime.error(stateCheck.reason ?? "Refusing to remove unsafe state directory.");
@@ -460,11 +495,22 @@ export async function uninstallCommand(runtime: RuntimeEnv, opts: UninstallOptio
   }
 
   if (scopes.has("state")) {
+    const preserveDirs =
+      opts.data && !isFullMode && !opts.keepData
+        ? (() => {
+            const bootstrap = resolveBootstrapArtifacts(stateDir);
+            return [bootstrap.runtimeDir, bootstrap.sourceDir];
+          })()
+        : undefined;
     await removeStateAndLinkedPaths(
       { stateDir, configPath, oauthDir, configInsideState, oauthInsideState },
       runtime,
-      { dryRun },
+      { dryRun, preserveDirs },
     );
+  }
+
+  if (scopes.has("bootstrapRuntime") && !scopes.has("state")) {
+    await removeBootstrapRuntimeArtifacts(stateDir, runtime, dryRun);
   }
 
   if (scopes.has("workspace")) {

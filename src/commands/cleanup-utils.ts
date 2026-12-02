@@ -214,22 +214,79 @@ export async function removePath(
   }
 }
 
+async function listExistingPreservedSubdirs(
+  stateDir: string,
+  preserveDirs: readonly string[],
+): Promise<{ preservedPaths: Set<string>; preservedNames: string[] }> {
+  const resolvedState = path.resolve(stateDir);
+  const preservedPaths = new Set<string>();
+  const preservedNames: string[] = [];
+
+  for (const dir of preserveDirs) {
+    const resolvedDir = path.resolve(dir);
+    if (!isPathWithin(resolvedDir, resolvedState) || resolvedDir === resolvedState) {
+      continue;
+    }
+    try {
+      await fs.lstat(resolvedDir);
+      preservedPaths.add(resolvedDir);
+      preservedNames.push(path.relative(resolvedState, resolvedDir));
+    } catch {
+      // Directory absent on disk; nothing inside stateDir needs preservation here.
+    }
+  }
+
+  return { preservedPaths, preservedNames };
+}
+
 export async function removeStateAndLinkedPaths(
   cleanup: CleanupResolvedPaths,
   runtime: RuntimeEnv,
-  opts?: { dryRun?: boolean },
+  opts?: { dryRun?: boolean; preserveDirs?: readonly string[] },
 ): Promise<void> {
-  await removePath(cleanup.stateDir, runtime, {
-    dryRun: opts?.dryRun,
-    label: cleanup.stateDir,
-  });
-  if (!cleanup.configInsideState) {
+  const preserveDirs = opts?.preserveDirs ?? [];
+  const { preservedPaths, preservedNames } =
+    preserveDirs.length > 0
+      ? await listExistingPreservedSubdirs(cleanup.stateDir, preserveDirs)
+      : { preservedPaths: new Set<string>(), preservedNames: [] };
+
+  if (preservedPaths.size > 0) {
+    const resolvedState = path.resolve(cleanup.stateDir);
+    let entries: string[] = [];
+    try {
+      entries = await fs.readdir(resolvedState);
+    } catch (err) {
+      runtime.error(
+        `Failed to inspect ${shortenHomeInString(cleanup.stateDir)}: ${String(err)}`,
+      );
+    }
+    for (const entry of entries) {
+      const childPath = path.join(resolvedState, entry);
+      if (preservedPaths.has(path.resolve(childPath))) {
+        continue;
+      }
+      await removePath(childPath, runtime, {
+        dryRun: opts?.dryRun,
+        label: childPath,
+      });
+    }
+    runtime.log(
+      `Preserved runtime/source directories in ${shortenHomeInString(cleanup.stateDir)}: ${preservedNames.join(", ")}`,
+    );
+  } else {
+    await removePath(cleanup.stateDir, runtime, {
+      dryRun: opts?.dryRun,
+      label: cleanup.stateDir,
+    });
+  }
+
+  if (!cleanup.configInsideState && !preservedPaths.has(path.resolve(cleanup.configPath))) {
     await removePath(cleanup.configPath, runtime, {
       dryRun: opts?.dryRun,
       label: cleanup.configPath,
     });
   }
-  if (!cleanup.oauthInsideState) {
+  if (!cleanup.oauthInsideState && !preservedPaths.has(path.resolve(cleanup.oauthDir))) {
     await removePath(cleanup.oauthDir, runtime, {
       dryRun: opts?.dryRun,
       label: cleanup.oauthDir,
