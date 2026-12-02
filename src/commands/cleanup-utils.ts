@@ -59,20 +59,130 @@ export function isPathWithin(child: string, parent: string): boolean {
   return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
 }
 
-function isUnsafeRemovalTarget(target: string): boolean {
-  if (!target.trim()) {
+const UNSAFE_POSIX_TARGETS = new Set([
+  "/Users",
+  "/home",
+  "/Applications",
+  "/System",
+  "/usr",
+  "/bin",
+  "/sbin",
+  "/etc",
+  "/var",
+  "/opt",
+  "/Library",
+]);
+
+const UNSAFE_WINDOWS_TARGETS = new Set([
+  "users",
+  "windows",
+  "program files",
+  "program files (x86)",
+  "programdata",
+]);
+
+function normalizePathForComparison(target: string): string {
+  return path.resolve(target).replace(/[\\/]+$/, "") || path.parse(path.resolve(target)).root;
+}
+
+/** Return true if removing `target` would target root, home, or a system/app container. */
+export function isUnsafeRemovalTarget(
+  target: string,
+  options?: { homeDir?: string },
+): boolean {
+  if (!target || !target.trim()) {
     return true;
   }
-  const resolved = path.resolve(target);
-  const root = path.parse(resolved).root;
+  const trimmed = target.trim();
+  const isWinStyle = /^[a-zA-Z]:[\\/]/.test(trimmed) || process.platform === "win32";
+  const pathApi = isWinStyle ? path.win32 : path.posix;
+  const resolved = isWinStyle ? pathApi.resolve(trimmed) : path.resolve(trimmed);
+  const root = pathApi.parse(resolved).root;
   if (resolved === root) {
     return true;
   }
-  const home = resolveHomeDir();
-  if (home && resolved === path.resolve(home)) {
+
+  const normalized = resolved.replace(/[\\/]+$/, "");
+  const home = options?.homeDir ?? resolveHomeDir();
+  if (home) {
+    const resolvedHome = isWinStyle ? pathApi.resolve(home) : path.resolve(home);
+    if (normalizePathForComparison(normalized) === normalizePathForComparison(resolvedHome)) {
+      return true;
+    }
+    if (isWinStyle && normalized.toLowerCase() === resolvedHome.replace(/[\\/]+$/, "").toLowerCase()) {
+      return true;
+    }
+  }
+
+  if (UNSAFE_POSIX_TARGETS.has(normalized)) {
     return true;
   }
+
+  if (isWinStyle) {
+    const withoutDrive = normalized.slice(root.length).replace(/\\/g, "/").toLowerCase();
+    if (UNSAFE_WINDOWS_TARGETS.has(withoutDrive)) {
+      return true;
+    }
+  }
+
   return false;
+}
+
+/** Validate that a resolved state directory is safe to delete. */
+export function assertSafeStateDir(
+  stateDir: string,
+  options?: { homeDir?: string },
+): { safe: boolean; reason?: string } {
+  if (isUnsafeRemovalTarget(stateDir, options)) {
+    const display = shortenHomeInString(stateDir || "<empty>");
+    return {
+      safe: false,
+      reason: `Refusing to remove unsafe state directory: ${display}`,
+    };
+  }
+  return { safe: true };
+}
+
+function isUnderCoreBlowHomeDir(resolvedWorkspace: string, homeDir: string): boolean {
+  const resolvedHome = path.resolve(homeDir);
+  if (!isPathWithin(resolvedWorkspace, resolvedHome)) {
+    return false;
+  }
+  const rel = path.relative(resolvedHome, resolvedWorkspace);
+  if (!rel || rel === ".") {
+    return false;
+  }
+  const topSegment = rel.split(path.sep)[0] ?? "";
+  return topSegment === ".coreblow" || topSegment.startsWith(".coreblow-");
+}
+
+/** Classify whether a workspace directory is safe for automatic removal during uninstall. */
+export async function classifyWorkspaceSafety(
+  workspaceDir: string,
+  options?: { homeDir?: string; stateDir?: string },
+): Promise<{ safe: boolean; reason?: string }> {
+  if (isUnsafeRemovalTarget(workspaceDir, { homeDir: options?.homeDir })) {
+    return { safe: false, reason: "resolves to an unsafe system or home path" };
+  }
+  const resolved = path.resolve(workspaceDir);
+  const homeDir = options?.homeDir ?? resolveHomeDir();
+  const safeState =
+    options?.stateDir && !isUnsafeRemovalTarget(options.stateDir, { homeDir })
+      ? path.resolve(options.stateDir)
+      : null;
+
+  const insideState = Boolean(safeState && isPathWithin(resolved, safeState));
+  const insideCoreBlowHome = Boolean(homeDir && isUnderCoreBlowHomeDir(resolved, homeDir));
+  if (!insideState && !insideCoreBlowHome) {
+    return { safe: false, reason: "lies outside $HOME/.coreblow*" };
+  }
+
+  try {
+    await fs.lstat(path.join(resolved, ".git"));
+    return { safe: false, reason: "contains a user .git repository" };
+  } catch {
+    return { safe: true };
+  }
 }
 
 export async function removePath(

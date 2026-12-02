@@ -168,6 +168,34 @@ describe("registerMaintenanceCommands doctor action", () => {
     );
   });
 
+  it("passes new uninstall mode flags (--full, --data, --gui, --keep-data)", async () => {
+    uninstallCommand.mockResolvedValue(undefined);
+
+    await runMaintenanceCli([
+      "uninstall",
+      "--full",
+      "--data",
+      "--gui",
+      "--keep-data",
+      "--yes",
+      "--non-interactive",
+      "--dry-run",
+    ]);
+
+    expect(uninstallCommand).toHaveBeenCalledWith(
+      runtime,
+      expect.objectContaining({
+        full: true,
+        data: true,
+        gui: true,
+        keepData: true,
+        yes: true,
+        nonInteractive: true,
+        dryRun: true,
+      }),
+    );
+  });
+
   it("exits with code 1 when dashboard fails", async () => {
     dashboardCommand.mockRejectedValue(new Error("dashboard failed"));
 
