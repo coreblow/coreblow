@@ -1104,6 +1104,10 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
   useInput(
     (input, key) => {
       if (key.ctrl && input === "d") {
+        if (inputVal.length > 0) {
+          setStatusMsg("Press Ctrl+C to clear input, then Ctrl+D to exit.");
+          return;
+        }
         exit();
         return;
       }

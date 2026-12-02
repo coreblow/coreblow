@@ -1,34 +1,17 @@
 import type { Command } from "commander";
-import {
-  modelsAliasesAddCommand,
-  modelsAliasesListCommand,
-  modelsAliasesRemoveCommand,
-  modelsAuthAddCommand,
-  modelsAuthLoginCommand,
-  modelsAuthOrderClearCommand,
-  modelsAuthOrderGetCommand,
-  modelsAuthOrderSetCommand,
-  modelsAuthPasteTokenCommand,
-  modelsAuthSetupTokenCommand,
-  modelsFallbacksAddCommand,
-  modelsFallbacksClearCommand,
-  modelsFallbacksListCommand,
-  modelsFallbacksRemoveCommand,
-  modelsImageFallbacksAddCommand,
-  modelsImageFallbacksClearCommand,
-  modelsImageFallbacksListCommand,
-  modelsImageFallbacksRemoveCommand,
-  modelsListCommand,
-  modelsScanCommand,
-  modelsSetCommand,
-  modelsSetImageCommand,
-  modelsStatusCommand,
-} from "../commands/models.js";
+
 import { t } from "../infra/i18n/index.js";
 import { defaultRuntime } from "../runtime.js";
 import { formatDocsLink } from "../terminal/links.js";
 import { theme } from "../terminal/theme.js";
 import { resolveOptionFromCommand, runCommandWithRuntime } from "./cli-utils.js";
+
+let modelsCommandsPromise: Promise<typeof import("../commands/models.js")> | undefined;
+
+function loadModelsCommands() {
+  modelsCommandsPromise ??= import("../commands/models.js");
+  return modelsCommandsPromise;
+}
 
 export async function runModelPickerCommand(
   opts: { json?: boolean; provider?: string },
@@ -156,7 +139,7 @@ export function registerModelsCli(program: Command) {
     .option("--plain", t("cli_help.models.options.plain_line"), false)
     .action(async (opts) => {
       await runModelsCommand(async () => {
-        await modelsListCommand(opts, defaultRuntime);
+        await (await loadModelsCommands()).modelsListCommand(opts, defaultRuntime);
       });
     });
 
@@ -192,7 +175,7 @@ export function registerModelsCli(program: Command) {
       const agent =
         resolveOptionFromCommand<string>(command, "agent") ?? (opts.agent as string | undefined);
       await runModelsCommand(async () => {
-        await modelsStatusCommand(
+        await (await loadModelsCommands()).modelsStatusCommand(
           {
             json: Boolean(opts.json),
             plain: Boolean(opts.plain),
@@ -216,7 +199,7 @@ export function registerModelsCli(program: Command) {
     .argument("<model>", t("cli_help.models.arguments.model"))
     .action(async (model: string) => {
       await runModelsCommand(async () => {
-        await modelsSetCommand(model, defaultRuntime);
+        await (await loadModelsCommands()).modelsSetCommand(model, defaultRuntime);
       });
     });
 
@@ -226,7 +209,7 @@ export function registerModelsCli(program: Command) {
     .argument("<model>", t("cli_help.models.arguments.model"))
     .action(async (model: string) => {
       await runModelsCommand(async () => {
-        await modelsSetImageCommand(model, defaultRuntime);
+        await (await loadModelsCommands()).modelsSetImageCommand(model, defaultRuntime);
       });
     });
 
@@ -239,7 +222,7 @@ export function registerModelsCli(program: Command) {
     .option("--plain", t("cli_help.models.options.plain"), false)
     .action(async (opts) => {
       await runModelsCommand(async () => {
-        await modelsAliasesListCommand(opts, defaultRuntime);
+        await (await loadModelsCommands()).modelsAliasesListCommand(opts, defaultRuntime);
       });
     });
 
@@ -250,7 +233,7 @@ export function registerModelsCli(program: Command) {
     .argument("<model>", t("cli_help.models.arguments.model"))
     .action(async (alias: string, model: string) => {
       await runModelsCommand(async () => {
-        await modelsAliasesAddCommand(alias, model, defaultRuntime);
+        await (await loadModelsCommands()).modelsAliasesAddCommand(alias, model, defaultRuntime);
       });
     });
 
@@ -260,7 +243,7 @@ export function registerModelsCli(program: Command) {
     .argument("<alias>", t("cli_help.models.arguments.alias"))
     .action(async (alias: string) => {
       await runModelsCommand(async () => {
-        await modelsAliasesRemoveCommand(alias, defaultRuntime);
+        await (await loadModelsCommands()).modelsAliasesRemoveCommand(alias, defaultRuntime);
       });
     });
 
@@ -273,7 +256,7 @@ export function registerModelsCli(program: Command) {
     .option("--plain", t("cli_help.models.options.plain"), false)
     .action(async (opts) => {
       await runModelsCommand(async () => {
-        await modelsFallbacksListCommand(opts, defaultRuntime);
+        await (await loadModelsCommands()).modelsFallbacksListCommand(opts, defaultRuntime);
       });
     });
 
@@ -283,7 +266,7 @@ export function registerModelsCli(program: Command) {
     .argument("<model>", t("cli_help.models.arguments.model"))
     .action(async (model: string) => {
       await runModelsCommand(async () => {
-        await modelsFallbacksAddCommand(model, defaultRuntime);
+        await (await loadModelsCommands()).modelsFallbacksAddCommand(model, defaultRuntime);
       });
     });
 
@@ -293,7 +276,7 @@ export function registerModelsCli(program: Command) {
     .argument("<model>", t("cli_help.models.arguments.model"))
     .action(async (model: string) => {
       await runModelsCommand(async () => {
-        await modelsFallbacksRemoveCommand(model, defaultRuntime);
+        await (await loadModelsCommands()).modelsFallbacksRemoveCommand(model, defaultRuntime);
       });
     });
 
@@ -302,7 +285,7 @@ export function registerModelsCli(program: Command) {
     .description(t("cli_help.models.commands.fallbacks_clear"))
     .action(async () => {
       await runModelsCommand(async () => {
-        await modelsFallbacksClearCommand(defaultRuntime);
+        await (await loadModelsCommands()).modelsFallbacksClearCommand(defaultRuntime);
       });
     });
 
@@ -317,7 +300,7 @@ export function registerModelsCli(program: Command) {
     .option("--plain", t("cli_help.models.options.plain"), false)
     .action(async (opts) => {
       await runModelsCommand(async () => {
-        await modelsImageFallbacksListCommand(opts, defaultRuntime);
+        await (await loadModelsCommands()).modelsImageFallbacksListCommand(opts, defaultRuntime);
       });
     });
 
@@ -327,7 +310,7 @@ export function registerModelsCli(program: Command) {
     .argument("<model>", t("cli_help.models.arguments.model"))
     .action(async (model: string) => {
       await runModelsCommand(async () => {
-        await modelsImageFallbacksAddCommand(model, defaultRuntime);
+        await (await loadModelsCommands()).modelsImageFallbacksAddCommand(model, defaultRuntime);
       });
     });
 
@@ -337,7 +320,7 @@ export function registerModelsCli(program: Command) {
     .argument("<model>", t("cli_help.models.arguments.model"))
     .action(async (model: string) => {
       await runModelsCommand(async () => {
-        await modelsImageFallbacksRemoveCommand(model, defaultRuntime);
+        await (await loadModelsCommands()).modelsImageFallbacksRemoveCommand(model, defaultRuntime);
       });
     });
 
@@ -346,7 +329,7 @@ export function registerModelsCli(program: Command) {
     .description(t("cli_help.models.commands.image_fallbacks_clear"))
     .action(async () => {
       await runModelsCommand(async () => {
-        await modelsImageFallbacksClearCommand(defaultRuntime);
+        await (await loadModelsCommands()).modelsImageFallbacksClearCommand(defaultRuntime);
       });
     });
 
@@ -367,13 +350,13 @@ export function registerModelsCli(program: Command) {
     .option("--json", t("cli_help.options.json_text"), false)
     .action(async (opts) => {
       await runModelsCommand(async () => {
-        await modelsScanCommand(opts, defaultRuntime);
+        await (await loadModelsCommands()).modelsScanCommand(opts, defaultRuntime);
       });
     });
 
   models.action(async (opts) => {
     await runModelsCommand(async () => {
-      await modelsStatusCommand(
+      await (await loadModelsCommands()).modelsStatusCommand(
         {
           json: Boolean(opts?.statusJson),
           plain: Boolean(opts?.statusPlain),
@@ -417,7 +400,7 @@ export function registerModelsCli(program: Command) {
     .description(t("cli_help.models.auth.commands.add"))
     .action(async () => {
       await runModelsCommand(async () => {
-        await modelsAuthAddCommand({}, defaultRuntime);
+        await (await loadModelsCommands()).modelsAuthAddCommand({}, defaultRuntime);
       });
     });
 
@@ -429,7 +412,7 @@ export function registerModelsCli(program: Command) {
     .option("--set-default", t("cli_help.models.auth.options.set_default"), false)
     .action(async (opts) => {
       await runModelsCommand(async () => {
-        await modelsAuthLoginCommand(
+        await (await loadModelsCommands()).modelsAuthLoginCommand(
           {
             provider: opts.provider as string | undefined,
             method: opts.method as string | undefined,
@@ -447,7 +430,7 @@ export function registerModelsCli(program: Command) {
     .option("--yes", t("cli_help.models.options.yes"), false)
     .action(async (opts) => {
       await runModelsCommand(async () => {
-        await modelsAuthSetupTokenCommand(
+        await (await loadModelsCommands()).modelsAuthSetupTokenCommand(
           {
             provider: opts.provider as string | undefined,
             yes: Boolean(opts.yes),
@@ -468,7 +451,7 @@ export function registerModelsCli(program: Command) {
     )
     .action(async (opts) => {
       await runModelsCommand(async () => {
-        await modelsAuthPasteTokenCommand(
+        await (await loadModelsCommands()).modelsAuthPasteTokenCommand(
           {
             provider: opts.provider as string | undefined,
             profileId: opts.profileId as string | undefined,
@@ -485,7 +468,7 @@ export function registerModelsCli(program: Command) {
     .option("--yes", t("cli_help.models.auth.options.overwrite_yes"), false)
     .action(async (opts) => {
       await runModelsCommand(async () => {
-        await modelsAuthLoginCommand(
+        await (await loadModelsCommands()).modelsAuthLoginCommand(
           {
             provider: "github-copilot",
             method: "device",
@@ -508,7 +491,7 @@ export function registerModelsCli(program: Command) {
       const agent =
         resolveOptionFromCommand<string>(command, "agent") ?? (opts.agent as string | undefined);
       await runModelsCommand(async () => {
-        await modelsAuthOrderGetCommand(
+        await (await loadModelsCommands()).modelsAuthOrderGetCommand(
           {
             provider: opts.provider as string,
             agent,
@@ -529,7 +512,7 @@ export function registerModelsCli(program: Command) {
       const agent =
         resolveOptionFromCommand<string>(command, "agent") ?? (opts.agent as string | undefined);
       await runModelsCommand(async () => {
-        await modelsAuthOrderSetCommand(
+        await (await loadModelsCommands()).modelsAuthOrderSetCommand(
           {
             provider: opts.provider as string,
             agent,
@@ -549,7 +532,7 @@ export function registerModelsCli(program: Command) {
       const agent =
         resolveOptionFromCommand<string>(command, "agent") ?? (opts.agent as string | undefined);
       await runModelsCommand(async () => {
-        await modelsAuthOrderClearCommand(
+        await (await loadModelsCommands()).modelsAuthOrderClearCommand(
           {
             provider: opts.provider as string,
             agent,

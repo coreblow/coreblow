@@ -146,6 +146,20 @@ function wrapLine(line: string, maxWidth: number): string[] {
   return lines;
 }
 
+const NARROW_NOTE_MIN_COLUMNS = 60;
+const NARROW_NOTE_MIN_WRAP_WIDTH = 24;
+
+export function isNarrowNoteViewport(columns: number | undefined = process.stdout.columns): boolean {
+  return typeof columns !== "number" || !Number.isFinite(columns) || columns < NARROW_NOTE_MIN_COLUMNS;
+}
+
+export function resolvePlainNoteMaxWidth(columns: number | undefined = process.stdout.columns): number {
+  if (typeof columns !== "number" || !Number.isFinite(columns) || columns <= 0) {
+    return 78;
+  }
+  return clamp(columns - 2, NARROW_NOTE_MIN_WRAP_WIDTH, 78);
+}
+
 export function wrapNoteMessage(
   message: string,
   options: { maxWidth?: number; columns?: number } = {},
@@ -156,6 +170,14 @@ export function wrapNoteMessage(
     .split("\n")
     .flatMap((line) => wrapLine(line, maxWidth))
     .join("\n");
+}
+
+export function formatPlainNote(message: string, title?: string, columns?: number): string {
+  const maxWidth = resolvePlainNoteMaxWidth(columns);
+  const wrapped = wrapNoteMessage(message, { maxWidth });
+  const styledTitle = stylePromptTitle(title);
+  const header = styledTitle ? `${styledTitle}\n` : "";
+  return `\n${header}${wrapped}\n\n`;
 }
 
 export type CapturedNote = {
@@ -188,6 +210,10 @@ export function note(message: string, title?: string) {
     return;
   }
   if (isSuppressedByEnv(process.env.COREBLOW_SUPPRESS_NOTES)) {
+    return;
+  }
+  if (isNarrowNoteViewport(process.stdout.columns)) {
+    process.stdout.write(formatPlainNote(message, title, process.stdout.columns));
     return;
   }
   clackNote(wrapNoteMessage(message), stylePromptTitle(title));

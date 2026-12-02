@@ -138,6 +138,53 @@ describe("CoreBlowApp modal deadlocks & global shortcuts", () => {
     expect(exited).toBe(true);
   });
 
+  it("shows status hint instead of exiting when Ctrl+D is pressed with non-empty or whitespace input", async () => {
+    const { stdin, stdout, getOutput } = createMockStreams();
+    let exited = false;
+    const instance = render(
+      React.createElement(CoreBlowApp, {
+        backend: createMockBackend(),
+        opts: {},
+      }),
+      {
+        stdin: stdin as unknown as NodeJS.ReadStream,
+        stdout: stdout as unknown as NodeJS.WriteStream,
+        patchConsole: false,
+        debug: true,
+        exitOnCtrlC: false,
+      },
+    );
+    void instance.waitUntilExit().then(() => {
+      exited = true;
+    });
+
+    await new Promise((r) => setTimeout(r, 40));
+    stdin.write("draft text");
+    await new Promise((r) => setTimeout(r, 40));
+    stdin.write("\x04");
+    await new Promise((r) => setTimeout(r, 40));
+    expect(exited).toBe(false);
+    expect(getOutput()).toContain("Press Ctrl+C to clear input, then Ctrl+D to exit.");
+
+    // Clear draft with Ctrl+C, then verify whitespace-only input also triggers the hint
+    stdin.write("\x03");
+    await new Promise((r) => setTimeout(r, 40));
+    expect(exited).toBe(false);
+    stdin.write("   ");
+    await new Promise((r) => setTimeout(r, 40));
+    stdin.write("\x04");
+    await new Promise((r) => setTimeout(r, 40));
+    expect(exited).toBe(false);
+    expect(getOutput()).toContain("Press Ctrl+C to clear input, then Ctrl+D to exit.");
+
+    // Clear with Ctrl+C then empty Ctrl+D exits cleanly
+    stdin.write("\x03");
+    await new Promise((r) => setTimeout(r, 40));
+    stdin.write("\x04");
+    await new Promise((r) => setTimeout(r, 40));
+    expect(exited).toBe(true);
+  });
+
   it("clears isBusy when backend emits chat state=aborted", async () => {
     const { stdin, stdout, getOutput } = createMockStreams();
     const backend = createMockBackend();

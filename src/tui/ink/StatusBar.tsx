@@ -55,16 +55,26 @@ export const StatusBar: React.FC<StatusBarProps> = ({
       ? "not configured"
       : trimmedModel.split("/").pop() || trimmedModel;
 
+  const statusHintLine =
+    !isBusy && statusMsg ? (
+      <Box paddingX={1}>
+        <Text color={inkPalette.accent}>{statusMsg}</Text>
+      </Box>
+    ) : null;
+
   // Basic Mode
   if (uiMode === "basic") {
     return (
-      <Box paddingX={1} justifyContent="space-between">
-        <Text dimColor>
-          Shift+Tab {modeBadge.label} · Ctrl+P sessions
-        </Text>
-        <Text dimColor>
-          {modelShortName} · {backendBadge}
-        </Text>
+      <Box flexDirection="column">
+        {statusHintLine}
+        <Box paddingX={1} justifyContent="space-between">
+          <Text dimColor>
+            Shift+Tab {modeBadge.label} · Ctrl+P sessions
+          </Text>
+          <Text dimColor>
+            {modelShortName} · {backendBadge}
+          </Text>
+        </Box>
       </Box>
     );
   }
@@ -72,16 +82,19 @@ export const StatusBar: React.FC<StatusBarProps> = ({
   // Minimal (< 56 columns)
   if (columns < 56) {
     return (
-      <Box paddingX={1} justifyContent="space-between">
-        <Text>
-          {modelShortName} ·{" "}
-          <Text color={metrics.color}>{metrics.percentage}%</Text>
-        </Text>
-        {isBusy && (
-          <Text color={inkPalette.accent}>
-            ⠹
+      <Box flexDirection="column">
+        {statusHintLine}
+        <Box paddingX={1} justifyContent="space-between">
+          <Text>
+            {modelShortName} ·{" "}
+            <Text color={metrics.color}>{metrics.percentage}%</Text>
           </Text>
-        )}
+          {isBusy && (
+            <Text color={inkPalette.accent}>
+              ⠹
+            </Text>
+          )}
+        </Box>
       </Box>
     );
   }
@@ -89,15 +102,18 @@ export const StatusBar: React.FC<StatusBarProps> = ({
   // Compact (56 - 79 columns)
   if (columns < 80) {
     return (
-      <Box paddingX={1} justifyContent="space-between">
-        <Box>
-          <Text>{modelShortName} </Text>
-          <Text color={modeBadge.color}>[{modeBadge.label}] </Text>
-          <Text color={metrics.color}>{metrics.percentage}% </Text>
-          <Text dimColor>· ${metrics.costUsd.toFixed(2)}</Text>
-          {isBusy && (
-            <Text color={inkPalette.accent}> · ⠹ {statusMsg || "busy"}</Text>
-          )}
+      <Box flexDirection="column">
+        {statusHintLine}
+        <Box paddingX={1} justifyContent="space-between">
+          <Box>
+            <Text>{modelShortName} </Text>
+            <Text color={modeBadge.color}>[{modeBadge.label}] </Text>
+            <Text color={metrics.color}>{metrics.percentage}% </Text>
+            <Text dimColor>· ${metrics.costUsd.toFixed(2)}</Text>
+            {isBusy && (
+              <Text color={inkPalette.accent}> · ⠹ {statusMsg || "busy"}</Text>
+            )}
+          </Box>
         </Box>
       </Box>
     );
@@ -105,28 +121,31 @@ export const StatusBar: React.FC<StatusBarProps> = ({
 
   // Full (>= 80 columns)
   return (
-    <Box paddingX={1} justifyContent="space-between">
-      <Box>
-        <Text>
-          {modelShortName}{" "}
+    <Box flexDirection="column">
+      {statusHintLine}
+      <Box paddingX={1} justifyContent="space-between">
+        <Box>
+          <Text>
+            {modelShortName}{" "}
+          </Text>
+          <Text color={modeBadge.color}>[{modeBadge.label}] · </Text>
+          <Text dimColor>
+            {metrics.formattedUsed}/{metrics.formattedMax}{" "}
+          </Text>
+          <Text color={metrics.color}>
+            {metrics.bar} {metrics.percentage}%{" "}
+          </Text>
+          <Text dimColor>
+            · ${metrics.costUsd.toFixed(2)}
+          </Text>
+          {isBusy && (
+            <Text color={inkPalette.accent}> · ⠹ {statusMsg || "busy"}</Text>
+          )}
+        </Box>
+        <Text color={inkPalette.dim}>
+          {backendBadge} · /help
         </Text>
-        <Text color={modeBadge.color}>[{modeBadge.label}] · </Text>
-        <Text dimColor>
-          {metrics.formattedUsed}/{metrics.formattedMax}{" "}
-        </Text>
-        <Text color={metrics.color}>
-          {metrics.bar} {metrics.percentage}%{" "}
-        </Text>
-        <Text dimColor>
-          · ${metrics.costUsd.toFixed(2)}
-        </Text>
-        {isBusy && (
-          <Text color={inkPalette.accent}> · ⠹ {statusMsg || "busy"}</Text>
-        )}
       </Box>
-      <Text color={inkPalette.dim}>
-        {backendBadge} · /help
-      </Text>
     </Box>
   );
 };
