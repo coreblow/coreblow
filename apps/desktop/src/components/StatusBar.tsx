@@ -18,7 +18,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({
   activeModelName = "Auto",
   layoutMode,
   onToggleLayoutMode,
-  version = "v2.6.1-beta.1",
+  version = "v2.6.1-beta.2",
   estopPaused = false,
   onToggleEstop,
 }) => {

@@ -3370,6 +3370,44 @@ export const GENERATED_BASE_CONFIG_SCHEMA = {
                 },
                 additionalProperties: false,
               },
+              toolSearch: {
+                type: "object",
+                properties: {
+                  enabled: {
+                    anyOf: [
+                      {
+                        type: "string",
+                        const: "auto",
+                      },
+                      {
+                        type: "boolean",
+                      },
+                    ],
+                  },
+                  threshold: {
+                    type: "integer",
+                    minimum: 1,
+                    maximum: 500,
+                  },
+                  thresholdPct: {
+                    type: "number",
+                    minimum: 0,
+                    maximum: 100,
+                  },
+                  listingMaxTokens: {
+                    type: "integer",
+                    minimum: 200,
+                    maximum: 60000,
+                  },
+                  coreTools: {
+                    type: "array",
+                    items: {
+                      type: "string",
+                    },
+                  },
+                },
+                additionalProperties: false,
+              },
             },
             additionalProperties: false,
           },
@@ -11222,6 +11260,31 @@ export const GENERATED_BASE_CONFIG_SCHEMA = {
             },
             additionalProperties: false,
           },
+          curator: {
+            type: "object",
+            properties: {
+              enabled: {
+                type: "boolean",
+              },
+              intervalHours: {
+                type: "number",
+                minimum: 0,
+              },
+              minIdleHours: {
+                type: "number",
+                minimum: 0,
+              },
+              staleAfterDays: {
+                type: "number",
+                minimum: 0,
+              },
+              archiveAfterDays: {
+                type: "number",
+                minimum: 0,
+              },
+            },
+            additionalProperties: false,
+          },
           entries: {
             type: "object",
             propertyNames: {
@@ -15664,6 +15727,6 @@ export const GENERATED_BASE_CONFIG_SCHEMA = {
       tags: ["security", "auth"],
     },
   },
-  version: "2.6.0",
+  version: "2.6.1-beta.2",
   generatedAt: "2026-03-22T21:17:33.302Z",
 } as const satisfies BaseConfigSchemaResponse;
