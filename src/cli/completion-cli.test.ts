@@ -25,6 +25,8 @@ describe("completion-cli", () => {
     expect(script).toContain("(status) _coreblow_gateway_status ;;");
     expect(script).toContain("(restart) _coreblow_gateway_restart ;;");
     expect(script).toContain("--force[Force the action]");
+    expect(script).toContain("if (( $+functions[compdef] )); then");
+    expect(script).toContain("  compdef _coreblow_root_completion coreblow");
   });
 
   it("generates PowerShell command paths without the executable prefix", () => {

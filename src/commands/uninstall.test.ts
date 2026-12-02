@@ -394,4 +394,55 @@ describe("uninstallCommand & helpers", () => {
     });
     expect(targetsWithFallback).toContain("/Applications/CoreBlow Studio.app");
   });
+
+  it("preserves runtime/node and src/ on --data, cleans bootstrap runtime on --keep-data, and wipes all on --full", async () => {
+    const stateDir = path.join(fakeHome, ".coreblow");
+    const nodeRuntimeDir = path.join(stateDir, "runtime", "node");
+    const srcDir = path.join(stateDir, "src");
+    const configFile = path.join(stateDir, "coreblow.json");
+    const receiptFile = path.join(stateDir, "install-receipt.json");
+    const stampFile = path.join(stateDir, ".coreblow-bootstrap-complete");
+    const safeWs = path.join(stateDir, "workspace");
+
+    await fs.mkdir(nodeRuntimeDir, { recursive: true });
+    await fs.mkdir(srcDir, { recursive: true });
+    await fs.mkdir(safeWs, { recursive: true });
+    await fs.writeFile(path.join(nodeRuntimeDir, "node"), "", "utf8");
+    await fs.writeFile(path.join(srcDir, "coreblow.mjs"), "", "utf8");
+    await fs.writeFile(configFile, "{}", "utf8");
+    await fs.writeFile(receiptFile, '{"ok":true}', "utf8");
+    await fs.writeFile(stampFile, "done\n", "utf8");
+
+    // 1. --data removes config/receipt/stamp/workspace inside stateDir while protecting runtime/ and src/
+    const dataRt = makeRuntime();
+    await uninstallCommand(dataRt.runtime, { data: true, yes: true, nonInteractive: true });
+    expect(await exists(nodeRuntimeDir)).toBe(true);
+    expect(await exists(srcDir)).toBe(true);
+    expect(await exists(configFile)).toBe(false);
+    expect(await exists(receiptFile)).toBe(false);
+    expect(await exists(stampFile)).toBe(false);
+
+    // 2. --keep-data removes bootstrap runtime/node, receipt, and stamp while preserving user config & workspace
+    await fs.mkdir(safeWs, { recursive: true });
+    await fs.writeFile(configFile, "{}", "utf8");
+    await fs.writeFile(receiptFile, '{"ok":true}', "utf8");
+    await fs.writeFile(stampFile, "done\n", "utf8");
+    const keepRt = makeRuntime();
+    await uninstallCommand(keepRt.runtime, { keepData: true, yes: true, nonInteractive: true });
+    expect(await exists(nodeRuntimeDir)).toBe(false);
+    expect(await exists(path.join(stateDir, "runtime"))).toBe(false);
+    expect(await exists(receiptFile)).toBe(false);
+    expect(await exists(stampFile)).toBe(false);
+    expect(await exists(configFile)).toBe(true);
+    expect(await exists(safeWs)).toBe(true);
+    expect(await exists(srcDir)).toBe(true);
+
+    // 3. --full removes everything including runtime/node and src/
+    await fs.mkdir(nodeRuntimeDir, { recursive: true });
+    await fs.writeFile(receiptFile, '{"ok":true}', "utf8");
+    await fs.writeFile(stampFile, "done\n", "utf8");
+    const fullRt = makeRuntime();
+    await uninstallCommand(fullRt.runtime, { full: true, yes: true, nonInteractive: true });
+    expect(await exists(stateDir)).toBe(false);
+  });
 });

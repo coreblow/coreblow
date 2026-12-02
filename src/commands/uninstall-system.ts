@@ -32,6 +32,25 @@ export type ShellRcCleanupResult = {
   updatedFiles: string[];
 };
 
+export type BootstrapArtifacts = {
+  runtimeDir: string;
+  nodeRuntimeDir: string;
+  sourceDir: string;
+  receiptPath: string;
+  stampPath: string;
+};
+
+/** Resolve bootstrap runtime, source checkout, and receipt paths inside `$COREBLOW_STATE_DIR`. */
+export function resolveBootstrapArtifacts(stateDir: string): BootstrapArtifacts {
+  return {
+    runtimeDir: path.join(stateDir, "runtime"),
+    nodeRuntimeDir: path.join(stateDir, "runtime", "node"),
+    sourceDir: path.join(stateDir, "src"),
+    receiptPath: path.join(stateDir, "install-receipt.json"),
+    stampPath: path.join(stateDir, ".coreblow-bootstrap-complete"),
+  };
+}
+
 const SHELL_RC_FILES = [".zshrc", ".zprofile", ".bashrc", ".bash_profile", ".profile"] as const;
 
 function hasRepoCheckoutMarkers(
