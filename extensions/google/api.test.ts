@@ -5,10 +5,8 @@
  * Verifies Google Gemini API base URL and default model constants.
  */
 import { describe, expect, it } from "vitest";
-import {
-  DEFAULT_GOOGLE_API_BASE_URL,
-  GOOGLE_GEMINI_DEFAULT_MODEL,
-} from "./api.js";
+import { DEFAULT_GOOGLE_API_BASE_URL, GOOGLE_GEMINI_DEFAULT_MODEL } from "./api.js";
+import { resolveGoogleAntigravityForwardCompatModel } from "./provider-models.js";
 
 describe("Google Gemini API constants", () => {
   it("DEFAULT_GOOGLE_API_BASE_URL is a valid HTTPS URL", () => {
@@ -34,5 +32,40 @@ describe("Google Gemini API constants", () => {
 
   it("GOOGLE_GEMINI_DEFAULT_MODEL contains gemini", () => {
     expect(GOOGLE_GEMINI_DEFAULT_MODEL.toLowerCase()).toContain("gemini");
+  });
+});
+
+describe("resolveGoogleAntigravityForwardCompatModel", () => {
+  it("resolves supported thinking model ids with google-gemini-cli fallback", () => {
+    const resolved = resolveGoogleAntigravityForwardCompatModel({
+      provider: "google-antigravity",
+      modelId: "claude-opus-4-6-thinking",
+      modelRegistry: { find: () => null },
+    } as never);
+
+    expect(resolved).toMatchObject({
+      provider: "google-antigravity",
+      id: "claude-opus-4-6-thinking",
+      api: "google-gemini-cli",
+      reasoning: true,
+    });
+  });
+
+  it("returns undefined for non-thinking and unknown ids", () => {
+    const emptyRegistry = { find: () => null };
+    expect(
+      resolveGoogleAntigravityForwardCompatModel({
+        provider: "google-antigravity",
+        modelId: "claude-opus-4-6",
+        modelRegistry: emptyRegistry,
+      } as never),
+    ).toBeUndefined();
+    expect(
+      resolveGoogleAntigravityForwardCompatModel({
+        provider: "google-antigravity",
+        modelId: "some-model",
+        modelRegistry: emptyRegistry,
+      } as never),
+    ).toBeUndefined();
   });
 });
