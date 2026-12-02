@@ -189,15 +189,48 @@ jobs:
         env:
           RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
         run: |
-          if [[ "$RELEASE_TAG" == *"-beta."* ]]; then
+          set -euo pipefail
+          if [[ ! "${RELEASE_TAG}" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(alpha|beta|rc)\.(0|[1-9][0-9]*))?$ ]]; then
+            echo "::error::Invalid SemVer release tag format: ${RELEASE_TAG}"
+            exit 1
+          fi
+          if [[ "${RELEASE_TAG}" == *"-beta."* ]]; then
             echo "tag=beta" >> "$GITHUB_OUTPUT"
-          elif [[ "$RELEASE_TAG" =~ -(alpha|rc)\. ]]; then
+          elif [[ "${RELEASE_TAG}" =~ -(alpha|rc)\.[0-9]+$ ]]; then
             echo "tag=next" >> "$GITHUB_OUTPUT"
           else
             echo "tag=latest" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Publish to npm via OIDC Trusted Publishing
+      - name: Assert npm dist-tag guard for prereleases
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          NPM_DIST_TAG: ${{ steps.npm-tag.outputs.tag }}
         run: |
+          set -euo pipefail
+          if [[ -z "${NPM_DIST_TAG}" ]]; then
+            echo "::error::npm dist-tag output is empty for ${RELEASE_TAG}"
+            exit 1
+          fi
+          if [[ "${RELEASE_TAG}" =~ -(alpha|beta|rc)\.[0-9]+ ]] && [[ "${NPM_DIST_TAG}" == "latest" ]]; then
+            echo "::error::Refusing to publish prerelease tag ${RELEASE_TAG} to dist-tag 'latest'"
+            exit 1
+          fi
+          if [[ "${RELEASE_TAG}" == *"-beta."* ]] && [[ "${NPM_DIST_TAG}" != "beta" ]]; then
+            echo "::error::Beta prerelease tag ${RELEASE_TAG} must publish strictly to dist-tag 'beta' (got '${NPM_DIST_TAG}')"
+            exit 1
+          fi
+          echo "Verified npm dist-tag guard: ${RELEASE_TAG} -> dist-tag '${NPM_DIST_TAG}'"
+
+      - name: Publish to npm via OIDC Trusted Publishing
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          NPM_DIST_TAG: ${{ steps.npm-tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if [[ "${RELEASE_TAG}" =~ -(alpha|beta|rc)\.[0-9]+ ]] && [[ "${NPM_DIST_TAG}" == "latest" ]]; then
+            echo "::error::Blocked attempt to publish prerelease tag ${RELEASE_TAG} to dist-tag 'latest'"
+            exit 1
+          fi
           echo "OIDC request URL present: $([ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] && echo yes || echo no)"
-          npm publish --tag "${{ steps.npm-tag.outputs.tag }}" --provenance --access public --loglevel=verbose
+          npm publish --tag "${NPM_DIST_TAG}" --provenance --access public --loglevel=verbose

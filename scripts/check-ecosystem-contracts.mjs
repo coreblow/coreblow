@@ -51,7 +51,20 @@ try {
   recordError("VERSION", `Cannot read root package.json: ${err.message}`);
 }
 
-if (canonicalVersion && hasSplitFleet) {
+const prereleaseVersionRegex = /-(alpha|beta|rc)\.[0-9]+$/;
+const isPrereleaseCanonical = prereleaseVersionRegex.test(canonicalVersion);
+
+if (localOnly) {
+  console.log("[VERSION] (Local-only) Skipping sibling distribution satellite checks.");
+} else if (canonicalVersion && isPrereleaseCanonical) {
+  const distNames = activeRepos
+    .filter((r) => r.tier === "distribution" && r.syncVersion)
+    .map((r) => r.name)
+    .join(", ");
+  console.log(
+    `[VERSION] (Prerelease) Skipping stable distribution satellite checks (${distNames}) for prerelease v${canonicalVersion}.`,
+  );
+} else if (canonicalVersion && hasSplitFleet) {
   const distRepos = activeRepos.filter(
     (r) => r.tier === "distribution" && r.syncVersion && r.siblingDir,
   );
@@ -84,8 +97,6 @@ if (canonicalVersion && hasSplitFleet) {
       }
     }
   }
-} else if (localOnly) {
-  console.log("[VERSION] (Local-only) Skipping sibling distribution satellite checks.");
 }
 
 // ─── 2. Catalog Sync & Brand Sovereignty in Catalogs ─────────────────────────
@@ -471,8 +482,9 @@ function computeLiveDocsSurfaceSnapshot() {
     ].map((m) => m[1]),
   );
   const webUiTabs = sortedUnique(
-    [...sliceAnchoredBlock(navSrc, "TAB_GROUPS", "] as const;").matchAll(/tabs:\s*\[([^\]]+)\]/gs)]
-      .flatMap((m) => [...m[1].matchAll(/"([^"]+)"/g)].map((inner) => inner[1])),
+    [
+      ...sliceAnchoredBlock(navSrc, "TAB_GROUPS", "] as const;").matchAll(/tabs:\s*\[([^\]]+)\]/gs),
+    ].flatMap((m) => [...m[1].matchAll(/"([^"]+)"/g)].map((inner) => inner[1])),
   );
   const microkernelServices = extractLiveMicrokernelServices();
   const extensionsCount = countDirectoryMarkers("extensions", "coreblow.plugin.json");

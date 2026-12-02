@@ -83,13 +83,31 @@ jobs:
           cache-to: type=gha,mode=max
           platforms: linux/amd64,linux/arm64
 
+      - name: Detect release channel metadata
+        id: release-meta
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ "${RELEASE_TAG}" =~ -(alpha|beta|rc)\.[0-9]+ ]]; then
+            echo "is_prerelease=true" >> "$GITHUB_OUTPUT"
+            if [[ "${RELEASE_TAG}" == *"-beta."* ]]; then
+              echo "channel=beta" >> "$GITHUB_OUTPUT"
+            else
+              echo "channel=next" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "is_prerelease=false" >> "$GITHUB_OUTPUT"
+            echo "channel=latest" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Build and push sandbox-common
         uses: docker/build-push-action@4f58ea79222b3b9dc2c8bbdd6debcef730109a75 # v6.9.0
         with:
           context: .
           file: Dockerfile.sandbox-common
           push: true
-          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-sandbox-common:latest
+          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-sandbox-common:${{ steps.release-meta.outputs.is_prerelease == 'true' && steps.release-meta.outputs.channel || 'latest' }}
           cache-from: type=gha,scope=sandbox-common
           cache-to: type=gha,scope=sandbox-common,mode=max
 
@@ -99,9 +117,9 @@ jobs:
           context: .
           file: Dockerfile.sandbox
           push: true
-          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-sandbox:latest
+          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-sandbox:${{ steps.release-meta.outputs.is_prerelease == 'true' && steps.release-meta.outputs.channel || 'latest' }}
           build-args: |
-            BASE_IMAGE=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-sandbox-common:latest
+            BASE_IMAGE=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-sandbox-common:${{ steps.release-meta.outputs.is_prerelease == 'true' && steps.release-meta.outputs.channel || 'latest' }}
           cache-from: type=gha,scope=sandbox
           cache-to: type=gha,scope=sandbox,mode=max
 
@@ -111,8 +129,8 @@ jobs:
           context: .
           file: Dockerfile.sandbox-browser
           push: true
-          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-sandbox-browser:latest
+          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-sandbox-browser:${{ steps.release-meta.outputs.is_prerelease == 'true' && steps.release-meta.outputs.channel || 'latest' }}
           build-args: |
-            BASE_IMAGE=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-sandbox-common:latest
+            BASE_IMAGE=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-sandbox-common:${{ steps.release-meta.outputs.is_prerelease == 'true' && steps.release-meta.outputs.channel || 'latest' }}
           cache-from: type=gha,scope=sandbox-browser
           cache-to: type=gha,scope=sandbox-browser,mode=max
