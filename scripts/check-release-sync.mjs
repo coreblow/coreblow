@@ -137,6 +137,29 @@ if (targetVersion) {
     recordError("VERSION", `Failed to read scripts/install.sh: ${err.message}`);
   }
 
+  // src/config/schema.base.generated.ts
+  const schemaGeneratedPath = path.join(repoRoot, "src/config/schema.base.generated.ts");
+  try {
+    const schemaContent = fs.readFileSync(schemaGeneratedPath, "utf-8");
+    const match = schemaContent.match(/\bversion:\s*"([^"]+)"/);
+    if (!match) {
+      recordError(
+        "VERSION",
+        "src/config/schema.base.generated.ts missing GENERATED_BASE_CONFIG_SCHEMA version field",
+      );
+    } else if (match[1] !== targetVersion) {
+      recordError(
+        "VERSION",
+        `src/config/schema.base.generated.ts version (${match[1]}) does not match root (${targetVersion}). Run: pnpm build:config-schema`,
+      );
+    }
+  } catch (err) {
+    recordError(
+      "VERSION",
+      `Failed to read src/config/schema.base.generated.ts: ${err.message}`,
+    );
+  }
+
   // CHANGELOG.md
   const changelogPath = path.join(repoRoot, "CHANGELOG.md");
   try {

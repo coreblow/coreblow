@@ -7,7 +7,7 @@ set -eu
 #   sh scripts/install.sh [options]
 #   curl -fsSL https://coreblow.com/install.sh | sh -s -- [options]
 
-COREBLOW_VERSION="${COREBLOW_VERSION:-2.6.1-beta.1}"
+COREBLOW_VERSION="${COREBLOW_VERSION:-2.6.1-beta.2}"
 COREBLOW_REPO_URL="${COREBLOW_REPO_URL:-https://github.com/coreblow/coreblow.git}"
 COREBLOW_STATE_DIR="${COREBLOW_STATE_DIR:-$HOME/.coreblow}"
 COREBLOW_INSTALL_DIR="${COREBLOW_INSTALL_DIR:-}"

@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 Entries are listed newest-first within each version block.
 Changelog covers user-facing changes only; internal/meta notes are omitted.
 
+## [2.6.1-beta.2] - 2026-12-02
+
+### Fixes
+
+- **Config Schema Version Sync:** Synchronized `src/config/schema.base.generated.ts` version metadata with the prerelease runtime version via `pnpm build:config-schema` so Gateway config schema checks align cleanly with the CLI and Desktop release builds.
+
 ## [2.6.1-beta.1] - 2026-12-02
 
 ### Highlights
