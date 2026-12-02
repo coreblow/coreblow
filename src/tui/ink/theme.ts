@@ -16,29 +16,29 @@ export type InkPalette = {
 };
 
 export const inkLightPalette: InkPalette = {
-  text: "#1C1917",
+  text: undefined,
   dim: "#57534E",
-  border: "#78716C",
+  border: "#71717A",
   accent: "#EA580C",
   accentSoft: "#C2410C",
   success: "#16A34A",
   error: "#DC2626",
-  link: "#0D9488",
+  link: "#0284C7",
   userBg: "#F5F5F4",
-  userText: "#1C1917",
+  userText: undefined,
 };
 
 export const inkDarkPalette: InkPalette = {
-  text: "#F5F5F4",
+  text: undefined,
   dim: "#78716C",
   border: "#71717A",
   accent: "#E95420",
   accentSoft: "#EA580C",
-  success: "#22C55E",
-  error: "#EF4444",
-  link: "#38BDF8",
+  success: "#16A34A",
+  error: "#DC2626",
+  link: "#0284C7",
   userBg: "#27272A",
-  userText: "#F5F5F4",
+  userText: undefined,
 };
 
 let cachedMacOsStyle: string | null | undefined = undefined;
@@ -120,7 +120,7 @@ export function resolveInkPalette(
 
   // When COREBLOW_THEME is not explicitly forced, macOS AppleInterfaceStyle="Dark"
   // can still coexist with a light terminal window if COLORFGBG is unset. Leave
-  // primary foreground text undefined to inherit the terminal's native contrast.
+  // primary foreground text undefined across all modes to inherit the terminal's native contrast.
   const light = detectLightMode(env, macOsStyle);
   const base = light ? inkLightPalette : inkDarkPalette;
   return {
@@ -133,7 +133,7 @@ export function resolveInkPalette(
     accentSoft: light ? "#C2410C" : "#EA580C",
     success: "#16A34A",
     error: "#DC2626",
-    link: light ? "#0D9488" : "#0284C7",
+    link: "#0284C7",
   };
 }
 

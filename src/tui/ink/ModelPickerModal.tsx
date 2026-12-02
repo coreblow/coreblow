@@ -253,9 +253,10 @@ export const ModelPickerModal: React.FC<ModelPickerModalProps> = ({
         <Text bold color={inkPalette.accent}>
           Model Selector
         </Text>
-        <Text color={inkPalette.dim}>
-          Current: <Text color={inkPalette.text}>{displayCurrentModel}</Text>
-          {resolvedSource ? ` · ${resolvedSource}` : ""}
+        <Text>
+          <Text color={inkPalette.dim}>Current: </Text>
+          <Text color={inkPalette.text}>{displayCurrentModel}</Text>
+          {resolvedSource ? <Text color={inkPalette.dim}>{` · ${resolvedSource}`}</Text> : null}
         </Text>
       </Box>
 
