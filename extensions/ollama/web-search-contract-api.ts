@@ -10,7 +10,7 @@ export function createOllamaWebSearchProvider(): WebSearchProviderPlugin {
     envVars: [],
     placeholder: "(run ollama signin)",
     signupUrl: "https://ollama.com/",
-    docsUrl: "https://docs.coreblow.com/tools/web",
+    docsUrl: "https://docs.coreblow.com/user-guide/tools/browser-and-web-search",
     autoDetectOrder: 110,
     credentialPath: "",
     getCredentialValue: () => undefined,

@@ -448,7 +448,7 @@ export async function monitorTlonProvider(opts: MonitorTlonOpts = {}): Promise<v
             `This can leak conversation context between users.\n\n` +
             `Fix: Add to your CoreBlow config:\n` +
             `session:\n  dmScope: "per-channel-peer"\n\n` +
-            `Docs: https://docs.coreblow.ai/concepts/session#secure-dm-mode`;
+            `Docs: https://docs.coreblow.com/user-guide/sessions-and-threading`;
 
           // Send async, don't block message processing
           sendDm({

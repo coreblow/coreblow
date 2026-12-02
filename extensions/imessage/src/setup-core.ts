@@ -88,7 +88,7 @@ export async function promptIMessageAllowFrom(params: {
       "- chat_id:123",
       "- chat_guid:... or chat_identifier:...",
       "Multiple entries: comma-separated.",
-      `Docs: ${formatDocsLink("/imessage", "imessage")}`,
+      `Docs: ${formatDocsLink("/integrations/channels/imessage", "imessage")}`,
     ],
     message: "iMessage allowFrom (handle or chat_id)",
     placeholder: "+15555550123, user@example.com, chat_id:123",
@@ -138,7 +138,7 @@ export const imessageCompletionNote = {
     "Ensure CoreBlow has Full Disk Access to Messages DB.",
     "Grant Automation permission for Messages when prompted.",
     "List chats with: imsg chats --limit 20",
-    `Docs: ${formatDocsLink("/imessage", "imessage")}`,
+    `Docs: ${formatDocsLink("/integrations/channels/imessage", "imessage")}`,
   ],
 };
 

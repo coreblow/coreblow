@@ -87,7 +87,7 @@ export function buildGatewayConnectionDetailsWithResolvers(
           ? undefined
           : "Break-glass (trusted private networks only): set COREBLOW_ALLOW_INSECURE_PRIVATE_WS=1",
         "Doctor: coreblow doctor --fix",
-        "Docs: https://docs.coreblow.com/gateway/remote",
+        "Docs: https://docs.coreblow.com/user-guide/gateway/network-and-tls",
       ].join("\n"),
     );
   }

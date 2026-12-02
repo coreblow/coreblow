@@ -26,8 +26,8 @@ export const TAILSCALE_MISSING_BIN_NOTE_LINES = [
 
 export const TAILSCALE_DOCS_LINES = [
   "Docs:",
-  "https://docs.coreblow.com/gateway/tailscale",
-  "https://docs.coreblow.com/web",
+  "https://docs.coreblow.com/user-guide/gateway/network-and-tls",
+  "https://docs.coreblow.com/user-guide/web-control-ui",
 ] as const;
 
 function normalizeTailnetHostForUrl(rawHost: string): string | null {

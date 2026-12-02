@@ -191,7 +191,7 @@ export async function handleBashChatCommand(params: {
     return buildDisabledCommandReply({
       label: "bash",
       configKey: "bash",
-      docsUrl: "https://docs.coreblow.com/tools/slash-commands#config",
+      docsUrl: "https://docs.coreblow.com/cli/slash-commands",
     });
   }
 

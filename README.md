@@ -25,7 +25,7 @@
   <a href="https://docs.coreblow.com/">Documentation</a> •
   <a href="https://coreblow.com/corehub">CoreHub Store</a> •
   <a href="https://docs.coreblow.com/cli">CLI Reference</a> •
-  <a href="https://docs.coreblow.com/security">Security</a>
+  <a href="https://docs.coreblow.com/guides/security">Security</a>
 </p>
 
 ---

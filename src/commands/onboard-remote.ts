@@ -67,7 +67,7 @@ export async function promptRemoteGatewayConfig(
     await prompter.note(
       [
         "Bonjour discovery requires dns-sd (macOS) or avahi-browse (Linux).",
-        "Docs: https://docs.coreblow.com/gateway/discovery",
+        "Docs: https://docs.coreblow.com/user-guide/gateway/network-and-tls",
       ].join("\n"),
       "Discovery",
     );
@@ -139,7 +139,7 @@ export async function promptRemoteGatewayConfig(
           [
             "Start a tunnel before using the CLI:",
             `ssh -N -L 18789:127.0.0.1:18789 <user>@${host}${target.sshPort ? ` -p ${target.sshPort}` : ""}`,
-            "Docs: https://docs.coreblow.com/gateway/remote",
+            "Docs: https://docs.coreblow.com/user-guide/gateway/network-and-tls",
           ].join("\n"),
           "SSH tunnel",
         );

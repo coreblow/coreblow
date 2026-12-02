@@ -32,7 +32,7 @@ type PackageManifest = PluginPackageManifest & {
 };
 
 const MISSING_EXTENSIONS_ERROR =
-  'package.json missing coreblow.extensions; update the plugin package to include coreblow.extensions (for example ["./dist/index.js"]). See https://docs.coreblow.com/help/troubleshooting#plugin-install-fails-with-missing-coreblow-extensions';
+  'package.json missing coreblow.extensions; update the plugin package to include coreblow.extensions (for example ["./dist/index.js"]). See https://docs.coreblow.com/getting-started/troubleshooting';
 const PLUGIN_ARCHIVE_ROOT_MARKERS = [
   "package.json",
   "coreblow.plugin.json",

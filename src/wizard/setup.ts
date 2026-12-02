@@ -105,7 +105,7 @@ async function requireRiskAcknowledgement(params: {
       "coreblow security audit --deep",
       "coreblow security audit --fix",
       "",
-      "Must read: https://docs.coreblow.com/gateway/security",
+      "Must read: https://docs.coreblow.com/guides/security",
     ].join("\n"),
     "Security",
   );
@@ -140,7 +140,7 @@ export async function runSetupWizard(
         [
           ...snapshot.issues.map((iss) => `- ${iss.path}: ${iss.message}`),
           "",
-          "Docs: https://docs.coreblow.com/gateway/configuration",
+          "Docs: https://docs.coreblow.com/user-guide/configuration",
         ].join("\n"),
         "Config issues",
       );

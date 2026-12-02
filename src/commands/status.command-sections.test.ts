@@ -193,8 +193,8 @@ describe("status.command-sections", () => {
         gatewayReachable: false,
       }),
     ).toEqual([
-      "FAQ: https://docs.coreblow.com/faq",
-      "Troubleshooting: https://docs.coreblow.com/troubleshooting",
+      "FAQ: https://docs.coreblow.com/getting-started/faq",
+      "Troubleshooting: https://docs.coreblow.com/getting-started/troubleshooting",
       "",
       "warn(upgrade ready)",
       "Next steps:",

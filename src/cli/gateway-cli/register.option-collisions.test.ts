@@ -82,7 +82,7 @@ vi.mock("../../terminal/health-style.js", () => ({
 }));
 
 vi.mock("../../terminal/links.js", () => ({
-  formatDocsLink: () => "docs.coreblow.ai/cli/gateway",
+  formatDocsLink: () => "docs.coreblow.com/cli/gateway",
 }));
 
 vi.mock("../../terminal/theme.js", () => ({

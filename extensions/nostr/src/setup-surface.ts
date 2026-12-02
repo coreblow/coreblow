@@ -23,7 +23,7 @@ const NOSTR_SETUP_HELP_LINES = [
   "Use a Nostr private key in nsec or 64-character hex format.",
   "Relay URLs are optional. Leave blank to keep the default relay set.",
   "Env vars supported: NOSTR_PRIVATE_KEY (default account only).",
-  `Docs: ${formatDocsLink("/channels/nostr", "channels/nostr")}`,
+  `Docs: ${formatDocsLink("/integrations/channels/nostr", "integrations/channels/nostr")}`,
 ];
 
 const NOSTR_ALLOW_FROM_HELP_LINES = [
@@ -33,7 +33,7 @@ const NOSTR_ALLOW_FROM_HELP_LINES = [
   "- nostr:npub1...",
   "- 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
   "Multiple entries: comma-separated.",
-  `Docs: ${formatDocsLink("/channels/nostr", "channels/nostr")}`,
+  `Docs: ${formatDocsLink("/integrations/channels/nostr", "integrations/channels/nostr")}`,
 ];
 
 function parseRelayUrls(raw: string): { relays: string[]; error?: string } {

@@ -452,7 +452,7 @@ describe("launchd install", () => {
     }
     expect(message).toContain("logged-in macOS GUI session");
     expect(message).toContain("wrong user (including sudo)");
-    expect(message).toContain("https://docs.coreblow.com/gateway");
+    expect(message).toContain("https://docs.coreblow.com/user-guide/gateway");
   });
 
   it("surfaces generic bootstrap failures without GUI-specific guidance", async () => {

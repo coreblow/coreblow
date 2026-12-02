@@ -31,7 +31,7 @@ export function registerBrowserCli(program: Command) {
           true,
         )}\n\n${theme.muted("Docs:")} ${formatDocsLink(
           "/cli/browser",
-          "docs.coreblow.ai/cli/browser",
+          "docs.coreblow.com/cli/browser",
         )}\n`,
     )
     .action(() => {

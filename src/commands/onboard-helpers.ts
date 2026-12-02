@@ -149,8 +149,8 @@ export function formatControlUiSshHint(params: {
     localUrl,
     authedUrl,
     "Docs:",
-    "https://docs.coreblow.com/gateway/remote",
-    "https://docs.coreblow.com/web/control-ui",
+    "https://docs.coreblow.com/user-guide/gateway/network-and-tls",
+    "https://docs.coreblow.com/user-guide/web-control-ui",
   ]
     .filter(Boolean)
     .join("\n");

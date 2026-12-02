@@ -667,7 +667,7 @@ function collectGatewayConfigFindings(
         "Verify: (1) Your proxy terminates TLS and authenticates users. " +
         "(2) gateway.trustedProxies is restricted to proxy IPs only. " +
         "(3) Direct access to the Gateway port is blocked by firewall. " +
-        "See /gateway/trusted-proxy-auth for setup guidance.",
+        "See /guides/security/authentication-and-rbac for setup guidance.",
     });
 
     if (trustedProxies.length === 0) {

@@ -113,7 +113,7 @@ export function buildSlackSetupLines(): string[] {
     "5) App Home -> enable the Home tab, Messages tab for DMs, and AI assistant view",
     "Manifest JSON follows as plain text for copy/paste.",
     "Tip: set SLACK_BOT_TOKEN + SLACK_APP_TOKEN in your env.",
-    `Docs: ${formatDocsLink("/slack", "slack")}`,
+    `Docs: ${formatDocsLink("/integrations/channels/slack", "slack")}`,
   ];
 }
 

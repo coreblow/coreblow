@@ -103,7 +103,7 @@ export async function promptSignalAllowFrom(params: {
       "- +15555550123",
       "- uuid:123e4567-e89b-12d3-a456-426614174000",
       "Multiple entries: comma-separated.",
-      `Docs: ${formatDocsLink("/signal", "signal")}`,
+      `Docs: ${formatDocsLink("/integrations/channels/signal", "signal")}`,
     ],
     message: "Signal allowFrom (E.164 or uuid)",
     placeholder: "+15555550123, uuid:123e4567-e89b-12d3-a456-426614174000",
@@ -177,7 +177,7 @@ export const signalCompletionNote = {
     'Link device with: signal-cli link -n "CoreBlow"',
     "Scan QR in Signal -> Linked Devices",
     `Then run: ${formatCliCommand("coreblow gateway call channels.status --params '{\"probe\":true}'")}`,
-    `Docs: ${formatDocsLink("/signal", "signal")}`,
+    `Docs: ${formatDocsLink("/integrations/channels/signal", "signal")}`,
   ],
 };
 

@@ -65,7 +65,7 @@ async function noteTwitchSetupHelp(prompter: WizardPrompter): Promise<void> {
       "   Use https://twitchtokengenerator.com/ or https://twitchapps.com/tmi/",
       "3. Copy the token (starts with 'oauth:') and Client ID",
       "Env vars supported: COREBLOW_TWITCH_ACCESS_TOKEN",
-      `Docs: ${formatDocsLink("/channels/twitch", "channels/twitch")}`,
+      `Docs: ${formatDocsLink("/integrations/channels/twitch", "integrations/channels/twitch")}`,
     ].join("\n"),
     "Twitch setup",
   );

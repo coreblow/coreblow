@@ -64,7 +64,7 @@ export function createTlonSetupWizardBase(params: TlonSetupWizardBaseParams): Ch
         "Example URL: https://your-ship-host",
         "Example ship: ~sampel-palnet",
         "If your ship URL is on a private network (LAN/localhost), you must explicitly allow it during setup.",
-        `Docs: ${formatDocsLink("/channels/tlon", "channels/tlon")}`,
+        `Docs: ${formatDocsLink("/integrations/channels/tlon", "integrations/channels/tlon")}`,
       ],
     },
     credentials: [],

@@ -19,7 +19,7 @@ export function createTavilyWebSearchProvider(): WebSearchProviderPlugin {
     envVars: ["TAVILY_API_KEY"],
     placeholder: "tvly-...",
     signupUrl: "https://tavily.com/",
-    docsUrl: "https://docs.coreblow.ai/tools/tavily",
+    docsUrl: "https://docs.coreblow.com/user-guide/tools/browser-and-web-search",
     autoDetectOrder: 70,
     credentialPath,
     inactiveSecretPaths: [credentialPath],

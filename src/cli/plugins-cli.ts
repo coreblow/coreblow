@@ -1677,7 +1677,7 @@ export function registerPluginsCli(program: Command) {
           lines.push(`- ${formatPluginCompatibilityNotice(notice)} [${marker}]`);
         }
       }
-      const docs = formatDocsLink("/plugin", "docs.coreblow.com/plugin");
+      const docs = formatDocsLink("/integrations/plugins", "docs.coreblow.com/integrations/plugins");
       lines.push("");
       lines.push(`${theme.muted("Docs:")} ${docs}`);
       defaultRuntime.log(lines.join("\n"));

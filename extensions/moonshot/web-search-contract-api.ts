@@ -18,7 +18,7 @@ export function createKimiWebSearchProvider(): WebSearchProviderPlugin {
     envVars: ["KIMI_API_KEY", "MOONSHOT_API_KEY"],
     placeholder: "sk-...",
     signupUrl: "https://platform.moonshot.cn/",
-    docsUrl: "https://docs.coreblow.ai/tools/web",
+    docsUrl: "https://docs.coreblow.com/user-guide/tools/browser-and-web-search",
     autoDetectOrder: 40,
     credentialPath: KIMI_WEB_SEARCH_CREDENTIAL_PATH,
     inactiveSecretPaths: [KIMI_WEB_SEARCH_CREDENTIAL_PATH],

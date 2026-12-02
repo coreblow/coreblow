@@ -15,7 +15,7 @@ export function registerPauseCli(program: Command): void {
     .addHelpText(
       "after",
       () =>
-        `\n${theme.muted("Docs:")} ${formatDocsLink("/security/emergency-stop", "docs.coreblow.com/security/emergency-stop")}\n`,
+        `\n${theme.muted("Docs:")} ${formatDocsLink("/cli/pause", "docs.coreblow.com/cli/pause")}\n`,
     )
     .action(async (opts: { reason?: string; json?: boolean }) => {
       const { getEmergencyStopController } = await import("../security/emergency-stop.js");
@@ -42,7 +42,7 @@ export function registerResumeCli(program: Command): void {
     .addHelpText(
       "after",
       () =>
-        `\n${theme.muted("Docs:")} ${formatDocsLink("/security/emergency-stop", "docs.coreblow.com/security/emergency-stop")}\n`,
+        `\n${theme.muted("Docs:")} ${formatDocsLink("/cli/pause", "docs.coreblow.com/cli/pause")}\n`,
     )
     .action(async (opts: { json?: boolean }) => {
       const { getEmergencyStopController } = await import("../security/emergency-stop.js");

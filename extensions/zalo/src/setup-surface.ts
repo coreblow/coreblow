@@ -105,7 +105,7 @@ async function noteZaloTokenHelp(
       "2) Create a bot and get the token",
       "3) Token looks like 12345689:abc-xyz",
       "Tip: you can also set ZALO_BOT_TOKEN in your env.",
-      `Docs: ${formatDocsLink("/channels/zalo", "zalo")}`,
+      `Docs: ${formatDocsLink("/integrations/channels/zalo", "zalo")}`,
     ].join("\n"),
     "Zalo bot token",
   );
