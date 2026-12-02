@@ -25,11 +25,19 @@ function recordError(category, message) {
 const rootPkgPath = path.join(repoRoot, "package.json");
 let targetVersion = "";
 
+const semVerRegex =
+  /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-(?:alpha|beta|rc)\.(0|[1-9][0-9]*))?$/;
+
 try {
   const rootPkg = JSON.parse(fs.readFileSync(rootPkgPath, "utf-8"));
   targetVersion = rootPkg.version;
   if (!targetVersion) {
     recordError("VERSION", "package.json does not define a 'version' field");
+  } else if (!semVerRegex.test(targetVersion)) {
+    recordError(
+      "VERSION",
+      `package.json version (${targetVersion}) is not a supported SemVer release or prerelease string`,
+    );
   }
 } catch (err) {
   recordError("VERSION", `Failed to read package.json: ${err.message}`);
@@ -43,7 +51,7 @@ if (targetVersion) {
     if (desktopPkg.version !== targetVersion) {
       recordError(
         "VERSION",
-        `apps/desktop/package.json version (${desktopPkg.version}) does not match root (${targetVersion})`
+        `apps/desktop/package.json version (${desktopPkg.version}) does not match root (${targetVersion})`,
       );
     }
   } catch (err) {
@@ -57,7 +65,7 @@ if (targetVersion) {
     if (uiPkg.version !== targetVersion) {
       recordError(
         "VERSION",
-        `ui/package.json version (${uiPkg.version}) does not match root (${targetVersion})`
+        `ui/package.json version (${uiPkg.version}) does not match root (${targetVersion})`,
       );
     }
   } catch (err) {
@@ -70,32 +78,46 @@ if (targetVersion) {
     const statusBarContent = fs.readFileSync(statusBarPath, "utf-8");
     const match = statusBarContent.match(/version\s*=\s*"v([^"]+)"/);
     if (!match) {
-      recordError("VERSION", "apps/desktop/src/components/StatusBar.tsx missing default version assignment");
+      recordError(
+        "VERSION",
+        "apps/desktop/src/components/StatusBar.tsx missing default version assignment",
+      );
     } else if (match[1] !== targetVersion) {
       recordError(
         "VERSION",
-        `apps/desktop/src/components/StatusBar.tsx version (v${match[1]}) does not match root (${targetVersion})`
+        `apps/desktop/src/components/StatusBar.tsx version (v${match[1]}) does not match root (${targetVersion})`,
       );
     }
   } catch (err) {
-    recordError("VERSION", `Failed to read apps/desktop/src/components/StatusBar.tsx: ${err.message}`);
+    recordError(
+      "VERSION",
+      `Failed to read apps/desktop/src/components/StatusBar.tsx: ${err.message}`,
+    );
   }
 
   // apps/desktop/src/components/SettingsModal.tsx
   const settingsModalPath = path.join(repoRoot, "apps/desktop/src/components/SettingsModal.tsx");
   try {
     const settingsModalContent = fs.readFileSync(settingsModalPath, "utf-8");
-    const match = settingsModalContent.match(/Version\s+([0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:-[a-zA-Z0-9.]+)?)\s+\(Release\)/);
+    const match = settingsModalContent.match(
+      /Version\s+([0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:-[a-zA-Z0-9.]+)?)\s+\((?:Release|Pre-release)\)/,
+    );
     if (!match) {
-      recordError("VERSION", "apps/desktop/src/components/SettingsModal.tsx missing Version (Release) text");
+      recordError(
+        "VERSION",
+        "apps/desktop/src/components/SettingsModal.tsx missing Version (Release/Pre-release) text",
+      );
     } else if (match[1] !== targetVersion) {
       recordError(
         "VERSION",
-        `apps/desktop/src/components/SettingsModal.tsx version (${match[1]}) does not match root (${targetVersion})`
+        `apps/desktop/src/components/SettingsModal.tsx version (${match[1]}) does not match root (${targetVersion})`,
       );
     }
   } catch (err) {
-    recordError("VERSION", `Failed to read apps/desktop/src/components/SettingsModal.tsx: ${err.message}`);
+    recordError(
+      "VERSION",
+      `Failed to read apps/desktop/src/components/SettingsModal.tsx: ${err.message}`,
+    );
   }
 
   // scripts/install.sh
@@ -108,7 +130,7 @@ if (targetVersion) {
     } else if (match[1] !== targetVersion) {
       recordError(
         "VERSION",
-        `scripts/install.sh COREBLOW_VERSION default (${match[1]}) does not match root (${targetVersion})`
+        `scripts/install.sh COREBLOW_VERSION default (${match[1]}) does not match root (${targetVersion})`,
       );
     }
   } catch (err) {
@@ -119,13 +141,10 @@ if (targetVersion) {
   const changelogPath = path.join(repoRoot, "CHANGELOG.md");
   try {
     const changelogContent = fs.readFileSync(changelogPath, "utf-8");
-    const escapedVersion = targetVersion.replace(/\./g, "\\.");
+    const escapedVersion = targetVersion.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const headingRegex = new RegExp(`^##\\s+\\[${escapedVersion}\\]`, "m");
     if (!headingRegex.test(changelogContent)) {
-      recordError(
-        "VERSION",
-        `CHANGELOG.md does not contain heading for ## [${targetVersion}]`
-      );
+      recordError("VERSION", `CHANGELOG.md does not contain heading for ## [${targetVersion}]`);
     }
   } catch (err) {
     recordError("VERSION", `Failed to read CHANGELOG.md: ${err.message}`);
@@ -143,7 +162,10 @@ function checkFileForPersonalPaths(filePath) {
     for (let i = 0; i < lines.length; i++) {
       if (personalPathRegex.test(lines[i])) {
         const relPath = path.relative(repoRoot, filePath);
-        recordError("PERSONAL_PATH", `${relPath}:${i + 1} contains hardcoded personal filesystem path`);
+        recordError(
+          "PERSONAL_PATH",
+          `${relPath}:${i + 1} contains hardcoded personal filesystem path`,
+        );
       }
     }
   } catch (err) {
@@ -207,7 +229,7 @@ for (const relFile of brandCheckFiles) {
       if (lineLower.includes(brand)) {
         recordError(
           "BRAND",
-          `${relFile}:${i + 1} contains forbidden third-party brand "${brand}": "${lines[i].trim()}"`
+          `${relFile}:${i + 1} contains forbidden third-party brand "${brand}": "${lines[i].trim()}"`,
         );
       }
     }
@@ -216,10 +238,7 @@ for (const relFile of brandCheckFiles) {
 
 // ─── 4. Required Release Assets ──────────────────────────────────────
 
-const requiredAssets = [
-  "apps/desktop/build/entitlements.mac.plist",
-  "coreblow.mjs",
-];
+const requiredAssets = ["apps/desktop/build/entitlements.mac.plist", "coreblow.mjs"];
 
 for (const relAsset of requiredAssets) {
   const fullAssetPath = path.join(repoRoot, relAsset);
@@ -280,7 +299,7 @@ try {
         const lineNumber = content.slice(0, match.index).split("\n").length;
         recordError(
           "PACKAGING_BOUNDARY",
-          `${relPath}:${lineNumber} imports npm-excluded extension "${extName}" (${importSpecifier})`
+          `${relPath}:${lineNumber} imports npm-excluded extension "${extName}" (${importSpecifier})`,
         );
       }
     }
@@ -295,7 +314,9 @@ try {
 // ─── Result Reporting ────────────────────────────────────────────────
 
 if (errors.length > 0) {
-  console.error(`\x1b[31mRelease-sync contract check failed with ${errors.length} error(s):\x1b[0m\n`);
+  console.error(
+    `\x1b[31mRelease-sync contract check failed with ${errors.length} error(s):\x1b[0m\n`,
+  );
   for (const err of errors) {
     console.error(`  ✖ ${err}`);
   }
@@ -303,7 +324,7 @@ if (errors.length > 0) {
   process.exit(1);
 } else {
   console.log(
-    `\x1b[32m✓ Release-sync contract verified for CoreBlow v${targetVersion} (versions, paths, brand sovereignty, release assets)\x1b[0m`
+    `\x1b[32m✓ Release-sync contract verified for CoreBlow v${targetVersion} (versions, paths, brand sovereignty, release assets)\x1b[0m`,
   );
   process.exit(0);
 }
