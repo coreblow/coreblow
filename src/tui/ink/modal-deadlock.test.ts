@@ -41,8 +41,18 @@ function createMockBackend(): TuiBackend {
     abortChat: vi.fn(async () => ({ ok: true, aborted: true })),
     loadHistory: vi.fn(async () => ({ messages: [] })),
     listSessions: vi.fn(async () => ({ ts: Date.now(), path: "embedded", count: 0, sessions: [] })),
-    listAgents: vi.fn(async () => ({ defaultId: "main", mainKey: "main", scope: "per-sender" as const, agents: [] })),
-    patchSession: vi.fn(async () => ({ ok: true as const, path: "embedded", key: "main", entry: { sessionId: "main", updatedAt: Date.now() } })),
+    listAgents: vi.fn(async () => ({
+      defaultId: "main",
+      mainKey: "main",
+      scope: "per-sender" as const,
+      agents: [],
+    })),
+    patchSession: vi.fn(async () => ({
+      ok: true as const,
+      path: "embedded",
+      key: "main",
+      entry: { sessionId: "main", updatedAt: Date.now() },
+    })),
     resetSession: vi.fn(async () => ({ ok: true })),
     getGatewayStatus: vi.fn(async () => ({})),
     listModels: vi.fn(async () => [
@@ -52,40 +62,45 @@ function createMockBackend(): TuiBackend {
 }
 
 describe("CoreBlowApp modal deadlocks & global shortcuts", () => {
-  it.each(["\x1b", "q", "\r"])("renders borderless aligned /help panel and closes on %j", async (keySeq) => {
-    const { stdin, stdout, getOutput } = createMockStreams();
-    const instance = render(
-      React.createElement(CoreBlowApp, {
-        backend: createMockBackend(),
-        opts: { initialModal: "help" },
-      }),
-      {
-        stdin: stdin as unknown as NodeJS.ReadStream,
-        stdout: stdout as unknown as NodeJS.WriteStream,
-        patchConsole: false,
-        debug: true,
-        exitOnCtrlC: false,
-      },
-    );
+  it.each(["\x1b", "q", "\r"])(
+    "renders borderless aligned /help panel and closes on %j",
+    async (keySeq) => {
+      const { stdin, stdout, getOutput } = createMockStreams();
+      const instance = render(
+        React.createElement(CoreBlowApp, {
+          backend: createMockBackend(),
+          opts: { initialModal: "help" },
+        }),
+        {
+          stdin: stdin as unknown as NodeJS.ReadStream,
+          stdout: stdout as unknown as NodeJS.WriteStream,
+          patchConsole: false,
+          debug: true,
+          exitOnCtrlC: false,
+        },
+      );
 
-    await new Promise((r) => setTimeout(r, 40));
-    const helpOutput = getOutput();
-    expect(helpOutput).toContain("CoreBlow Slash Commands");
-    expect(helpOutput).not.toContain("╭");
-    expect(helpOutput).not.toContain("╰");
-    expect(helpOutput).toContain("/export [md|json] [path]");
-    expect(helpOutput).toContain("/btw <question>");
-    expect(helpOutput).toContain("/goal [objective|status|draft|clear]");
-    expect(helpOutput).toContain("/plan [objective]");
-    expect(helpOutput).toContain("[Session]");
-    expect(helpOutput).toContain("[CoreFlow]");
-    expect(helpOutput).not.toMatch(/\[path\]\[Session\]|<question>\[Session\]|\[clear\]\[CoreFlow\]|\[objective\]\[CoreFlow\]/);
+      await new Promise((r) => setTimeout(r, 40));
+      const helpOutput = getOutput();
+      expect(helpOutput).toContain("CoreBlow Slash Commands");
+      expect(helpOutput).not.toContain("╭");
+      expect(helpOutput).not.toContain("╰");
+      expect(helpOutput).toContain("/export [md|json] [path]");
+      expect(helpOutput).toContain("/btw <question>");
+      expect(helpOutput).toContain("/goal [objective|status|draft|clear]");
+      expect(helpOutput).toContain("/plan [objective]");
+      expect(helpOutput).toContain("[Session]");
+      expect(helpOutput).toContain("[CoreFlow]");
+      expect(helpOutput).not.toMatch(
+        /\[path\]\[Session\]|<question>\[Session\]|\[clear\]\[CoreFlow\]|\[objective\]\[CoreFlow\]/,
+      );
 
-    stdin.write(keySeq);
-    await new Promise((r) => setTimeout(r, 40));
-    expect(getOutput()).toContain("Type a message, /command");
-    instance.unmount();
-  });
+      stdin.write(keySeq);
+      await new Promise((r) => setTimeout(r, 40));
+      expect(getOutput()).toContain("Type a message, /command");
+      instance.unmount();
+    },
+  );
 
   it("closes active modal on Ctrl+C and exits on repeat Ctrl+C", async () => {
     const { stdin, stdout, getOutput } = createMockStreams();
@@ -286,5 +301,52 @@ describe("CoreBlowApp modal deadlocks & global shortcuts", () => {
     } finally {
       process.off("unhandledRejection", onUnhandled);
     }
+  });
+
+  it("tracks Gateway connecting -> connected state and surfaces disconnect reason on send failure", async () => {
+    const { stdin, stdout, getOutput } = createMockStreams();
+    let connected = false;
+    const backend = createMockBackend();
+    backend.connection = { url: "ws://127.0.0.1:18790" };
+    backend.isConnected = () => connected;
+    backend.sendChat = vi.fn(async () => {
+      throw new Error("gateway not connected");
+    });
+
+    const instance = render(
+      React.createElement(CoreBlowApp, {
+        backend,
+        opts: {},
+      }),
+      {
+        stdin: stdin as unknown as NodeJS.ReadStream,
+        stdout: stdout as unknown as NodeJS.WriteStream,
+        patchConsole: false,
+        debug: true,
+        exitOnCtrlC: false,
+      },
+    );
+
+    await new Promise((r) => setTimeout(r, 40));
+    expect(getOutput()).toContain("Connecting to CoreBlow Gateway (ws://127.0.0.1:18790)");
+
+    connected = true;
+    backend.onConnected?.();
+    await new Promise((r) => setTimeout(r, 40));
+    expect(getOutput()).toContain("Type a message, /command");
+
+    connected = false;
+    backend.onDisconnected?.("unauthorized token");
+    await new Promise((r) => setTimeout(r, 40));
+    expect(getOutput()).toContain("Gateway disconnected (unauthorized token)");
+
+    stdin.write("halo");
+    await new Promise((r) => setTimeout(r, 20));
+    stdin.write("\r");
+    await new Promise((r) => setTimeout(r, 40));
+    expect(getOutput()).toContain("Send failed: Gateway not connected (unauthorized token)");
+    expect(getOutput()).toContain("coreblow tui --local");
+
+    instance.unmount();
   });
 });

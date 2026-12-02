@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   loadConfigMock as loadConfig,
   resolveConfigPathMock as resolveConfigPath,
@@ -449,7 +449,9 @@ describe("GatewayChatClient", () => {
     internal.client.request = async (method: string) => {
       requestCalls.push(method);
       return {
-        models: [{ id: "anthropic/claude-opus-4-6", name: "Claude Opus 4.6", provider: "anthropic" }],
+        models: [
+          { id: "anthropic/claude-opus-4-6", name: "Claude Opus 4.6", provider: "anthropic" },
+        ],
       };
     };
 
@@ -479,5 +481,41 @@ describe("GatewayChatClient", () => {
     };
 
     await expect(client.listModels()).resolves.toEqual([]);
+  });
+
+  it("keeps start() idempotent and reflects connection state via isConnected()", () => {
+    const client = new GatewayChatClient({
+      url: "ws://127.0.0.1:18789",
+      token: "test-token",
+    });
+    const internal = client as unknown as {
+      client: {
+        start: () => void;
+        stop: () => void;
+        opts: {
+          onHelloOk?: (hello: unknown) => void;
+          onClose?: (code: number, reason: string) => void;
+        };
+      };
+    };
+    const startSpy = vi.spyOn(internal.client, "start").mockImplementation(() => {});
+    const stopSpy = vi.spyOn(internal.client, "stop").mockImplementation(() => {});
+
+    expect(client.isConnected()).toBe(false);
+    client.start();
+    client.start();
+    expect(startSpy).toHaveBeenCalledTimes(1);
+
+    internal.client.opts.onHelloOk?.({ protocol: 1 });
+    expect(client.isConnected()).toBe(true);
+
+    internal.client.opts.onClose?.(1008, "token mismatch");
+    expect(client.isConnected()).toBe(false);
+    expect(client.lastDisconnectReason).toBe("token mismatch");
+
+    client.stop();
+    expect(stopSpy).toHaveBeenCalledTimes(1);
+    startSpy.mockRestore();
+    stopSpy.mockRestore();
   });
 });

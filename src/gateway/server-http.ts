@@ -35,7 +35,6 @@ import {
   type ControlUiRootState,
 } from "./control-ui.js";
 import { handleCoreHubAdminProxyRequest } from "./corehub-admin-proxy.js";
-import { getActiveMicrokernel, handleCoreHubRoute } from "./microkernel-services.js";
 import { handleOpenAiEmbeddingsHttpRequest } from "./embeddings-http.js";
 import { applyHookMappings } from "./hooks-mapping.js";
 import {
@@ -56,26 +55,27 @@ import {
   resolveHookChannel,
   resolveHookDeliver,
 } from "./hooks.js";
+import {
+  checkGatewayHttpRequestAuth,
+  type AuthorizedGatewayHttpRequest,
+} from "./http-auth-utils.js";
 import { sendGatewayAuthFailure, setDefaultSecurityHeaders } from "./http-common.js";
-import { checkGatewayHttpRequestAuth, type AuthorizedGatewayHttpRequest } from "./http-auth-utils.js";
 import { getBearerToken } from "./http-utils.js";
 import { handleManagedOutgoingImageHttpRequest } from "./managed-image-attachments.js";
+import { getActiveMicrokernel, handleCoreHubRoute } from "./microkernel-services.js";
 import { handleOpenAiModelsHttpRequest } from "./models-http.js";
 import { resolveRequestClientIp } from "./net.js";
 import { handleOpenAiHttpRequest } from "./openai-http.js";
 import { handleOpenResponsesHttpRequest } from "./openresponses-http.js";
 import { DEDUPE_MAX, DEDUPE_TTL_MS } from "./server-constants.js";
-import {
-  authorizeCanvasRequest,
-  isCanvasPath,
-} from "./server/http-auth.js";
+import { authorizeCanvasRequest, isCanvasPath } from "./server/http-auth.js";
+import { resolvePluginRouteRuntimeOperatorScopes } from "./server/plugin-route-runtime-scopes.js";
 import {
   isProtectedPluginRoutePathFromContext,
   resolvePluginRoutePathContext,
   type PluginHttpRequestHandler,
   type PluginRoutePathContext,
 } from "./server/plugins-http.js";
-import { resolvePluginRouteRuntimeOperatorScopes } from "./server/plugin-route-runtime-scopes.js";
 import type { PreauthConnectionBudget } from "./server/preauth-connection-budget.js";
 import type { ReadinessChecker } from "./server/readiness.js";
 import type { GatewayWsClient } from "./server/ws-types.js";
@@ -250,6 +250,7 @@ async function handleGatewayProbeRequest(
 
   res.setHeader("Content-Type", "application/json; charset=utf-8");
   res.setHeader("Cache-Control", "no-store");
+  res.setHeader("X-CoreBlow-Service", "gateway");
 
   let statusCode: number;
   let body: string;

@@ -1,11 +1,12 @@
-import React, { useState, useEffect, useCallback, useRef } from "react";
 import { Box, Text, useInput } from "ink";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
   getBotChannelsStatus,
   getSyncBotChannelsStatus,
   setChannelEnabled,
   type BotChannelStatus,
 } from "../../cli/bots-cli.js";
+import { loadConfig, resolveGatewayPort } from "../../config/config.js";
 import { isGatewayReachable } from "../tui-backend.js";
 import { inkPalette } from "./theme.js";
 
@@ -45,7 +46,8 @@ export const BotsModal: React.FC<BotsModalProps> = ({
       const list = await getBotChannelsStatus();
       if (unmountedRef.current) return;
       setChannels(list);
-      const isOnline = await isGatewayReachable("http://127.0.0.1:18789", 800);
+      const port = resolveGatewayPort(loadConfig());
+      const isOnline = await isGatewayReachable(`http://127.0.0.1:${port}`, 800);
       if (unmountedRef.current) return;
       setGatewayOnline(isOnline);
     } catch (err) {
@@ -120,41 +122,44 @@ export const BotsModal: React.FC<BotsModalProps> = ({
     }
   }, [gatewayOnline, refreshChannels]);
 
-  useInput((input, key) => {
-    if (key.escape) {
-      onClose();
-      return;
-    }
+  useInput(
+    (input, key) => {
+      if (key.escape) {
+        onClose();
+        return;
+      }
 
-    if (input === " " && activeChannel) {
-      void toggleChannel(activeChannel);
-      return;
-    }
+      if (input === " " && activeChannel) {
+        void toggleChannel(activeChannel);
+        return;
+      }
 
-    if (input === "t" && activeChannel) {
-      testChannel(activeChannel);
-      return;
-    }
+      if (input === "t" && activeChannel) {
+        testChannel(activeChannel);
+        return;
+      }
 
-    if (input === "p" && activeChannel) {
-      pairChannel(activeChannel);
-      return;
-    }
+      if (input === "p" && activeChannel) {
+        pairChannel(activeChannel);
+        return;
+      }
 
-    if (input === "g") {
-      void toggleGateway();
-      return;
-    }
+      if (input === "g") {
+        void toggleGateway();
+        return;
+      }
 
-    if (key.upArrow) {
-      setSelectedIndex((prev) => Math.max(0, prev - 1));
-      return;
-    }
+      if (key.upArrow) {
+        setSelectedIndex((prev) => Math.max(0, prev - 1));
+        return;
+      }
 
-    if (key.downArrow) {
-      setSelectedIndex((prev) => Math.min(channels.length - 1, prev + 1));
-    }
-  }, { isActive });
+      if (key.downArrow) {
+        setSelectedIndex((prev) => Math.min(channels.length - 1, prev + 1));
+      }
+    },
+    { isActive },
+  );
 
   return (
     <Box
@@ -196,9 +201,18 @@ export const BotsModal: React.FC<BotsModalProps> = ({
       <Box flexDirection="column" marginY={0}>
         {channels.map((ch, idx) => {
           const isSelected = idx === safeIndex;
-          const statusIcon = ch.status === "online" ? "● online" : ch.status === "pairing" ? "◐ pairing" : "○ offline";
+          const statusIcon =
+            ch.status === "online"
+              ? "● online"
+              : ch.status === "pairing"
+                ? "◐ pairing"
+                : "○ offline";
           const statusColor: string =
-            ch.status === "online" ? inkPalette.success : ch.status === "pairing" ? inkPalette.accentSoft : inkPalette.dim;
+            ch.status === "online"
+              ? inkPalette.success
+              : ch.status === "pairing"
+                ? inkPalette.accentSoft
+                : inkPalette.dim;
           const enabledLabel = ch.enabled ? "[enabled]" : "[disabled]";
 
           return (
@@ -211,9 +225,7 @@ export const BotsModal: React.FC<BotsModalProps> = ({
                   <Text bold={isSelected} color={inkPalette.text}>
                     {ch.name}
                   </Text>
-                  {ch.identity && (
-                    <Text color={inkPalette.dim}> ({ch.identity})</Text>
-                  )}
+                  {ch.identity && <Text color={inkPalette.dim}> ({ch.identity})</Text>}
                 </Box>
                 <Box>
                   <Text color={statusColor}>{statusIcon} </Text>
@@ -239,7 +251,26 @@ export const BotsModal: React.FC<BotsModalProps> = ({
         justifyContent="space-between"
       >
         <Text color={inkPalette.dim}>
-          <Text bold color={inkPalette.text}>Space</Text>: Enable/Disable · <Text bold color={inkPalette.text}>p</Text>: Pair · <Text bold color={inkPalette.text}>t</Text>: Test · <Text bold color={inkPalette.text}>g</Text>: Gateway Toggle · <Text bold color={inkPalette.text}>Esc</Text>: Close
+          <Text bold color={inkPalette.text}>
+            Space
+          </Text>
+          : Enable/Disable ·{" "}
+          <Text bold color={inkPalette.text}>
+            p
+          </Text>
+          : Pair ·{" "}
+          <Text bold color={inkPalette.text}>
+            t
+          </Text>
+          : Test ·{" "}
+          <Text bold color={inkPalette.text}>
+            g
+          </Text>
+          : Gateway Toggle ·{" "}
+          <Text bold color={inkPalette.text}>
+            Esc
+          </Text>
+          : Close
         </Text>
       </Box>
     </Box>

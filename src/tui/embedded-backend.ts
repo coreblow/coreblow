@@ -81,6 +81,7 @@ function resolveDeltaPayload(text: string, previousText: string | undefined) {
 
 export class EmbeddedTuiBackend implements TuiBackend {
   readonly connection = { url: "local embedded" };
+  startupNotice?: string;
 
   onEvent?: (evt: TuiEvent) => void;
   onConnected?: () => void;
@@ -91,6 +92,10 @@ export class EmbeddedTuiBackend implements TuiBackend {
   private unsubscribe?: () => void;
   private previousRuntimeLog?: typeof defaultRuntime.log;
   private previousRuntimeError?: typeof defaultRuntime.error;
+
+  isConnected(): boolean {
+    return Boolean(this.unsubscribe);
+  }
 
   start() {
     if (this.unsubscribe) {

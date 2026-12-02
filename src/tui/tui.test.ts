@@ -1,7 +1,11 @@
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import { describe, expect, it } from "vitest";
 import type { CoreBlowConfig } from "../config/config.js";
 import { getSlashCommands, helpText, parseCommand } from "./commands.js";
 import { EmbeddedTuiBackend } from "./embedded-backend.js";
+import { GatewayChatClient } from "./gateway-chat.js";
+import { isGatewayReachable, probeGatewayIdentity } from "./tui-backend.js";
 import {
   createBackspaceDeduper,
   isIgnorableTuiStopError,
@@ -275,6 +279,53 @@ describe("TUI shutdown safety", () => {
   });
 });
 
+describe("probeGatewayIdentity & isGatewayReachable", () => {
+  async function withMockServer(
+    handler: http.RequestListener,
+    fn: (port: number) => Promise<void>,
+  ) {
+    const server = http.createServer(handler);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+    try {
+      await fn(port);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  }
+
+  it("accepts HTTP probes bearing X-CoreBlow-Service: gateway header", async () => {
+    await withMockServer(
+      (_req, res) => {
+        res.statusCode = 200;
+        res.setHeader("X-CoreBlow-Service", "gateway");
+        res.setHeader("Content-Type", "application/json");
+        res.end(JSON.stringify({ ok: true, status: "live" }));
+      },
+      async (port) => {
+        const probe = await probeGatewayIdentity(`ws://127.0.0.1:${port}`, 800);
+        expect(probe).toEqual({ reachable: true, foreignHttpResponder: false });
+        await expect(isGatewayReachable(`ws://127.0.0.1:${port}`, 800)).resolves.toBe(true);
+      },
+    );
+  });
+
+  it("rejects non-CoreBlow HTTP 200 responders lacking ok===true && status==='live'", async () => {
+    await withMockServer(
+      (_req, res) => {
+        res.statusCode = 200;
+        res.setHeader("Content-Type", "application/json");
+        res.end(JSON.stringify({ status: "live" }));
+      },
+      async (port) => {
+        const probe = await probeGatewayIdentity(`ws://127.0.0.1:${port}`, 800);
+        expect(probe).toEqual({ reachable: false, foreignHttpResponder: true });
+        await expect(isGatewayReachable(`ws://127.0.0.1:${port}`, 800)).resolves.toBe(false);
+      },
+    );
+  });
+});
+
 describe("resolveTuiBackend", () => {
   it("returns EmbeddedTuiBackend when local is true", async () => {
     const backend = await resolveTuiBackend({ local: true });
@@ -288,8 +339,36 @@ describe("resolveTuiBackend", () => {
     expect(backend).toBe(mockBackend);
   });
 
-  it("falls back to EmbeddedTuiBackend when gateway is unavailable", async () => {
-    const backend = await resolveTuiBackend({ url: "ws://127.0.0.1:59999" });
-    expect(backend).toBeInstanceOf(EmbeddedTuiBackend);
+  it("keeps GatewayChatClient without silent fallback when explicit --url is provided", async () => {
+    const backend = await resolveTuiBackend({
+      url: "ws://127.0.0.1:59999",
+      token: "explicit-token",
+    });
+    expect(backend).toBeInstanceOf(GatewayChatClient);
+  });
+
+  it("falls back to EmbeddedTuiBackend with startupNotice when default port is held by a foreign server", async () => {
+    const server = http.createServer((_req, res) => {
+      res.statusCode = 200;
+      res.setHeader("Content-Type", "text/html");
+      res.end("<html>other service</html>");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+    const prevPort = process.env.COREBLOW_GATEWAY_PORT;
+    const prevToken = process.env.COREBLOW_GATEWAY_TOKEN;
+    process.env.COREBLOW_GATEWAY_PORT = String(port);
+    process.env.COREBLOW_GATEWAY_TOKEN = "test-token";
+    try {
+      const backend = await resolveTuiBackend({});
+      expect(backend).toBeInstanceOf(EmbeddedTuiBackend);
+      expect(backend.startupNotice).toContain("non-CoreBlow service");
+    } finally {
+      if (prevPort === undefined) delete process.env.COREBLOW_GATEWAY_PORT;
+      else process.env.COREBLOW_GATEWAY_PORT = prevPort;
+      if (prevToken === undefined) delete process.env.COREBLOW_GATEWAY_TOKEN;
+      else process.env.COREBLOW_GATEWAY_TOKEN = prevToken;
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });
