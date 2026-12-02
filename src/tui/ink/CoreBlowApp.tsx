@@ -1663,31 +1663,31 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
       )}
 
       {modal === "help" && (
-        <Box
-          flexDirection="column"
-          borderStyle="round"
-          borderColor={inkPalette.accent}
-          paddingX={2}
-          paddingY={1}
-          marginY={1}
-          width={Math.min(Math.max(terminalColumns - 4, 60), 86)}
-        >
+        <Box flexDirection="column" paddingX={1} paddingY={1} marginY={1} width="100%">
           <Text bold color={inkPalette.accent}>
             CoreBlow Slash Commands ({installedSkills.length} installed skills)
           </Text>
           <Box flexDirection="column" marginY={1}>
             {filterSlashCommands("").map((c) => (
-              <Box key={c.cmd} justifyContent="space-between">
-                <Text>
-                  <Text bold color={inkPalette.text}>
-                    {c.cmd}
+              <Box key={c.cmd} flexDirection="row">
+                <Box
+                  width={Math.min(38, Math.max(24, terminalColumns - 30))}
+                  flexShrink={0}
+                  marginRight={2}
+                >
+                  <Text>
+                    <Text bold color={inkPalette.accent}>
+                      {c.cmd}
+                    </Text>
+                    {c.argHint ? <Text color={inkPalette.dim}> {c.argHint}</Text> : null}
                   </Text>
-                  {c.argHint ? <Text color={inkPalette.dim}> {c.argHint}</Text> : null}
-                </Text>
-                <Text color={inkPalette.dim}>
-                  {c.category ? `[${SLASH_CATEGORY_LABELS[c.category]}] ` : ""}
-                  {c.desc}
-                </Text>
+                </Box>
+                <Box flexGrow={1} flexShrink={1}>
+                  <Text color={inkPalette.dim}>
+                    {c.category ? `[${SLASH_CATEGORY_LABELS[c.category]}] ` : ""}
+                    <Text color={inkPalette.text}>{c.desc}</Text>
+                  </Text>
+                </Box>
               </Box>
             ))}
           </Box>

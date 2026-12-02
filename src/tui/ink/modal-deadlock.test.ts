@@ -52,7 +52,7 @@ function createMockBackend(): TuiBackend {
 }
 
 describe("CoreBlowApp modal deadlocks & global shortcuts", () => {
-  it.each(["\x1b", "q"])("closes /help modal when pressing %j", async (keySeq) => {
+  it.each(["\x1b", "q", "\r"])("renders borderless aligned /help panel and closes on %j", async (keySeq) => {
     const { stdin, stdout, getOutput } = createMockStreams();
     const instance = render(
       React.createElement(CoreBlowApp, {
@@ -69,7 +69,17 @@ describe("CoreBlowApp modal deadlocks & global shortcuts", () => {
     );
 
     await new Promise((r) => setTimeout(r, 40));
-    expect(getOutput()).toContain("CoreBlow Slash Commands");
+    const helpOutput = getOutput();
+    expect(helpOutput).toContain("CoreBlow Slash Commands");
+    expect(helpOutput).not.toContain("╭");
+    expect(helpOutput).not.toContain("╰");
+    expect(helpOutput).toContain("/export [md|json] [path]");
+    expect(helpOutput).toContain("/btw <question>");
+    expect(helpOutput).toContain("/goal [objective|status|draft|clear]");
+    expect(helpOutput).toContain("/plan [objective]");
+    expect(helpOutput).toContain("[Session]");
+    expect(helpOutput).toContain("[CoreFlow]");
+    expect(helpOutput).not.toMatch(/\[path\]\[Session\]|<question>\[Session\]|\[clear\]\[CoreFlow\]|\[objective\]\[CoreFlow\]/);
 
     stdin.write(keySeq);
     await new Promise((r) => setTimeout(r, 40));
