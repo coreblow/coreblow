@@ -2,10 +2,23 @@ import { execSync } from "node:child_process";
 import process from "node:process";
 import chalk from "chalk";
 
-export const inkLightPalette = {
+export type InkPalette = {
+  text: string | undefined;
+  dim: string;
+  border: string;
+  accent: string;
+  accentSoft: string;
+  success: string;
+  error: string;
+  link: string;
+  userBg: string;
+  userText: string | undefined;
+};
+
+export const inkLightPalette: InkPalette = {
   text: "#1C1917",
   dim: "#57534E",
-  border: "#D6D3D1",
+  border: "#78716C",
   accent: "#EA580C",
   accentSoft: "#C2410C",
   success: "#16A34A",
@@ -13,20 +26,20 @@ export const inkLightPalette = {
   link: "#0D9488",
   userBg: "#F5F5F4",
   userText: "#1C1917",
-} as const;
+};
 
-export const inkDarkPalette = {
+export const inkDarkPalette: InkPalette = {
   text: "#F5F5F4",
-  dim: "#A8A29E",
-  border: "#3F3F46",
-  accent: "#F97316",
-  accentSoft: "#FB923C",
+  dim: "#78716C",
+  border: "#71717A",
+  accent: "#E95420",
+  accentSoft: "#EA580C",
   success: "#22C55E",
   error: "#EF4444",
   link: "#38BDF8",
   userBg: "#27272A",
   userText: "#F5F5F4",
-} as const;
+};
 
 let cachedMacOsStyle: string | null | undefined = undefined;
 
@@ -93,17 +106,51 @@ export function detectLightMode(
   return false;
 }
 
-export const isLight = detectLightMode();
-export const inkPalette = isLight ? inkLightPalette : inkDarkPalette;
+export function resolveInkPalette(
+  env: NodeJS.ProcessEnv = process.env,
+  macOsStyle?: string | null,
+): InkPalette {
+  const explicit = env.COREBLOW_THEME?.trim().toLowerCase();
+  if (explicit === "light") {
+    return inkLightPalette;
+  }
+  if (explicit === "dark") {
+    return inkDarkPalette;
+  }
 
-export const tuiChalk = {
-  accent: chalk.hex(inkPalette.accent),
-  accentSoft: chalk.hex(inkPalette.accentSoft),
-  dim: chalk.hex(inkPalette.dim),
-  text: chalk.hex(inkPalette.text),
-  error: chalk.hex(inkPalette.error),
-  success: chalk.hex(inkPalette.success),
-  link: chalk.hex(inkPalette.link),
-  border: chalk.hex(inkPalette.border),
-  bold: chalk.bold,
-};
+  // When COREBLOW_THEME is not explicitly forced, macOS AppleInterfaceStyle="Dark"
+  // can still coexist with a light terminal window if COLORFGBG is unset. Leave
+  // primary foreground text undefined to inherit the terminal's native contrast.
+  const light = detectLightMode(env, macOsStyle);
+  const base = light ? inkLightPalette : inkDarkPalette;
+  return {
+    ...base,
+    text: undefined,
+    userText: undefined,
+    dim: "#78716C",
+    border: "#71717A",
+    accent: light ? "#EA580C" : "#E95420",
+    accentSoft: light ? "#C2410C" : "#EA580C",
+    success: "#16A34A",
+    error: "#DC2626",
+    link: light ? "#0D9488" : "#0284C7",
+  };
+}
+
+export function createTuiChalk(palette: InkPalette) {
+  return {
+    accent: chalk.hex(palette.accent),
+    accentSoft: chalk.hex(palette.accentSoft),
+    dim: chalk.hex(palette.dim),
+    text: palette.text ? chalk.hex(palette.text) : (s: string) => s,
+    error: chalk.hex(palette.error),
+    success: chalk.hex(palette.success),
+    link: chalk.hex(palette.link),
+    border: chalk.hex(palette.border),
+    bold: chalk.bold,
+  };
+}
+
+export const isLight = detectLightMode();
+export const inkPalette: InkPalette = resolveInkPalette();
+export const tuiChalk = createTuiChalk(inkPalette);
