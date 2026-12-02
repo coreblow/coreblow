@@ -433,4 +433,51 @@ describe("GatewayChatClient", () => {
 
     await expect(client.waitForReady(30)).rejects.toThrow(/timed out after 30ms/i);
   });
+
+  it("listModels waits for ready and resolves models once hello-ok completes", async () => {
+    const client = new GatewayChatClient({
+      url: "ws://127.0.0.1:18789",
+      token: "test-token",
+    });
+    const internal = client as unknown as {
+      client: {
+        request: (method: string) => Promise<{ models?: unknown[] }>;
+        opts: { onHelloOk?: (hello: unknown) => void };
+      };
+    };
+    const requestCalls: string[] = [];
+    internal.client.request = async (method: string) => {
+      requestCalls.push(method);
+      return {
+        models: [{ id: "anthropic/claude-opus-4-6", name: "Claude Opus 4.6", provider: "anthropic" }],
+      };
+    };
+
+    const pending = client.listModels();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(requestCalls).toEqual([]);
+
+    internal.client.opts.onHelloOk?.({ protocol: 1 });
+    await expect(pending).resolves.toEqual([
+      { id: "anthropic/claude-opus-4-6", name: "Claude Opus 4.6", provider: "anthropic" },
+    ]);
+    expect(requestCalls).toEqual(["models.list"]);
+  });
+
+  it("listModels returns [] instead of throwing when gateway is not connected", async () => {
+    const client = new GatewayChatClient({
+      url: "ws://127.0.0.1:18789",
+      token: "test-token",
+    });
+    const internal = client as unknown as {
+      waitForReady: () => Promise<void>;
+      client: { request: (method: string) => Promise<unknown> };
+    };
+    internal.waitForReady = async () => {};
+    internal.client.request = async () => {
+      throw new Error("gateway not connected");
+    };
+
+    await expect(client.listModels()).resolves.toEqual([]);
+  });
 });

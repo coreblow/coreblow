@@ -266,13 +266,34 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
     }
   }, [opts.session, resumeSessionRecord]);
 
-  // Load models from backend
+  // Load models from backend safely on mount and refresh once Gateway handshake completes
   useEffect(() => {
-    void backend.listModels().then((res) => {
-      if (Array.isArray(res) && res.length > 0) {
-        setModelsList(res);
+    let cancelled = false;
+    const loadModels = () => {
+      void backend
+        .listModels()
+        .then((res) => {
+          if (!cancelled && Array.isArray(res) && res.length > 0) {
+            setModelsList(res);
+          }
+        })
+        .catch(() => {});
+    };
+
+    loadModels();
+
+    const prevOnConnected = backend.onConnected;
+    backend.onConnected = () => {
+      prevOnConnected?.();
+      if (!cancelled) {
+        loadModels();
       }
-    });
+    };
+
+    return () => {
+      cancelled = true;
+      backend.onConnected = prevOnConnected;
+    };
   }, [backend]);
 
   // Subscribe to backend events
@@ -340,7 +361,7 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
 
   const abortActiveTurn = useCallback(() => {
     if (activeRunId) {
-      void backend.abortChat({ sessionKey: sessionKeyRef.current, runId: activeRunId });
+      void backend.abortChat({ sessionKey: sessionKeyRef.current, runId: activeRunId }).catch(() => {});
       setActiveRunId(null);
       setIsBusy(false);
       setMessages((prev) => [

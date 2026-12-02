@@ -216,4 +216,65 @@ describe("CoreBlowApp modal deadlocks & global shortcuts", () => {
     expect(getOutput()).not.toContain("Ctrl+C to interrupt");
     instance.unmount();
   });
+
+  it("handles rejecting listModels and abortChat without unhandled rejections and refreshes on connect", async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+
+    try {
+      const { stdin, stdout } = createMockStreams();
+      const backend = createMockBackend();
+      let listAttempt = 0;
+      backend.listModels = vi.fn(async () => {
+        listAttempt += 1;
+        if (listAttempt === 1) {
+          throw new Error("gateway not connected");
+        }
+        return [{ id: "openai/gpt-5.4", name: "GPT-5.4", provider: "openai" }];
+      });
+      backend.abortChat = vi.fn(async () => {
+        throw new Error("gateway not connected");
+      });
+
+      const instance = render(
+        React.createElement(CoreBlowApp, {
+          backend,
+          opts: {},
+        }),
+        {
+          stdin: stdin as unknown as NodeJS.ReadStream,
+          stdout: stdout as unknown as NodeJS.WriteStream,
+          patchConsole: false,
+          debug: true,
+          exitOnCtrlC: false,
+        },
+      );
+
+      await new Promise((r) => setTimeout(r, 40));
+      expect(backend.listModels).toHaveBeenCalledTimes(1);
+
+      // Trigger Gateway hello-ok connect callback -> should safely reload models
+      backend.onConnected?.();
+      await new Promise((r) => setTimeout(r, 40));
+      expect(backend.listModels).toHaveBeenCalledTimes(2);
+
+      // Submit prompt to set activeRunId, then abort via Esc while abortChat rejects
+      stdin.write("test abort");
+      await new Promise((r) => setTimeout(r, 20));
+      stdin.write("\r");
+      await new Promise((r) => setTimeout(r, 40));
+      stdin.write("\x1b");
+      await new Promise((r) => setTimeout(r, 40));
+
+      expect(backend.abortChat).toHaveBeenCalledTimes(1);
+      expect(unhandled).toEqual([]);
+      instance.unmount();
+      expect(backend.onConnected).toBeUndefined();
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
 });
