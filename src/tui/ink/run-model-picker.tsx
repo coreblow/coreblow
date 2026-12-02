@@ -27,6 +27,15 @@ export async function runInteractiveModelPicker(params: {
       }
       settled = true;
       instance.unmount();
+      // Ink calls stdin.unref() during unmount; re-ref when handing off to
+      // subsequent prompts (e.g. onboard) or TUI so Node does not exit mid-prompt.
+      if (
+        outcome.action !== "cancelled" &&
+        process.stdin.isTTY &&
+        typeof process.stdin.ref === "function"
+      ) {
+        process.stdin.ref();
+      }
       resolve(outcome);
     };
 

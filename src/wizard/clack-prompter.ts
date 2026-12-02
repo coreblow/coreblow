@@ -27,6 +27,18 @@ function guardCancel<T>(value: T | symbol): T {
   return value;
 }
 
+function ensureInteractiveStdinRef(): void {
+  // Prior Ink sessions (e.g. model picker) call stdin.unref() on unmount.
+  if (process.stdin.isTTY && typeof process.stdin.ref === "function") {
+    process.stdin.ref();
+  }
+}
+
+async function runPrompt<T>(promptFn: () => Promise<T | symbol>): Promise<T> {
+  ensureInteractiveStdinRef();
+  return guardCancel(await promptFn());
+}
+
 function normalizeSearchTokens(search: string): string[] {
   return search
     .toLowerCase()
@@ -63,8 +75,8 @@ export function createClackPrompter(): WizardPrompter {
       emitNote(message, title);
     },
     select: async (params) =>
-      guardCancel(
-        await select({
+      runPrompt(() =>
+        select({
           message: stylePromptMessage(params.message),
           options: params.options.map((opt) => {
             const base = { value: opt.value, label: opt.label };
@@ -80,8 +92,8 @@ export function createClackPrompter(): WizardPrompter {
       }) as Option<(typeof params.options)[number]["value"]>[];
 
       if (params.searchable) {
-        return guardCancel(
-          await autocompleteMultiselect({
+        return runPrompt(() =>
+          autocompleteMultiselect({
             message: stylePromptMessage(params.message),
             options,
             initialValues: params.initialValues,
@@ -90,8 +102,8 @@ export function createClackPrompter(): WizardPrompter {
         );
       }
 
-      return guardCancel(
-        await multiselect({
+      return runPrompt(() =>
+        multiselect({
           message: stylePromptMessage(params.message),
           options,
           initialValues: params.initialValues,
@@ -100,8 +112,8 @@ export function createClackPrompter(): WizardPrompter {
     },
     text: async (params) => {
       const validate = params.validate;
-      return guardCancel(
-        await text({
+      return runPrompt(() =>
+        text({
           message: stylePromptMessage(params.message),
           initialValue: params.initialValue,
           placeholder: params.placeholder,
@@ -110,8 +122,8 @@ export function createClackPrompter(): WizardPrompter {
       );
     },
     confirm: async (params) =>
-      guardCancel(
-        await confirm({
+      runPrompt(() =>
+        confirm({
           message: stylePromptMessage(params.message),
           initialValue: params.initialValue,
         }),

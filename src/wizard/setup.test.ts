@@ -693,4 +693,17 @@ describe("runSetupWizard", () => {
       ),
     ).toBe(true);
   });
+
+  it("prints cancellation outro before throwing when risk acknowledgement is declined", async () => {
+    const confirm = vi.fn(async () => false) as unknown as WizardPrompter["confirm"];
+    const prompter = buildWizardPrompter({ confirm });
+    const runtime = createRuntime({ throwsOnExit: true });
+
+    await expect(runSetupWizard({}, runtime, prompter)).rejects.toThrow("risk not accepted");
+
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(prompter.outro).toHaveBeenCalledWith(
+      "Setup cancelled (risk acknowledgement not accepted).",
+    );
+  });
 });
