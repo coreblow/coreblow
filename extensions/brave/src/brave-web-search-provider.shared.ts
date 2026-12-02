@@ -238,7 +238,7 @@ export function createBraveWebSearchProviderBase(): Omit<
     envVars: ["BRAVE_API_KEY"],
     placeholder: "BSA...",
     signupUrl: "https://brave.com/search/api/",
-    docsUrl: "https://docs.coreblow.ai/brave-search",
+    docsUrl: "https://docs.coreblow.com/integrations/providers/search-providers",
     autoDetectOrder: 10,
     credentialPath: BRAVE_CREDENTIAL_PATH,
     inactiveSecretPaths: [BRAVE_CREDENTIAL_PATH],

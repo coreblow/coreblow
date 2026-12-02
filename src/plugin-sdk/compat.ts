@@ -9,11 +9,11 @@ const shouldWarnCompatImport =
 
 if (shouldWarnCompatImport) {
   process.emitWarning(
-    "coreblow/plugin-sdk/compat is deprecated for new plugins. Migrate to focused coreblow/plugin-sdk/<subpath> imports. See https://docs.coreblow.com/plugins/sdk-migration",
+    "coreblow/plugin-sdk/compat is deprecated for new plugins. Migrate to focused coreblow/plugin-sdk/<subpath> imports. See https://docs.coreblow.com/guides/migrations/plugins-and-sdk",
     {
       code: "COREBLOW_PLUGIN_SDK_COMPAT_DEPRECATED",
       detail:
-        "Bundled plugins must use scoped plugin-sdk subpaths. External plugins may keep compat temporarily while migrating. Migration guide: https://docs.coreblow.com/plugins/sdk-migration",
+        "Bundled plugins must use scoped plugin-sdk subpaths. External plugins may keep compat temporarily while migrating. Migration guide: https://docs.coreblow.com/guides/migrations/plugins-and-sdk",
     },
   );
 }

@@ -104,8 +104,8 @@ async function runGatewayHealthCheck(params: {
     note(
       [
         "Docs:",
-        "https://docs.coreblow.com/gateway/health",
-        "https://docs.coreblow.com/gateway/troubleshooting",
+        "https://docs.coreblow.com/guides/observability/monitoring-and-health",
+        "https://docs.coreblow.com/getting-started/troubleshooting",
       ].join("\n"),
       "Health check help",
     );
@@ -185,7 +185,7 @@ async function promptWebToolsConfig(
         [
           "No web search providers are currently available under this plugin policy.",
           "Enable plugins or remove deny rules, then rerun configure.",
-          "Docs: https://docs.coreblow.com/tools/web",
+          "Docs: https://docs.coreblow.com/user-guide/tools/browser-and-web-search",
         ].join("\n"),
         "Web search",
       );
@@ -247,7 +247,7 @@ export async function runConfigureWizard(
           [
             ...snapshot.issues.map((iss) => `- ${iss.path}: ${iss.message}`),
             "",
-            "Docs: https://docs.coreblow.com/gateway/configuration",
+            "Docs: https://docs.coreblow.com/user-guide/configuration",
           ].join("\n"),
           "Config issues",
         );
@@ -604,7 +604,7 @@ export async function runConfigureWizard(
         `Web UI: ${links.httpUrl}`,
         `Gateway WS: ${links.wsUrl}`,
         gatewayStatusLine,
-        "Docs: https://docs.coreblow.com/web/control-ui",
+        "Docs: https://docs.coreblow.com/user-guide/web-control-ui",
       ].join("\n"),
       "Control UI",
     );

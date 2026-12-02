@@ -335,7 +335,7 @@ export async function agentsAddCommand(
         await prompter.note(
           [
             "Routing unchanged. Add bindings when you're ready.",
-            "Docs: https://docs.coreblow.com/concepts/multi-agent",
+            "Docs: https://docs.coreblow.com/user-guide/coreflow-microkernel",
           ].join("\n"),
           "Routing",
         );

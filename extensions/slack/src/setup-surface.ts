@@ -80,7 +80,7 @@ async function promptSlackAllowFrom(params: {
       "- U12345678",
       "- @alice",
       "Multiple entries: comma-separated.",
-      `Docs: ${formatDocsLink("/slack", "slack")}`,
+      `Docs: ${formatDocsLink("/integrations/channels/slack", "slack")}`,
     ],
     message: "Slack allowFrom (usernames or ids)",
     placeholder: "@alice, U12345678",

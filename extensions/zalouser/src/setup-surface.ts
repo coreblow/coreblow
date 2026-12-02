@@ -120,7 +120,7 @@ async function noteZalouserHelp(
       "",
       "This plugin uses zca-js directly (no external CLI dependency).",
       "",
-      `Docs: ${formatDocsLink("/channels/zalouser", "zalouser")}`,
+      `Docs: ${formatDocsLink("/integrations/channels/zalo", "zalouser")}`,
     ].join("\n"),
     "Zalo Personal Setup",
   );

@@ -354,8 +354,8 @@ export function buildStatusFooterLines(params: {
   gatewayReachable: boolean;
 }) {
   return [
-    "FAQ: https://docs.coreblow.com/faq",
-    "Troubleshooting: https://docs.coreblow.com/troubleshooting",
+    "FAQ: https://docs.coreblow.com/getting-started/faq",
+    "Troubleshooting: https://docs.coreblow.com/getting-started/troubleshooting",
     ...(params.updateHint ? ["", params.warn(params.updateHint)] : []),
     "Next steps:",
     `  Need to share?      ${params.formatCliCommand("coreblow status --all")}`,

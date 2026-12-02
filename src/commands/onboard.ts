@@ -65,7 +65,7 @@ export async function setupWizardCommand(
     runtime.error(
       [
         "Non-interactive setup requires explicit risk acknowledgement.",
-        "Read: https://docs.coreblow.com/security",
+        "Read: https://docs.coreblow.com/guides/security",
         `Re-run with: ${formatCliCommand("coreblow onboard --non-interactive --accept-risk ...")}`,
       ].join("\n"),
     );
@@ -88,7 +88,7 @@ export async function setupWizardCommand(
         "Windows detected - CoreBlow runs great on WSL2!",
         "Native Windows might be trickier.",
         "Quick setup: wsl --install (one command, one reboot)",
-        "Guide: https://docs.coreblow.com/windows",
+        "Guide: https://docs.coreblow.com/getting-started/install/windows",
       ].join("\n"),
     );
   }

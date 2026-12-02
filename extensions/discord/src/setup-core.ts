@@ -31,7 +31,7 @@ export const DISCORD_TOKEN_HELP_LINES = [
   "2) Bot -> Add Bot -> Reset Token -> copy token",
   "3) OAuth2 -> URL Generator -> scope 'bot' -> invite to your server",
   "Tip: enable Message Content Intent if you need message text. (Bot -> Privileged Gateway Intents -> Message Content Intent)",
-  `Docs: ${formatDocsLink("/discord", "discord")}`,
+  `Docs: ${formatDocsLink("/integrations/channels/discord", "discord")}`,
 ];
 
 export function setDiscordGuildChannelAllowlist(
@@ -183,7 +183,7 @@ export function createDiscordSetupWizardBase(handlers: {
         "- @alice",
         "- alice#1234",
         "Multiple entries: comma-separated.",
-        `Docs: ${formatDocsLink("/discord", "discord")}`,
+        `Docs: ${formatDocsLink("/integrations/channels/discord", "discord")}`,
       ],
       message: "Discord allowFrom (usernames or ids)",
       placeholder: "@alice, 123456789012345678",

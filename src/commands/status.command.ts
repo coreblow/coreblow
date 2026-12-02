@@ -807,8 +807,8 @@ export async function statusCommand(
   }
 
   runtime.log("");
-  runtime.log(t("status.faq", { url: "https://docs.coreblow.com/faq" }));
-  runtime.log(t("status.troubleshooting", { url: "https://docs.coreblow.com/troubleshooting" }));
+  runtime.log(t("status.faq", { url: "https://docs.coreblow.com/getting-started/faq" }));
+  runtime.log(t("status.troubleshooting", { url: "https://docs.coreblow.com/getting-started/troubleshooting" }));
   runtime.log("");
   const updateHint = formatUpdateAvailableHint(update);
   if (updateHint) {

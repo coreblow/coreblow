@@ -66,7 +66,7 @@ ARG COREBLOW_DOCKER_APT_UPGRADE
 # OCI metadata labels
 LABEL org.opencontainers.image.source="https://github.com/coreblow/coreblow" \
       org.opencontainers.image.url="https://coreblow.com" \
-      org.opencontainers.image.documentation="https://docs.coreblow.com/install/docker" \
+      org.opencontainers.image.documentation="https://docs.coreblow.com/getting-started/install/docker" \
       org.opencontainers.image.licenses="MIT" \
       org.opencontainers.image.title="CoreBlow" \
       org.opencontainers.image.description="CoreBlow AI Gateway — multi-channel agent orchestration runtime"

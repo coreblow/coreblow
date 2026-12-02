@@ -195,7 +195,7 @@ export async function noteChannelPrimer(
       "Multi-user DMs: run: " +
         formatCliCommand('coreblow config set session.dmScope "per-channel-peer"') +
         ' (or "per-account-channel-peer" for multi-account channels) to isolate sessions.',
-      `Docs: ${formatDocsLink("/channels/pairing", "channels/pairing")}`,
+      `Docs: ${formatDocsLink("/integrations/channels/security-and-pairing", "integrations/channels/security-and-pairing")}`,
       "",
       ...channelLines,
     ].join("\n"),

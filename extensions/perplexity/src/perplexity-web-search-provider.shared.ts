@@ -123,7 +123,7 @@ export function createPerplexityWebSearchProviderBase(): Omit<
     envVars: ["PERPLEXITY_API_KEY", "OPENROUTER_API_KEY"],
     placeholder: "pplx-...",
     signupUrl: "https://www.perplexity.ai/settings/api",
-    docsUrl: "https://docs.coreblow.ai/perplexity",
+    docsUrl: "https://docs.coreblow.com/integrations/providers/search-providers",
     autoDetectOrder: 50,
     credentialPath: PERPLEXITY_CREDENTIAL_PATH,
     inactiveSecretPaths: [PERPLEXITY_CREDENTIAL_PATH],

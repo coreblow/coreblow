@@ -428,7 +428,7 @@ function createPerplexityToolDefinition(
           error: "missing_perplexity_api_key",
           message:
             "web_search (perplexity) needs an API key. Set PERPLEXITY_API_KEY or OPENROUTER_API_KEY in the Gateway environment, or configure tools.web.search.perplexity.apiKey.",
-          docs: "https://docs.coreblow.ai/tools/web",
+          docs: "https://docs.coreblow.com/user-guide/tools/browser-and-web-search",
         };
       }
 
@@ -444,7 +444,7 @@ function createPerplexityToolDefinition(
         return {
           error: "invalid_freshness",
           message: "freshness must be day, week, month, or year.",
-          docs: "https://docs.coreblow.ai/tools/web",
+          docs: "https://docs.coreblow.com/user-guide/tools/browser-and-web-search",
         };
       }
 
@@ -463,7 +463,7 @@ function createPerplexityToolDefinition(
             error: "unsupported_country",
             message:
               "country filtering is only supported by the native Perplexity Search API path. Remove Perplexity baseUrl/model overrides or use a direct PERPLEXITY_API_KEY to enable it.",
-            docs: "https://docs.coreblow.ai/tools/web",
+            docs: "https://docs.coreblow.com/user-guide/tools/browser-and-web-search",
           };
         }
         if (language) {
@@ -471,7 +471,7 @@ function createPerplexityToolDefinition(
             error: "unsupported_language",
             message:
               "language filtering is only supported by the native Perplexity Search API path. Remove Perplexity baseUrl/model overrides or use a direct PERPLEXITY_API_KEY to enable it.",
-            docs: "https://docs.coreblow.ai/tools/web",
+            docs: "https://docs.coreblow.com/user-guide/tools/browser-and-web-search",
           };
         }
         if (rawDateAfter || rawDateBefore) {
@@ -479,7 +479,7 @@ function createPerplexityToolDefinition(
             error: "unsupported_date_filter",
             message:
               "date_after/date_before are only supported by the native Perplexity Search API path. Remove Perplexity baseUrl/model overrides or use a direct PERPLEXITY_API_KEY to enable them.",
-            docs: "https://docs.coreblow.ai/tools/web",
+            docs: "https://docs.coreblow.com/user-guide/tools/browser-and-web-search",
           };
         }
         if (domainFilter?.length) {
@@ -487,7 +487,7 @@ function createPerplexityToolDefinition(
             error: "unsupported_domain_filter",
             message:
               "domain_filter is only supported by the native Perplexity Search API path. Remove Perplexity baseUrl/model overrides or use a direct PERPLEXITY_API_KEY to enable it.",
-            docs: "https://docs.coreblow.ai/tools/web",
+            docs: "https://docs.coreblow.com/user-guide/tools/browser-and-web-search",
           };
         }
         if (maxTokens !== undefined || maxTokensPerPage !== undefined) {
@@ -495,7 +495,7 @@ function createPerplexityToolDefinition(
             error: "unsupported_content_budget",
             message:
               "max_tokens and max_tokens_per_page are only supported by the native Perplexity Search API path. Remove Perplexity baseUrl/model overrides or use a direct PERPLEXITY_API_KEY to enable them.",
-            docs: "https://docs.coreblow.ai/tools/web",
+            docs: "https://docs.coreblow.com/user-guide/tools/browser-and-web-search",
           };
         }
       }
@@ -504,7 +504,7 @@ function createPerplexityToolDefinition(
         return {
           error: "invalid_language",
           message: "language must be a 2-letter ISO 639-1 code like 'en', 'de', or 'fr'.",
-          docs: "https://docs.coreblow.ai/tools/web",
+          docs: "https://docs.coreblow.com/user-guide/tools/browser-and-web-search",
         };
       }
       if (rawFreshness && (rawDateAfter || rawDateBefore)) {
@@ -512,7 +512,7 @@ function createPerplexityToolDefinition(
           error: "conflicting_time_filters",
           message:
             "freshness and date_after/date_before cannot be used together. Use either freshness (day/week/month/year) or a date range (date_after/date_before), not both.",
-          docs: "https://docs.coreblow.ai/tools/web",
+          docs: "https://docs.coreblow.com/user-guide/tools/browser-and-web-search",
         };
       }
       const dateAfter = rawDateAfter ? normalizeToIsoDate(rawDateAfter) : undefined;
@@ -521,21 +521,21 @@ function createPerplexityToolDefinition(
         return {
           error: "invalid_date",
           message: "date_after must be YYYY-MM-DD format.",
-          docs: "https://docs.coreblow.ai/tools/web",
+          docs: "https://docs.coreblow.com/user-guide/tools/browser-and-web-search",
         };
       }
       if (rawDateBefore && !dateBefore) {
         return {
           error: "invalid_date",
           message: "date_before must be YYYY-MM-DD format.",
-          docs: "https://docs.coreblow.ai/tools/web",
+          docs: "https://docs.coreblow.com/user-guide/tools/browser-and-web-search",
         };
       }
       if (dateAfter && dateBefore && dateAfter > dateBefore) {
         return {
           error: "invalid_date_range",
           message: "date_after must be before date_before.",
-          docs: "https://docs.coreblow.ai/tools/web",
+          docs: "https://docs.coreblow.com/user-guide/tools/browser-and-web-search",
         };
       }
       if (domainFilter?.length) {
@@ -546,14 +546,14 @@ function createPerplexityToolDefinition(
             error: "invalid_domain_filter",
             message:
               "domain_filter cannot mix allowlist and denylist entries. Use either all positive entries (allowlist) or all entries prefixed with '-' (denylist).",
-            docs: "https://docs.coreblow.ai/tools/web",
+            docs: "https://docs.coreblow.com/user-guide/tools/browser-and-web-search",
           };
         }
         if (domainFilter.length > 20) {
           return {
             error: "invalid_domain_filter",
             message: "domain_filter supports a maximum of 20 domains.",
-            docs: "https://docs.coreblow.ai/tools/web",
+            docs: "https://docs.coreblow.com/user-guide/tools/browser-and-web-search",
           };
         }
       }
@@ -659,7 +659,7 @@ export function createPerplexityWebSearchProvider(): WebSearchProviderPlugin {
     envVars: ["PERPLEXITY_API_KEY", "OPENROUTER_API_KEY"],
     placeholder: "pplx-...",
     signupUrl: "https://www.perplexity.ai/settings/api",
-    docsUrl: "https://docs.coreblow.ai/perplexity",
+    docsUrl: "https://docs.coreblow.com/integrations/providers/search-providers",
     autoDetectOrder: 50,
     credentialPath: "plugins.entries.perplexity.config.webSearch.apiKey",
     inactiveSecretPaths: ["plugins.entries.perplexity.config.webSearch.apiKey"],

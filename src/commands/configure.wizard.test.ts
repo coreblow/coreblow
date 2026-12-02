@@ -339,7 +339,7 @@ describe("runConfigureWizard", () => {
         envVars: [],
         placeholder: "(no key needed)",
         signupUrl: "https://duckduckgo.com/",
-        docsUrl: "https://docs.coreblow.com/tools/web",
+        docsUrl: "https://docs.coreblow.com/user-guide/tools/browser-and-web-search",
         credentialPath: "",
       }),
     ]);

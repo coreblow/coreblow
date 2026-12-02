@@ -28,7 +28,7 @@ type SandboxExplainOptions = {
   json: boolean;
 };
 
-const SANDBOX_DOCS_URL = "https://docs.coreblow.com/sandbox";
+const SANDBOX_DOCS_URL = "https://docs.coreblow.com/guides/security/sandboxing";
 
 function normalizeExplainSessionKey(params: {
   cfg: CoreBlowConfig;
@@ -331,7 +331,7 @@ export async function sandboxExplainCommand(
     lines.push(`  - ${key}`);
   }
   lines.push("");
-  lines.push(`${key("Docs:")} ${formatDocsLink("/sandbox", "docs.coreblow.com/sandbox")}`);
+  lines.push(`${key("Docs:")} ${formatDocsLink("/guides/security/sandboxing", "docs.coreblow.com/guides/security/sandboxing")}`);
 
   runtime.log(`${lines.join("\n")}\n`);
 }

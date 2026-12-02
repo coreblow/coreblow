@@ -179,5 +179,5 @@ export async function channelsListCommand(
   }
 
   runtime.log("");
-  runtime.log(`Docs: ${formatDocsLink("/gateway/configuration", "gateway/configuration")}`);
+  runtime.log(`Docs: ${formatDocsLink("/user-guide/configuration", "user-guide/configuration")}`);
 }

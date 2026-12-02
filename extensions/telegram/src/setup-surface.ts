@@ -72,7 +72,7 @@ function buildTelegramDmAccessWarningLines(accountId: string): string[] {
     "For private use, configure an allowlist with your Telegram user id:",
     "  " + formatCliCommand(`coreblow config set ${configBase}.dmPolicy "allowlist"`),
     "  " + formatCliCommand(`coreblow config set ${configBase}.allowFrom '["YOUR_USER_ID"]'`),
-    `Docs: ${formatDocsLink("/channels/pairing", "channels/pairing")}`,
+    `Docs: ${formatDocsLink("/integrations/channels/security-and-pairing", "integrations/channels/security-and-pairing")}`,
   ];
 }
 

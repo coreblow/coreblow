@@ -29,7 +29,7 @@ export function createFirecrawlWebSearchProvider(): FirecrawlWebSearchContractPr
     envVars: ["FIRECRAWL_API_KEY"],
     placeholder: "fc-...",
     signupUrl: "https://www.firecrawl.dev/",
-    docsUrl: "https://docs.coreblow.ai/tools/firecrawl",
+    docsUrl: "https://docs.coreblow.com/user-guide/tools/firecrawl",
     autoDetectOrder: 60,
     credentialPath: FIRECRAWL_WEB_SEARCH_CREDENTIAL_PATH,
     inactiveSecretPaths: [FIRECRAWL_WEB_SEARCH_CREDENTIAL_PATH],

@@ -121,7 +121,7 @@ async function noteFeishuCredentialHelp(
       "4) Enable required permissions: im:message, im:chat, contact:user.base:readonly",
       "5) Publish the app or add it to a test group",
       "Tip: you can also set FEISHU_APP_ID / FEISHU_APP_SECRET env vars.",
-      `Docs: ${formatDocsLink("/channels/feishu", "feishu")}`,
+      `Docs: ${formatDocsLink("/integrations/channels/feishu", "feishu")}`,
     ].join("\n"),
     "Feishu credentials",
   );

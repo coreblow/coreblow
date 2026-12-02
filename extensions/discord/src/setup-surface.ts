@@ -67,7 +67,7 @@ async function promptDiscordAllowFrom(params: {
       "- @alice",
       "- alice#1234",
       "Multiple entries: comma-separated.",
-      `Docs: ${formatDocsLink("/discord", "discord")}`,
+      `Docs: ${formatDocsLink("/integrations/channels/discord", "discord")}`,
     ],
     message: "Discord allowFrom (usernames or ids)",
     placeholder: "@alice, 123456789012345678",

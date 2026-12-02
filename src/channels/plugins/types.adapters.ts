@@ -386,7 +386,7 @@ export type ChannelGatewayContext<ResolvedAccount = unknown> = {
    * - External plugins should check for undefined before using
    *
    * @since Plugin SDK 2026.2.19
-   * @see {@link https://docs.coreblow.com/plugins/developing-plugins | Plugin SDK documentation}
+   * @see {@link https://docs.coreblow.com/developer-guide/plugins/overview | Plugin SDK documentation}
    */
   channelRuntime?: PluginRuntime["channel"];
 };

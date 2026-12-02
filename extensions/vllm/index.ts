@@ -89,7 +89,7 @@ export default definePluginEntry({
       buildUnknownModelHint: () =>
         "vLLM requires authentication to be registered as a provider. " +
         'Set VLLM_API_KEY (any value works) or run "coreblow configure". ' +
-        "See: https://docs.coreblow.ai/providers/vllm",
+        "See: https://docs.coreblow.com/integrations/providers/vllm",
       wrapStreamFn: wrapVllmProviderStream,
     });
   },

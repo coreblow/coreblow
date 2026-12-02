@@ -1,7 +1,7 @@
 import { resolveIsNixMode } from "./paths.js";
 
 export const NIX_COREBLOW_AGENT_FIRST_URL = "https://github.com/coreblow/nix-coreblow#quick-start";
-export const COREBLOW_NIX_OVERVIEW_URL = "https://docs.coreblow.com/install/nix";
+export const COREBLOW_NIX_OVERVIEW_URL = "https://docs.coreblow.com/getting-started/install/nixos";
 export const NIX_OPENCLAW_AGENT_FIRST_URL = NIX_COREBLOW_AGENT_FIRST_URL;
 export const OPENCLAW_NIX_OVERVIEW_URL = COREBLOW_NIX_OVERVIEW_URL;
 

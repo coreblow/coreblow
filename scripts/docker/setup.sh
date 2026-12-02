@@ -561,7 +561,7 @@ echo "Telegram (bot token):"
 echo "  ${COMPOSE_HINT} run --rm coreblow-cli channels add --channel telegram --token <token>"
 echo "Discord (bot token):"
 echo "  ${COMPOSE_HINT} run --rm coreblow-cli channels add --channel discord --token <token>"
-echo "Docs: https://docs.coreblow.com/channels"
+echo "Docs: https://docs.coreblow.com/integrations/channels"
 
 # ─── Phase 5: Start Gateway ───────────────────────────────────────────
 
@@ -632,7 +632,7 @@ if [[ -n "$SANDBOX_ENABLED" ]]; then
   sandbox_config_ok=true
 
   echo "Sandbox enabled: mode=non-main, scope=agent, workspaceAccess=none"
-  echo "Docs: https://docs.coreblow.com/gateway/sandboxing"
+  echo "Docs: https://docs.coreblow.com/guides/security/sandboxing"
   # Restart gateway with sandbox compose overlay to pick up socket mount + config.
   docker compose "${COMPOSE_ARGS[@]}" up -d coreblow-gateway
 else

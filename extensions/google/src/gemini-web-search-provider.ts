@@ -194,7 +194,7 @@ function createGeminiToolDefinition(
           error: "missing_gemini_api_key",
           message:
             "web_search (gemini) needs an API key. Set GEMINI_API_KEY in the Gateway environment, or configure tools.web.search.gemini.apiKey.",
-          docs: "https://docs.coreblow.ai/tools/web",
+          docs: "https://docs.coreblow.com/user-guide/tools/browser-and-web-search",
         };
       }
 
@@ -252,7 +252,7 @@ export function createGeminiWebSearchProvider(): WebSearchProviderPlugin {
     envVars: ["GEMINI_API_KEY"],
     placeholder: "AIza...",
     signupUrl: "https://aistudio.google.com/apikey",
-    docsUrl: "https://docs.coreblow.ai/tools/web",
+    docsUrl: "https://docs.coreblow.com/user-guide/tools/browser-and-web-search",
     autoDetectOrder: 20,
     credentialPath: "plugins.entries.google.config.webSearch.apiKey",
     inactiveSecretPaths: ["plugins.entries.google.config.webSearch.apiKey"],

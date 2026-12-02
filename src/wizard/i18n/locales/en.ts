@@ -94,7 +94,7 @@ export const en = {
       websocketUrl: "Gateway WebSocket URL",
     },
     gatewayTailscale: {
-      docsNote: "Docs:\nhttps://docs.coreblow.com/gateway/tailscale\nhttps://docs.coreblow.com/web",
+      docsNote: "Docs:\nhttps://docs.coreblow.com/user-guide/gateway/network-and-tls\nhttps://docs.coreblow.com/user-guide/web-control-ui",
       funnel: "Funnel",
       funnelHint: "Public HTTPS via Tailscale Funnel (internet)",
       missingBinNote:
@@ -312,7 +312,7 @@ export const en = {
       containerBrewManual:
         "Use a custom image with Homebrew preinstalled or install those dependencies manually.",
       containerInstallsTitle: "Container skill installs",
-      docsLine: "Docs: https://docs.coreblow.com/skills",
+      docsLine: "Docs: https://docs.coreblow.com/user-guide/tools-and-skills",
       enterEnv: "Enter {env}",
       homebrewCommand: "Show Homebrew install command?",
       homebrewInstallTitle: "Homebrew install",
@@ -909,7 +909,7 @@ export const en = {
       codexNativeSearchOnly: "Used only for Codex-capable models.",
       codexNativeSearchTitle: "Codex native search",
       controlUiTitle: "Control UI",
-      controlUiDocs: "Docs: https://docs.coreblow.com/web/control-ui",
+      controlUiDocs: "Docs: https://docs.coreblow.com/user-guide/web-control-ui",
       dashboardCopyPaste: "Copy/paste this URL in a browser on this machine to control CoreBlow.",
       dashboardLinkWithToken: "Dashboard link (with token): {url}",
       dashboardOpened: "Opened in your browser. Keep that tab to control CoreBlow.",
@@ -972,7 +972,7 @@ export const en = {
       rerunInstallDaemon: "Or rerun with: {command}",
       restart: "Restart",
       securityReminder:
-        "Running agents on your computer is risky — harden your setup: https://docs.coreblow.com/security",
+        "Running agents on your computer is risky — harden your setup: https://docs.coreblow.com/guides/security",
       secretRefAuthFailed: "Could not resolve {field} SecretRef for setup auth.",
       skipHealthNextTime: "Or skip this probe next time: {command}",
       skipControlUi: "Skipping Control UI/TUI prompts.",
@@ -984,7 +984,7 @@ export const en = {
       systemdUnavailable:
         "Systemd user services are unavailable. Skipping lingering checks and service install.",
       terminalHatch: "Hatch in Terminal (recommended)",
-      webDocs: "Docs: https://docs.coreblow.com/tools/web",
+      webDocs: "Docs: https://docs.coreblow.com/user-guide/tools/browser-and-web-search",
       webSearchAutoDetected: "Web search is available via {provider} (auto-detected).",
       webSearchDisabled: "Web search ({provider}) is configured but disabled.",
       webSearchEnabled:
@@ -1008,7 +1008,7 @@ export const en = {
       whatNow: 'What now: https://coreblow.ai/showcase ("What People Are Building").',
       whatNowTitle: "What now",
       workspaceBackupTitle: "Workspace backup",
-      workspaceDocs: "Docs: https://docs.coreblow.com/concepts/agent-workspace",
+      workspaceDocs: "Docs: https://docs.coreblow.com/user-guide/agent-workspaces",
       workspaceReady: "Your workspace is ready.",
     },
     gatewayNotes: {

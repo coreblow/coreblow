@@ -336,5 +336,5 @@ export function printDaemonStatus(status: DaemonStatus, opts: { json: boolean })
   }
 
   defaultRuntime.log(`${label("Troubles:")} run ${formatCliCommand("coreblow status")}`);
-  defaultRuntime.log(`${label("Troubleshooting:")} https://docs.coreblow.com/troubleshooting`);
+  defaultRuntime.log(`${label("Troubleshooting:")} https://docs.coreblow.com/getting-started/troubleshooting`);
 }
