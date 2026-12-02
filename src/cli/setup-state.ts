@@ -1,8 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
-import { loadConfig } from "../config/config.js";
-import { writeConfigFile } from "../config/config-io.js";
+import { clearConfigCache, loadConfig, writeConfigFile } from "../config/config.js";
 import { resolveAgentModelPrimaryValue } from "../config/model-input.js";
 import { resolveStateDir } from "../config/paths.js";
 import type { CoreBlowConfig } from "../config/types.js";
@@ -28,8 +27,26 @@ const PROVIDER_ENV_KEYS: Record<string, string> = {
   groq: "GROQ_API_KEY",
   deepseek: "DEEPSEEK_API_KEY",
   ollama: "OLLAMA_HOST",
-  custom: "COREBLOW_CUSTOM_BASE_URL",
+  custom: "COREBLOW_CUSTOM_API_KEY",
 };
+
+/**
+ * Normalizes a model identifier entered during onboarding setup.
+ * Bare custom model IDs without a provider prefix are prefixed with `custom/`.
+ */
+export function normalizeSetupModelId(provider: string, rawModel?: string): string | undefined {
+  const trimmed = rawModel?.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  if (provider === "custom") {
+    if (trimmed === "custom/" || trimmed.startsWith("/")) {
+      return undefined;
+    }
+    return trimmed.includes("/") ? trimmed : `custom/${trimmed}`;
+  }
+  return trimmed;
+}
 
 /**
  * Checks if any LLM provider is configured in environment, config, or credential pool.
@@ -45,7 +62,12 @@ export function isProviderConfigured(
       return true;
     }
   }
-  if (env.GOOGLE_API_KEY?.trim() || env.OLLAMA_BASE_URL?.trim() || env.OPENAI_BASE_URL?.trim()) {
+  if (
+    env.GOOGLE_API_KEY?.trim() ||
+    env.OLLAMA_BASE_URL?.trim() ||
+    env.OPENAI_BASE_URL?.trim() ||
+    env.COREBLOW_CUSTOM_BASE_URL?.trim()
+  ) {
     return true;
   }
 
@@ -64,7 +86,11 @@ export function isProviderConfigured(
 
   // Check if primary agent model is set to a non-empty, non-native string
   const primaryModel = resolveAgentModelPrimaryValue(cfg.agents?.defaults?.model);
-  if (primaryModel && !primaryModel.includes("coreblow/native") && !primaryModel.includes("native")) {
+  if (
+    primaryModel &&
+    !primaryModel.includes("coreblow/native") &&
+    !primaryModel.includes("native")
+  ) {
     return true;
   }
 
@@ -96,6 +122,9 @@ export async function saveProviderSetup(params: ProviderSetupParams): Promise<vo
 
   const envPath = path.join(stateDir, ".env");
   const envKey = PROVIDER_ENV_KEYS[params.provider] ?? `${params.provider.toUpperCase()}_API_KEY`;
+  const trimmedApiKey = params.apiKey?.trim();
+  const trimmedBaseUrl = params.baseUrl?.trim();
+  const normalizedModel = normalizeSetupModelId(params.provider, params.model);
 
   // 1. Update ~/.coreblow/.env
   let existingEnv = "";
@@ -112,18 +141,20 @@ export async function saveProviderSetup(params: ProviderSetupParams): Promise<vo
     if (!trimmed || trimmed.startsWith("#")) return true;
     const key = trimmed.split("=")[0]?.trim();
     if (key === envKey) return false;
-    if (params.baseUrl && key === "COREBLOW_CUSTOM_BASE_URL") return false;
+    if (trimmedBaseUrl && key === "COREBLOW_CUSTOM_BASE_URL") return false;
     if (params.theme && key === "COREBLOW_THEME") return false;
     return true;
   });
 
-  if (params.apiKey?.trim()) {
-    lines.push(`${envKey}=${params.apiKey.trim()}`);
-    process.env[envKey] = params.apiKey.trim();
+  if (trimmedApiKey) {
+    lines.push(`${envKey}=${trimmedApiKey}`);
+    process.env[envKey] = trimmedApiKey;
+  } else if (params.provider === "custom") {
+    delete process.env[envKey];
   }
-  if (params.baseUrl?.trim()) {
-    lines.push(`COREBLOW_CUSTOM_BASE_URL=${params.baseUrl.trim()}`);
-    process.env.COREBLOW_CUSTOM_BASE_URL = params.baseUrl.trim();
+  if (trimmedBaseUrl) {
+    lines.push(`COREBLOW_CUSTOM_BASE_URL=${trimmedBaseUrl}`);
+    process.env.COREBLOW_CUSTOM_BASE_URL = trimmedBaseUrl;
   }
   if (params.theme) {
     lines.push(`COREBLOW_THEME=${params.theme}`);
@@ -134,6 +165,7 @@ export async function saveProviderSetup(params: ProviderSetupParams): Promise<vo
   fs.writeFileSync(envPath, newEnvContent, { mode: 0o600 });
 
   // 2. Update CoreBlow Config
+  clearConfigCache();
   const cfg = loadConfig();
   const nextCfg: Record<string, any> = { ...cfg };
 
@@ -142,31 +174,60 @@ export async function saveProviderSetup(params: ProviderSetupParams): Promise<vo
   if (!nextCfg.agents) nextCfg.agents = {};
   if (!nextCfg.agents.defaults) nextCfg.agents.defaults = {};
 
-  const currentProviderConfig = { ...nextCfg.models.providers[params.provider] };
-  if (params.apiKey?.trim()) {
-    currentProviderConfig.apiKey = params.apiKey.trim();
+  const existingProviderConfig = nextCfg.models.providers[params.provider];
+  const currentProviderConfig: Record<string, unknown> = {
+    ...existingProviderConfig,
+  };
+  if (trimmedBaseUrl) {
+    currentProviderConfig.baseUrl = trimmedBaseUrl;
   }
-  if (params.baseUrl?.trim()) {
-    currentProviderConfig.baseUrl = params.baseUrl.trim();
+  if (trimmedApiKey) {
+    currentProviderConfig.apiKey = trimmedApiKey;
   }
-  nextCfg.models.providers[params.provider] = currentProviderConfig;
+  if (params.provider === "custom") {
+    currentProviderConfig.api =
+      (typeof currentProviderConfig.api === "string" && currentProviderConfig.api.trim()) ||
+      "openai-completions";
+    const existingModels = Array.isArray(currentProviderConfig.models)
+      ? [...(currentProviderConfig.models as Array<{ id?: string; name?: string }>)]
+      : [];
+    if (normalizedModel) {
+      const modelId = normalizedModel.startsWith("custom/")
+        ? normalizedModel.slice("custom/".length)
+        : normalizedModel;
+      if (modelId && !existingModels.some((entry) => entry?.id === modelId)) {
+        existingModels.push({ id: modelId, name: modelId });
+      }
+    }
+    currentProviderConfig.models = existingModels;
+  }
+  if (
+    typeof currentProviderConfig.baseUrl === "string" &&
+    currentProviderConfig.baseUrl.trim().length > 0
+  ) {
+    if (!Array.isArray(currentProviderConfig.models)) {
+      currentProviderConfig.models = [];
+    }
+    nextCfg.models.providers[params.provider] = currentProviderConfig;
+  }
 
-  if (params.model?.trim()) {
+  if (normalizedModel) {
     nextCfg.agents.defaults.model = {
-      primary: params.model.trim(),
+      primary: normalizedModel,
     };
   }
 
   await writeConfigFile(nextCfg as CoreBlowConfig);
+  clearConfigCache();
 
   // 3. Register in CredentialPoolManager
-  if (params.apiKey?.trim()) {
+  if (trimmedApiKey) {
     try {
       const pool = getGlobalCredentialPoolManager();
       pool.addCredential({
         providerId: params.provider as any,
         label: `${params.provider} Key`,
-        apiKey: params.apiKey.trim(),
+        apiKey: trimmedApiKey,
         priority: 1,
       });
     } catch {
