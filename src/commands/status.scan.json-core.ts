@@ -125,7 +125,7 @@ export async function scanStatusJsonCore(params: {
     : loadStatusUpdateModule().then(({ getUpdateCheckResult }) =>
         getUpdateCheckResult({
           timeoutMs: updateTimeoutMs,
-          fetchGit: true,
+          fetchGit: Boolean(opts.all),
           includeRegistry: true,
         }),
       );

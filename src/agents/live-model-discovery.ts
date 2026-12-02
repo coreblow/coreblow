@@ -3,7 +3,7 @@ import { loadConfig, type CoreBlowConfig } from "../config/config.js";
 import { resolveAgentModelPrimaryValue } from "../config/model-input.js";
 import type { TuiModelChoice } from "../tui/tui-backend.js";
 import { splitModelRef } from "../tui/ink/model-picker-utils.js";
-import { ensureAuthProfileStore } from "./auth-profiles.js";
+import { loadPersistedAuthProfileStore } from "./auth-profiles/persisted.js";
 
 export const ACTIONABLE_MODEL_GUIDANCE =
   "Run `coreblow model` to select an active model or `coreblow onboard` to configure a provider.";
@@ -156,8 +156,8 @@ async function probeLocalOllamaModels(params: {
 function getAuthProfileProviders(agentDir?: string): Set<string> {
   const activeProviders = new Set<string>();
   try {
-    const store = ensureAuthProfileStore(agentDir);
-    for (const cred of Object.values(store.profiles ?? {})) {
+    const store = loadPersistedAuthProfileStore(agentDir);
+    for (const cred of Object.values(store?.profiles ?? {})) {
       if (cred?.provider?.trim()) {
         activeProviders.add(cred.provider.trim().toLowerCase());
       }

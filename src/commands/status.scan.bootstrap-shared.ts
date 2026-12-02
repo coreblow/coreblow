@@ -94,7 +94,7 @@ export async function createStatusScanCoreBootstrap<TAgentStatus>(
     ? Promise.resolve(buildColdStartUpdateResult())
     : params.getUpdateCheckResult({
         timeoutMs: updateTimeoutMs,
-        fetchGit: true,
+        fetchGit: Boolean(params.opts.all),
         includeRegistry: true,
         updateConfigChannel: params.cfg.update?.channel ?? null,
       });

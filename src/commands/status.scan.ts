@@ -267,7 +267,7 @@ export async function scanStatus(
           : loadStatusUpdateModule().then(({ getUpdateCheckResult }) =>
               getUpdateCheckResult({
                 timeoutMs: updateTimeoutMs,
-                fetchGit: true,
+                fetchGit: Boolean(opts.all),
                 includeRegistry: true,
               }),
             ),

@@ -14,6 +14,19 @@ describe("formatCliParseErrorOutput", () => {
     expect(output).toContain("https://docs.coreblow.com/cli");
   });
 
+  it("provides actionable TUI and Web Control UI hint for unknown 'goal' command", () => {
+    const output = formatCliParseErrorOutput("error: unknown command 'goal'\n", {
+      argv: ["node", "coreblow", "goal"],
+    });
+
+    expect(output).toContain('does not have a top-level "goal" CLI subcommand');
+    expect(output).toContain("/goal");
+    expect(output).toContain("coreblow tui");
+    expect(output).toContain("coreblow dashboard");
+    expect(output).toContain("Goal Contracts");
+    expect(output).toContain("coreblow --help");
+  });
+
   it("points unknown options at the active command help", () => {
     const output = formatCliParseErrorOutput("error: unknown option '--wat'\n", {
       argv: ["node", "coreblow", "channels", "status", "--wat"],

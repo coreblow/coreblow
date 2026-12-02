@@ -49,6 +49,15 @@ export function formatCliParseErrorOutput(
   const unknownCommand = message.match(/^unknown command ['"`](.+?)['"`]/i);
   if (unknownCommand) {
     const command = unknownCommand[1] ?? "";
+    if (command.trim().toLowerCase() === "goal") {
+      return lines(
+        theme.error('CoreBlow does not have a top-level "goal" CLI subcommand.'),
+        `${theme.muted("TUI interactive mode:")} Run ${theme.command("/goal")} inside ${theme.command(formatCliCommand("coreblow tui"))}`,
+        `${theme.muted("Web Control UI:")} Run ${theme.command(formatCliCommand("coreblow dashboard"))} -> Overview -> Goal Contracts`,
+        formatHelpHint(options.argv, { root: true }),
+        formatDocsHint(),
+      );
+    }
     return lines(
       theme.error(`CoreBlow does not know the command ${quote(command)}.`),
       formatHelpHint(options.argv, { root: true }),
