@@ -119,6 +119,9 @@ export type TuiBackend = {
     token?: string;
     password?: string;
   };
+  startupNotice?: string;
+  lastDisconnectReason?: string;
+  isConnected?: () => boolean;
   onEvent?: (evt: TuiEvent) => void;
   onConnected?: () => void;
   onDisconnected?: (reason: string) => void;
@@ -160,7 +163,19 @@ export type TuiBackend = {
   }) => Promise<{ contract: GoalContractSummary | null }>;
 };
 
-export async function isGatewayReachable(rawUrl: string, timeoutMs = 800): Promise<boolean> {
+export type GatewayProbeResult = {
+  reachable: boolean;
+  foreignHttpResponder: boolean;
+};
+
+/**
+ * Probe a Gateway HTTP endpoint and verify it is a genuine CoreBlow Gateway
+ * (`X-CoreBlow-Service: gateway` header, or legacy JSON `{ ok: true, status: "live" }`).
+ */
+export async function probeGatewayIdentity(
+  rawUrl: string,
+  timeoutMs = 800,
+): Promise<GatewayProbeResult> {
   try {
     const httpUrl = rawUrl.replace(/^ws:/i, "http:").replace(/^wss:/i, "https:");
     const urlObj = new URL(httpUrl);
@@ -168,10 +183,32 @@ export async function isGatewayReachable(rawUrl: string, timeoutMs = 800): Promi
     const res = await fetch(urlObj.toString(), {
       signal: AbortSignal.timeout(timeoutMs),
     });
-    return res.status < 500;
+
+    const serviceHeader = res.headers.get("x-coreblow-service")?.trim().toLowerCase();
+    if (res.status >= 200 && res.status < 500 && serviceHeader === "gateway") {
+      return { reachable: true, foreignHttpResponder: false };
+    }
+
+    const contentType = (res.headers.get("content-type") ?? "").toLowerCase();
+    if (res.status === 200 && contentType.includes("application/json")) {
+      const payload = (await res.json().catch(() => null)) as {
+        ok?: unknown;
+        status?: unknown;
+      } | null;
+      if (payload && payload.ok === true && payload.status === "live") {
+        return { reachable: true, foreignHttpResponder: false };
+      }
+    }
+
+    return { reachable: false, foreignHttpResponder: true };
   } catch {
-    return false;
+    return { reachable: false, foreignHttpResponder: false };
   }
+}
+
+export async function isGatewayReachable(rawUrl: string, timeoutMs = 800): Promise<boolean> {
+  const probe = await probeGatewayIdentity(rawUrl, timeoutMs);
+  return probe.reachable;
 }
 
 export async function resolveTuiBackend(opts: TuiOptions = {}): Promise<TuiBackend> {
@@ -183,6 +220,8 @@ export async function resolveTuiBackend(opts: TuiOptions = {}): Promise<TuiBacke
     return new EmbeddedTuiBackend();
   }
 
+  const hasExplicitUrl = Boolean(opts.url?.trim());
+
   try {
     const { GatewayChatClient, resolveGatewayConnection } = await import("./gateway-chat.js");
     const connection = await resolveGatewayConnection({
@@ -191,14 +230,53 @@ export async function resolveTuiBackend(opts: TuiOptions = {}): Promise<TuiBacke
       password: opts.password,
     });
 
-    const reachable = await isGatewayReachable(connection.url, 800);
-    if (!reachable) {
-      const { EmbeddedTuiBackend } = await import("./embedded-backend.js");
-      return new EmbeddedTuiBackend();
+    // When an explicit --url target is supplied, never silently fall back to local embedded mode.
+    if (hasExplicitUrl) {
+      return new GatewayChatClient(connection);
     }
 
-    return new GatewayChatClient(connection);
-  } catch {
+    const probe = await probeGatewayIdentity(connection.url, 800);
+    if (!probe.reachable) {
+      const { EmbeddedTuiBackend } = await import("./embedded-backend.js");
+      const embedded = new EmbeddedTuiBackend();
+      if (probe.foreignHttpResponder) {
+        embedded.startupNotice = `Port in ${connection.url} is occupied by a non-CoreBlow service; running in local embedded mode.`;
+      }
+      return embedded;
+    }
+
+    const client = new GatewayChatClient(connection);
+    let firstDisconnectReason: string | undefined;
+    const handshakeFailure = new Promise<never>((_resolve, reject) => {
+      client.onDisconnected = (reason) => {
+        if (!client.isConnected()) {
+          firstDisconnectReason = reason;
+          reject(new Error(reason));
+        }
+      };
+    });
+
+    client.start();
+    try {
+      await Promise.race([client.waitForReady(1500), handshakeFailure]);
+      client.onDisconnected = undefined;
+      return client;
+    } catch (err) {
+      const reason =
+        firstDisconnectReason ??
+        client.lastDisconnectReason ??
+        (err instanceof Error ? err.message : String(err));
+      client.onDisconnected = undefined;
+      client.stop();
+      const { EmbeddedTuiBackend } = await import("./embedded-backend.js");
+      const embedded = new EmbeddedTuiBackend();
+      embedded.startupNotice = `Gateway handshake at ${connection.url} failed (${reason}); running in local embedded mode.`;
+      return embedded;
+    }
+  } catch (err) {
+    if (hasExplicitUrl) {
+      throw err;
+    }
     const { EmbeddedTuiBackend } = await import("./embedded-backend.js");
     return new EmbeddedTuiBackend();
   }

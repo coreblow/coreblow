@@ -16,10 +16,10 @@ import {
   type ExecutionBackendConfig,
 } from "../../execution/execution-backend.js";
 import { getCheckpointManager } from "../../security/checkpoint-manager.js";
-import { VERSION } from "../../version.js";
 import { buildSandboxedCommand, type SandboxMode } from "../../security/os-sandbox.js";
 import { getSqliteSession, isSqliteAvailable } from "../../sessions/sqlite-session-store.js";
 import { getUnifiedSession } from "../../sessions/unified-session-store.js";
+import { VERSION } from "../../version.js";
 import {
   loadInstalledSkillsMetadata,
   SLASH_CATEGORY_LABELS,
@@ -129,13 +129,18 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
     (cfg as any).sandbox?.mode || ((cfg as any).sandbox?.enabled ? "regular" : "off"),
   );
 
-  const [messages, setMessages] = useState<MessageItem[]>([
-    {
-      id: "init",
-      role: "system",
-      text: `CoreBlow v${VERSION} ready · Type / for commands, @ for context, ! for local shell, Ctrl+P for sessions.`,
-    },
-  ]);
+  const isEmbeddedBackend = backend.connection.url.includes("embedded");
+  const [disconnectReason, setDisconnectReason] = useState<string | null>(
+    () => backend.lastDisconnectReason ?? null,
+  );
+
+  const [messages, setMessages] = useState<MessageItem[]>(() => {
+    const initiallyReady = isEmbeddedBackend || Boolean(backend.isConnected?.());
+    const initText = initiallyReady
+      ? `CoreBlow v${VERSION} ready · Type / for commands, @ for context, ! for local shell, Ctrl+P for sessions.`
+      : `Connecting to CoreBlow Gateway (${backend.connection.url}) · Type / for commands, Ctrl+C to cancel.`;
+    return [{ id: "init", role: "system", text: initText }];
+  });
   const [inputVal, setInputVal] = useState("");
   const [cursorPos, setCursorPos] = useState(0);
   const cursorPosRef = useRef(0);
@@ -152,14 +157,17 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
   const [slashSelectedIndex, setSlashSelectedIndex] = useState(0);
   const [slashPopupDismissed, setSlashPopupDismissed] = useState(false);
   const [activeModel, setActiveModel] = useState<string>(
-    opts.model?.trim() ||
-      resolveAgentModelPrimaryValue(cfg.agents?.defaults?.model) ||
-      "",
+    opts.model?.trim() || resolveAgentModelPrimaryValue(cfg.agents?.defaults?.model) || "",
   );
   const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort>("off");
   const [permissionMode, setPermissionMode] = useState<PermissionMode>("manual");
   const [isBusy, setIsBusy] = useState(false);
-  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [statusMsg, setStatusMsg] = useState<string | null>(() => {
+    if (!isEmbeddedBackend && !backend.isConnected?.()) {
+      return `Connecting to CoreBlow Gateway (${backend.connection.url})...`;
+    }
+    return backend.startupNotice ?? null;
+  });
   const [lastCtrlCAt, setLastCtrlCAt] = useState(0);
   const [lastEscAt, setLastEscAt] = useState(0);
   const [modelsList, setModelsList] = useState<TuiModelChoice[]>([]);
@@ -283,16 +291,41 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
     loadModels();
 
     const prevOnConnected = backend.onConnected;
+    const prevOnDisconnected = backend.onDisconnected;
     backend.onConnected = () => {
       prevOnConnected?.();
       if (!cancelled) {
+        setDisconnectReason(null);
+        setStatusMsg(null);
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === "init"
+              ? {
+                  ...m,
+                  text: `CoreBlow v${VERSION} ready · Type / for commands, @ for context, ! for local shell, Ctrl+P for sessions.`,
+                }
+              : m,
+          ),
+        );
         loadModels();
+      }
+    };
+    backend.onDisconnected = (reason: string) => {
+      prevOnDisconnected?.(reason);
+      if (!cancelled) {
+        const cleanReason = reason?.trim() || "connection closed";
+        setDisconnectReason(cleanReason);
+        setIsBusy(false);
+        setStatusMsg(
+          `Gateway disconnected (${cleanReason}). Use \`coreblow tui --local\` or check \`coreblow gateway status\`.`,
+        );
       }
     };
 
     return () => {
       cancelled = true;
       backend.onConnected = prevOnConnected;
+      backend.onDisconnected = prevOnDisconnected;
     };
   }, [backend]);
 
@@ -326,9 +359,23 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
           const needsAuthHint =
             /(api key|auth|credential|unauthorized|no api key found)/i.test(rawErr) &&
             !rawErr.includes("coreblow model");
+          const isEndpointUnreachable =
+            /(timed out|timeout|econnrefused|fetch failed|0 bytes|enotfound|econnreset|socket hang up)/i.test(
+              rawErr,
+            );
+          const providerId = activeModel.includes("/") ? activeModel.split("/")[0] : "";
+          const configuredBaseUrl = providerId
+            ? (cfg.models?.providers as Record<string, { baseUrl?: string }> | undefined)?.[
+                providerId
+              ]?.baseUrl
+            : undefined;
           const text = needsAuthHint
             ? `${rawErr}\nRun \`coreblow model\` to select an active model or \`coreblow onboard\` to configure a provider.`
-            : rawErr;
+            : isEndpointUnreachable && configuredBaseUrl
+              ? `${rawErr}\nProvider endpoint unreachable (${configuredBaseUrl}). Verify the endpoint is responding or run \`coreblow model\` to switch.`
+              : isEndpointUnreachable
+                ? `${rawErr}\nModel endpoint timed out or refused connection. Verify your provider baseUrl or run \`coreblow model\`.`
+                : rawErr;
           setMessages((prev) => [
             ...prev,
             {
@@ -361,7 +408,9 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
 
   const abortActiveTurn = useCallback(() => {
     if (activeRunId) {
-      void backend.abortChat({ sessionKey: sessionKeyRef.current, runId: activeRunId }).catch(() => {});
+      void backend
+        .abortChat({ sessionKey: sessionKeyRef.current, runId: activeRunId })
+        .catch(() => {});
       setActiveRunId(null);
       setIsBusy(false);
       setMessages((prev) => [
@@ -713,7 +762,10 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
             ]);
             break;
           }
-          setMessages((prev) => [...prev, { id: String(Date.now()), role: "user", text: `/btw ${question}` }]);
+          setMessages((prev) => [
+            ...prev,
+            { id: String(Date.now()), role: "user", text: `/btw ${question}` },
+          ]);
           setIsBusy(true);
           setStatusMsg("Answering /btw side question...");
           try {
@@ -748,7 +800,10 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
             break;
           }
           setPermissionMode("plan");
-          setMessages((prev) => [...prev, { id: String(Date.now()), role: "user", text: `/plan ${objective}` }]);
+          setMessages((prev) => [
+            ...prev,
+            { id: String(Date.now()), role: "user", text: `/plan ${objective}` },
+          ]);
           setIsBusy(true);
           setStatusMsg("Drafting plan...");
           try {
@@ -928,7 +983,11 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
               setIsBusy(false);
               setMessages((prev) => [
                 ...prev,
-                { id: String(Date.now()), role: "error", text: `Skill send failed: ${String(err)}` },
+                {
+                  id: String(Date.now()),
+                  role: "error",
+                  text: `Skill send failed: ${String(err)}`,
+                },
               ]);
             }
             break;
@@ -1103,12 +1162,24 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
       setActiveRunId(res.runId);
     } catch (err) {
       setIsBusy(false);
-      setMessages((prev) => [
-        ...prev,
-        { id: String(Date.now()), role: "error", text: `Send failed: ${String(err)}` },
-      ]);
+      setStatusMsg(null);
+      const errText = String(err);
+      const isDisconnected = /gateway not connected/i.test(errText);
+      const effectiveReason = disconnectReason ?? backend.lastDisconnectReason;
+      const displayErr = isDisconnected
+        ? `Send failed: Gateway not connected${effectiveReason ? ` (${effectiveReason})` : ""}. Check \`coreblow gateway status\` or run \`coreblow tui --local\`.`
+        : `Send failed: ${errText}`;
+      setMessages((prev) => [...prev, { id: String(Date.now()), role: "error", text: displayErr }]);
     }
-  }, [inputVal, backend, opts.deliver, reasoningEffort, handleSlashCommand, sandboxMode]);
+  }, [
+    inputVal,
+    backend,
+    opts.deliver,
+    reasoningEffort,
+    handleSlashCommand,
+    sandboxMode,
+    disconnectReason,
+  ]);
 
   // Autocomplete matching for slash commands + lazily discovered installed skills
   const slashMatches = useMemo(
@@ -1174,96 +1245,96 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
   useInput(
     (input, key) => {
       // Shift+Tab: cycle permission mode
-    if (key.tab && (key.shift || input === "\x1b[Z")) {
-      setPermissionMode((prev) => cyclePermissionMode(prev));
-      return;
-    }
-
-    // Slash autocomplete navigation (Up/Down/Tab/Esc)
-    if (slashPopupOpen) {
-      if (key.downArrow) {
-        setSlashSelectedIndex((prev) => stepSlashSelectionIndex(prev, 1, slashMatches.length));
+      if (key.tab && (key.shift || input === "\x1b[Z")) {
+        setPermissionMode((prev) => cyclePermissionMode(prev));
         return;
       }
-      if (key.upArrow) {
-        setSlashSelectedIndex((prev) => stepSlashSelectionIndex(prev, -1, slashMatches.length));
-        return;
-      }
-      if (key.tab) {
-        const completed = resolveTabCompletion(
-          inputVal,
-          slashMatches,
-          visibleSlashWindow.activeIndex,
-        );
-        setInputVal(completed);
-        setCursorPos(completed.length);
-        setSlashSelectedIndex(0);
-        setSlashPopupDismissed(false);
-        return;
-      }
-      if (key.escape) {
-        setSlashPopupDismissed(true);
-        return;
-      }
-    }
 
-    // Ctrl+P: Sessions modal
-    if (key.ctrl && input === "p") {
-      setModal("sessions");
-      return;
-    }
-
-    // Ctrl+S: Draft stash stack
-    if (key.ctrl && input === "s") {
-      if (inputVal.trim().length > 0) {
-        const count = draftStackRef.current.push(inputVal);
-        setInputVal("");
-        setCursorPos(0);
-        setSlashSelectedIndex(0);
-        setSlashPopupDismissed(false);
-        setDraftCount(count);
-        setStatusMsg(`Draft stashed (📌 ${count}).`);
-      } else {
-        const popped = draftStackRef.current.pop();
-        if (popped) {
-          setInputVal(popped);
-          setCursorPos(popped.length);
-          setSlashSelectedIndex(0);
-          setSlashPopupDismissed(false);
-          setDraftCount(draftStackRef.current.count());
-          setStatusMsg("Draft restored from stash.");
-        }
-      }
-      return;
-    }
-
-    // Ctrl+O: Toggle tool output expand/collapse
-    if (key.ctrl && input === "o") {
-      setToolsExpanded((prev) => !prev);
-      return;
-    }
-
-    if (key.ctrl && input === "l") {
-      setModal("model");
-      return;
-    }
-
-    // Esc & Double-Esc rewind
-    if (key.escape) {
-      const now = Date.now();
-      if (inputVal.length === 0) {
-        if (lastEscAt > 0 && now - lastEscAt <= 800) {
-          setModal("rewind");
-          setLastEscAt(0);
+      // Slash autocomplete navigation (Up/Down/Tab/Esc)
+      if (slashPopupOpen) {
+        if (key.downArrow) {
+          setSlashSelectedIndex((prev) => stepSlashSelectionIndex(prev, 1, slashMatches.length));
           return;
         }
-        setLastEscAt(now);
+        if (key.upArrow) {
+          setSlashSelectedIndex((prev) => stepSlashSelectionIndex(prev, -1, slashMatches.length));
+          return;
+        }
+        if (key.tab) {
+          const completed = resolveTabCompletion(
+            inputVal,
+            slashMatches,
+            visibleSlashWindow.activeIndex,
+          );
+          setInputVal(completed);
+          setCursorPos(completed.length);
+          setSlashSelectedIndex(0);
+          setSlashPopupDismissed(false);
+          return;
+        }
+        if (key.escape) {
+          setSlashPopupDismissed(true);
+          return;
+        }
       }
-      if (isBusy) {
-        abortActiveTurn();
+
+      // Ctrl+P: Sessions modal
+      if (key.ctrl && input === "p") {
+        setModal("sessions");
+        return;
       }
-      return;
-    }
+
+      // Ctrl+S: Draft stash stack
+      if (key.ctrl && input === "s") {
+        if (inputVal.trim().length > 0) {
+          const count = draftStackRef.current.push(inputVal);
+          setInputVal("");
+          setCursorPos(0);
+          setSlashSelectedIndex(0);
+          setSlashPopupDismissed(false);
+          setDraftCount(count);
+          setStatusMsg(`Draft stashed (📌 ${count}).`);
+        } else {
+          const popped = draftStackRef.current.pop();
+          if (popped) {
+            setInputVal(popped);
+            setCursorPos(popped.length);
+            setSlashSelectedIndex(0);
+            setSlashPopupDismissed(false);
+            setDraftCount(draftStackRef.current.count());
+            setStatusMsg("Draft restored from stash.");
+          }
+        }
+        return;
+      }
+
+      // Ctrl+O: Toggle tool output expand/collapse
+      if (key.ctrl && input === "o") {
+        setToolsExpanded((prev) => !prev);
+        return;
+      }
+
+      if (key.ctrl && input === "l") {
+        setModal("model");
+        return;
+      }
+
+      // Esc & Double-Esc rewind
+      if (key.escape) {
+        const now = Date.now();
+        if (inputVal.length === 0) {
+          if (lastEscAt > 0 && now - lastEscAt <= 800) {
+            setModal("rewind");
+            setLastEscAt(0);
+            return;
+          }
+          setLastEscAt(now);
+        }
+        if (isBusy) {
+          abortActiveTurn();
+        }
+        return;
+      }
 
       // Multi-line / newline shortcuts: Ctrl+J or \ + Enter
       if (key.ctrl && input === "j") {
@@ -1330,7 +1401,9 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
         setInputVal((prev) => prev.slice(0, pos) + input + prev.slice(pos));
         updateCursorPos(pos + input.length);
       }
-  }, { isActive: modal === "none" });
+    },
+    { isActive: modal === "none" },
+  );
 
   const estimatedTokens = useMemo(() => {
     return messages.reduce((acc, m) => acc + Math.ceil(m.text.length / 3.8), 0);
@@ -1685,7 +1758,9 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
                 <Box flexGrow={1} flexShrink={1}>
                   <Text>
                     {c.category ? (
-                      <Text color={inkPalette.dim}>{`[${SLASH_CATEGORY_LABELS[c.category]}] `}</Text>
+                      <Text
+                        color={inkPalette.dim}
+                      >{`[${SLASH_CATEGORY_LABELS[c.category]}] `}</Text>
                     ) : null}
                     <Text color={inkPalette.text}>{c.desc}</Text>
                   </Text>
@@ -1723,7 +1798,12 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
                       {m.argHint ? <Text color={inkPalette.dim}> {m.argHint}</Text> : null}
                     </Text>
                     <Text color={inkPalette.dim}>
-                      {m.desc} {badge ? <Text color={m.isSkill ? inkPalette.accentSoft : inkPalette.dim}>{badge}</Text> : null}
+                      {m.desc}{" "}
+                      {badge ? (
+                        <Text color={m.isSkill ? inkPalette.accentSoft : inkPalette.dim}>
+                          {badge}
+                        </Text>
+                      ) : null}
                     </Text>
                   </Box>
                 );

@@ -135,8 +135,12 @@ export class GatewayChatClient {
   private client: GatewayClient;
   private readyPromise: Promise<void>;
   private resolveReady?: () => void;
+  private started = false;
+  private connected = false;
   readonly connection: { url: string; token?: string; password?: string };
   hello?: HelloOk;
+  lastDisconnectReason?: string;
+  startupNotice?: string;
 
   onEvent?: (evt: GatewayEvent) => void;
   onConnected?: () => void;
@@ -166,8 +170,16 @@ export class GatewayChatClient {
       maxProtocol: PROTOCOL_VERSION,
       onHelloOk: (hello) => {
         this.hello = hello;
+        this.connected = true;
+        this.lastDisconnectReason = undefined;
         this.resolveReady?.();
         this.onConnected?.();
+      },
+      onConnectError: (err) => {
+        this.connected = false;
+        const message = err?.message?.trim() || "gateway handshake error";
+        this.lastDisconnectReason = message;
+        this.onDisconnected?.(message);
       },
       onEvent: (evt) => {
         this.onEvent?.({
@@ -177,11 +189,14 @@ export class GatewayChatClient {
         });
       },
       onClose: (_code, reason) => {
+        this.connected = false;
+        const message = reason?.trim() || "connection closed";
+        this.lastDisconnectReason = message;
         // Reset so waitForReady() blocks again until the next successful reconnect.
         this.readyPromise = new Promise((resolve) => {
           this.resolveReady = resolve;
         });
-        this.onDisconnected?.(reason);
+        this.onDisconnected?.(message);
       },
       onGap: (info) => {
         this.onGap?.(info);
@@ -194,11 +209,21 @@ export class GatewayChatClient {
     return new GatewayChatClient(connection);
   }
 
+  isConnected(): boolean {
+    return this.connected;
+  }
+
   start() {
+    if (this.started) {
+      return;
+    }
+    this.started = true;
     this.client.start();
   }
 
   stop() {
+    this.started = false;
+    this.connected = false;
     this.client.stop();
   }
 

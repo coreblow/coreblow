@@ -122,10 +122,11 @@ describe("gateway probe endpoints", () => {
       overrides: { getReadiness },
       run: async (server) => {
         const req = createRequest({ path: "/healthz" });
-        const { res, getBody } = createResponse();
+        const { res, setHeader, getBody } = createResponse();
         await dispatchRequest(server, req, res);
 
         expect(res.statusCode).toBe(200);
+        expect(setHeader).toHaveBeenCalledWith("X-CoreBlow-Service", "gateway");
         expect(getBody()).toBe(JSON.stringify({ ok: true, status: "live" }));
       },
     });
