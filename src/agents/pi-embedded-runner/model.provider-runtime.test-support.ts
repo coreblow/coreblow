@@ -6,6 +6,7 @@ const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
 const ANTHROPIC_BASE_URL = "https://api.anthropic.com";
 const ZAI_BASE_URL = "https://api.z.ai/api/paas/v4";
 const GOOGLE_GENERATIVE_AI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta";
+const GOOGLE_ANTIGRAVITY_BASE_URL = "https://daily-cloudcode-pa.sandbox.googleapis.com";
 const DEFAULT_CONTEXT_WINDOW = 200_000;
 const DEFAULT_MAX_TOKENS = 8192;
 const OPENROUTER_FALLBACK_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
@@ -294,6 +295,37 @@ function buildDynamicModel(
         },
       );
     }
+    case "google-antigravity": {
+      const templateIds =
+        lower === "claude-opus-4-6-thinking"
+          ? ["claude-opus-4-5-thinking"]
+          : lower === "claude-sonnet-4-6-thinking"
+            ? ["claude-sonnet-4-5-thinking"]
+            : undefined;
+      if (!templateIds) {
+        return undefined;
+      }
+      const template = findTemplate(params, "google-antigravity", templateIds);
+      return cloneTemplate(
+        template,
+        modelId,
+        {
+          provider: "google-antigravity",
+          api: "google-gemini-cli",
+          reasoning: true,
+        },
+        {
+          provider: "google-antigravity",
+          api: "google-gemini-cli",
+          baseUrl: GOOGLE_ANTIGRAVITY_BASE_URL,
+          reasoning: true,
+          input: ["text", "image"],
+          cost: { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 },
+          contextWindow: DEFAULT_CONTEXT_WINDOW,
+          maxTokens: 64_000,
+        },
+      );
+    }
     default:
       return undefined;
   }
@@ -308,6 +340,7 @@ export function createProviderRuntimeTestMock(options: ProviderRuntimeTestMockOp
       "openai",
       "anthropic",
       "zai",
+      "google-antigravity",
     ],
   );
   const getOpenRouterModelCapabilities =
