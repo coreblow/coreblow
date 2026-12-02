@@ -24,6 +24,9 @@ export async function runInteractiveSetup(
   } finally {
     // Keep stdin paused so non-daemon runs can exit cleanly (e.g. Docker setup).
     restoreTerminalState("setup finish", { resumeStdinIfPaused: false });
+    if (process.stdin.isTTY && typeof process.stdin.unref === "function") {
+      process.stdin.unref();
+    }
     if (exitCode !== null) {
       runtime.exit(exitCode);
     }

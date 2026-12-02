@@ -172,6 +172,33 @@ class FirstRunOnboardCancelledError extends Error {
   }
 }
 
+async function runFirstRunOnboard(): Promise<"completed" | "cancelled"> {
+  const [{ onboardCommand }, { defaultRuntime }] = await Promise.all([
+    import("../commands/onboard.js"),
+    import("../runtime.js"),
+  ]);
+  try {
+    await onboardCommand(
+      {},
+      {
+        ...defaultRuntime,
+        exit: (code: number) => {
+          if (code === 0 || code === 1) {
+            throw new FirstRunOnboardCancelledError();
+          }
+          defaultRuntime.exit(code);
+        },
+      },
+    );
+    return "completed";
+  } catch (err) {
+    if (err instanceof FirstRunOnboardCancelledError) {
+      return "cancelled";
+    }
+    throw err;
+  }
+}
+
 export function shouldAutoRunFirstRunOnboard(params: {
   argv: string[];
   isInteractiveTty: boolean;
@@ -341,28 +368,8 @@ export async function runCli(argv: string[] = process.argv) {
             primaryCommand,
           })
         ) {
-          const [{ onboardCommand }, { defaultRuntime }] = await Promise.all([
-            import("../commands/onboard.js"),
-            import("../runtime.js"),
-          ]);
-          try {
-            await onboardCommand(
-              {},
-              {
-                ...defaultRuntime,
-                exit: (code: number) => {
-                  if (code === 0 || code === 1) {
-                    throw new FirstRunOnboardCancelledError();
-                  }
-                  defaultRuntime.exit(code);
-                },
-              },
-            );
-          } catch (err) {
-            if (err instanceof FirstRunOnboardCancelledError) {
-              return;
-            }
-            throw err;
+          if ((await runFirstRunOnboard()) === "cancelled") {
+            return;
           }
           if (!existsSync(resolveConfigPath(process.env))) {
             return;
@@ -396,36 +403,14 @@ export async function runCli(argv: string[] = process.argv) {
                 return;
               }
               if (outcome.action === "configure") {
-                const [{ onboardCommand }, { defaultRuntime }] = await Promise.all([
-                  import("../commands/onboard.js"),
-                  import("../runtime.js"),
-                ]);
-                await onboardCommand({}, defaultRuntime);
+                if ((await runFirstRunOnboard()) === "cancelled") {
+                  return;
+                }
               }
             } else {
               console.log(readiness.guidance);
-              const [{ onboardCommand }, { defaultRuntime }] = await Promise.all([
-                import("../commands/onboard.js"),
-                import("../runtime.js"),
-              ]);
-              try {
-                await onboardCommand(
-                  {},
-                  {
-                    ...defaultRuntime,
-                    exit: (code: number) => {
-                      if (code === 0 || code === 1) {
-                        throw new FirstRunOnboardCancelledError();
-                      }
-                      defaultRuntime.exit(code);
-                    },
-                  },
-                );
-              } catch (err) {
-                if (err instanceof FirstRunOnboardCancelledError) {
-                  return;
-                }
-                throw err;
+              if ((await runFirstRunOnboard()) === "cancelled") {
+                return;
               }
             }
           }

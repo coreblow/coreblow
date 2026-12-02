@@ -116,6 +116,7 @@ async function requireRiskAcknowledgement(params: {
     initialValue: false,
   });
   if (!ok) {
+    await params.prompter.outro("Setup cancelled (risk acknowledgement not accepted).");
     throw new WizardCancelledError("risk not accepted");
   }
 }
