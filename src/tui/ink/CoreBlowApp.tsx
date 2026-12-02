@@ -1683,8 +1683,10 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
                   </Text>
                 </Box>
                 <Box flexGrow={1} flexShrink={1}>
-                  <Text color={inkPalette.dim}>
-                    {c.category ? `[${SLASH_CATEGORY_LABELS[c.category]}] ` : ""}
+                  <Text>
+                    {c.category ? (
+                      <Text color={inkPalette.dim}>{`[${SLASH_CATEGORY_LABELS[c.category]}] `}</Text>
+                    ) : null}
                     <Text color={inkPalette.text}>{c.desc}</Text>
                   </Text>
                 </Box>
