@@ -99,8 +99,12 @@ export function registerMaintenanceCommands(program: Command) {
     .option("--service", "Remove the gateway service", false)
     .option("--state", "Remove state + config", false)
     .option("--workspace", "Remove workspace dirs", false)
-    .option("--app", "Remove the macOS app", false)
-    .option("--all", "Remove service + state + workspace + app", false)
+    .option("--app", "Remove the CoreBlow Desktop app and local GUI artifacts", false)
+    .option("--all", "Remove service + state + safe workspaces + Desktop app/data + caches + shell RC", false)
+    .option("--full", "Full uninstall (service + state + safe workspaces + Desktop app/data + caches + shell RC)", false)
+    .option("--data", "Remove active state/config and cache data only", false)
+    .option("--gui", "Remove CoreBlow Studio Desktop app and its local user data only", false)
+    .option("--keep-data", "Remove gateway service, Desktop app, and shell RC entries while keeping state", false)
     .option("--yes", "Skip confirmation prompts", false)
     .option("--non-interactive", "Disable prompts (requires --yes)", false)
     .option("--dry-run", "Print actions without removing files", false)
@@ -113,6 +117,10 @@ export function registerMaintenanceCommands(program: Command) {
           workspace: Boolean(opts.workspace),
           app: Boolean(opts.app),
           all: Boolean(opts.all),
+          full: Boolean(opts.full),
+          data: Boolean(opts.data),
+          gui: Boolean(opts.gui),
+          keepData: Boolean(opts.keepData),
           yes: Boolean(opts.yes),
           nonInteractive: Boolean(opts.nonInteractive),
           dryRun: Boolean(opts.dryRun),

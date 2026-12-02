@@ -1,10 +1,15 @@
 // @ts-nocheck
+import fs from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, test, vi , Mock } from "vitest";
 import type { CoreBlowConfig } from "../config/config.js";
 import type { RuntimeEnv } from "../runtime.js";
 import {
+  assertSafeStateDir,
   buildCleanupPlan,
+  classifyWorkspaceSafety,
+  isUnsafeRemovalTarget,
   removeStateAndLinkedPaths,
   removeWorkspaceDirs,
 } from "./cleanup-utils.js";
@@ -100,5 +105,69 @@ describe("cleanup path removals", () => {
     const logs = runtime.log.mock.calls.map(([line]) => line);
     expect(logs).toContain("[dry-run] remove /tmp/coreblow-workspace-1");
     expect(logs).toContain("[dry-run] remove /tmp/coreblow-workspace-2");
+  });
+});
+
+describe("safety guards", () => {
+  it("blocks empty, root, home, /Users, /Applications, and system directories", () => {
+    const fakeHome = "/tmp/fake-home-user";
+    expect(isUnsafeRemovalTarget("", { homeDir: fakeHome })).toBe(true);
+    expect(isUnsafeRemovalTarget("/", { homeDir: fakeHome })).toBe(true);
+    expect(isUnsafeRemovalTarget(fakeHome, { homeDir: fakeHome })).toBe(true);
+    expect(isUnsafeRemovalTarget("/Users", { homeDir: fakeHome })).toBe(true);
+    expect(isUnsafeRemovalTarget("/home", { homeDir: fakeHome })).toBe(true);
+    expect(isUnsafeRemovalTarget("/Applications", { homeDir: fakeHome })).toBe(true);
+    expect(isUnsafeRemovalTarget("/System", { homeDir: fakeHome })).toBe(true);
+    expect(isUnsafeRemovalTarget("/usr", { homeDir: fakeHome })).toBe(true);
+    expect(isUnsafeRemovalTarget("C:\\Windows", { homeDir: "C:\\Users\\demo" })).toBe(true);
+    expect(isUnsafeRemovalTarget("C:\\Program Files", { homeDir: "C:\\Users\\demo" })).toBe(true);
+    expect(isUnsafeRemovalTarget("/tmp/fake-home-user/.coreblow", { homeDir: fakeHome })).toBe(
+      false,
+    );
+  });
+
+  it("refuses COREBLOW_STATE_DIR pointing to $HOME", () => {
+    const fakeHome = "/tmp/fake-home-state";
+    const check = assertSafeStateDir(fakeHome, { homeDir: fakeHome });
+    expect(check.safe).toBe(false);
+    expect(check.reason).toContain("Refusing to remove unsafe state directory");
+  });
+
+  it("protects workspaces outside ~/.coreblow* or containing .git", async () => {
+    const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "coreblow-ws-guard-"));
+    try {
+      const homeDir = path.join(tmpRoot, "home");
+      const safeWs = path.join(homeDir, ".coreblow", "workspace");
+      const siblingWs = path.join(homeDir, ".coreblow-dev", "workspace");
+      const gitWs = path.join(homeDir, ".coreblow", "git-project");
+      const outsideWs = path.join(homeDir, "projects", "my-app");
+      await fs.mkdir(safeWs, { recursive: true });
+      await fs.mkdir(siblingWs, { recursive: true });
+      await fs.mkdir(path.join(gitWs, ".git"), { recursive: true });
+      await fs.mkdir(outsideWs, { recursive: true });
+
+      expect(await classifyWorkspaceSafety(safeWs, { homeDir, stateDir: path.join(homeDir, ".coreblow") })).toEqual({
+        safe: true,
+      });
+      expect(await classifyWorkspaceSafety(siblingWs, { homeDir, stateDir: path.join(homeDir, ".coreblow") })).toEqual({
+        safe: true,
+      });
+
+      const gitResult = await classifyWorkspaceSafety(gitWs, {
+        homeDir,
+        stateDir: path.join(homeDir, ".coreblow"),
+      });
+      expect(gitResult.safe).toBe(false);
+      expect(gitResult.reason).toContain(".git");
+
+      const outsideResult = await classifyWorkspaceSafety(outsideWs, {
+        homeDir,
+        stateDir: path.join(homeDir, ".coreblow"),
+      });
+      expect(outsideResult.safe).toBe(false);
+      expect(outsideResult.reason).toContain("outside");
+    } finally {
+      await fs.rm(tmpRoot, { recursive: true, force: true });
+    }
   });
 });
