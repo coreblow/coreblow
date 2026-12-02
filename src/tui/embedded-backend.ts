@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import { agentCommandFromIngress } from "../agents/agent-command.js";
-import { DEFAULT_PROVIDER } from "../agents/defaults.js";
 import { onAgentEvent, type AgentEventPayload } from "../infra/agent-events.js";
 import { setEmbeddedMode } from "../infra/embedded-mode.js";
 import { defaultRuntime } from "../runtime.js";
@@ -435,7 +434,6 @@ export class EmbeddedTuiBackend implements TuiBackend {
         runId: params.runId,
         messageChannel: "tui",
         channel: "tui",
-        provider: DEFAULT_PROVIDER,
         senderIsOwner: true,
         allowModelOverride: true,
         abortSignal: params.controller.signal,
