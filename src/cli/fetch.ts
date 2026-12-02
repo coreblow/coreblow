@@ -4,6 +4,7 @@ import os from "node:os";
 import process from "node:process";
 import { loadConfig, type CoreBlowConfig } from "../config/config.js";
 import { resolveAgentModelPrimaryValue } from "../config/model-input.js";
+import { DEFAULT_GATEWAY_PORT, resolveGatewayPort } from "../config/paths.js";
 import {
   ansiBg,
   ansiFg,
@@ -119,6 +120,26 @@ async function probeGatewayPort(port: number, timeoutMs = 150): Promise<boolean>
   });
 }
 
+function isValidTcpPort(port: number): boolean {
+  return Number.isInteger(port) && port >= 1 && port <= 65535;
+}
+
+/**
+ * Resolves the Gateway TCP port for `coreblow --fetch`, honoring
+ * `COREBLOW_GATEWAY_PORT` (1-65535) ahead of `cfg.gateway.port` and 18789.
+ */
+export function resolveFetchGatewayPort(
+  cfg?: CoreBlowConfig,
+  env: NodeJS.ProcessEnv = process.env,
+): number {
+  const resolved = resolveGatewayPort(cfg, env);
+  if (isValidTcpPort(resolved)) {
+    return resolved;
+  }
+  const cfgPort = cfg?.gateway?.port;
+  return typeof cfgPort === "number" && isValidTcpPort(cfgPort) ? cfgPort : DEFAULT_GATEWAY_PORT;
+}
+
 export async function collectCoreBlowFetchInfo(params?: {
   cfg?: CoreBlowConfig;
   env?: NodeJS.ProcessEnv;
@@ -134,13 +155,14 @@ export async function collectCoreBlowFetchInfo(params?: {
     }
   }
 
-  const configuredPrimary = resolveAgentModelPrimaryValue(cfg.agents?.defaults?.model)?.trim() ?? "";
-  const agentCount = Array.isArray(cfg.agents?.list) && cfg.agents.list.length > 0 ? cfg.agents.list.length : 1;
+  const configuredPrimary =
+    resolveAgentModelPrimaryValue(cfg.agents?.defaults?.model)?.trim() ?? "";
+  const agentCount =
+    Array.isArray(cfg.agents?.list) && cfg.agents.list.length > 0 ? cfg.agents.list.length : 1;
   const memorySlot = cfg.plugins?.slots?.memory;
   const memoryLabel =
     memorySlot === "none" ? "disabled" : `SQLite (${memorySlot ?? "memory-core"})`;
-  const gatewayPort =
-    typeof cfg.gateway?.port === "number" && cfg.gateway.port > 0 ? cfg.gateway.port : 18789;
+  const gatewayPort = resolveFetchGatewayPort(cfg, env);
   const gatewayOnline =
     params?.probeGateway === false ? false : await probeGatewayPort(gatewayPort);
 
@@ -153,9 +175,7 @@ export async function collectCoreBlowFetchInfo(params?: {
     agents: `${agentCount} (configured)`,
     providers: collectConfiguredProviders(cfg, env),
     memory: memoryLabel,
-    status: gatewayOnline
-      ? `Gateway Online (:${gatewayPort})`
-      : "Local (Gateway offline)",
+    status: gatewayOnline ? `Gateway Online (:${gatewayPort})` : "Local (Gateway offline)",
     gatewayOnline,
   };
 }
@@ -190,12 +210,7 @@ export function formatCoreBlowFetch(
   const orange = ansiFg(COREBLOW_SPIRAL_PALETTE.C, mode);
   const ivory = ansiFg(COREBLOW_SPIRAL_PALETTE.F, mode);
   const muted = ansiFg(COREBLOW_SPIRAL_PALETTE.H, mode);
-  const green =
-    mode === "none"
-      ? ""
-      : mode === "256"
-        ? "\x1b[38;5;46m"
-        : "\x1b[38;2;34;197;94m";
+  const green = mode === "none" ? "" : mode === "256" ? "\x1b[38;5;46m" : "\x1b[38;2;34;197;94m";
   const bold = mode === "none" ? "" : "\x1b[1m";
   const reset = mode === "none" ? "" : "\x1b[0m";
 
