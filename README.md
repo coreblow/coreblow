@@ -233,7 +233,7 @@ See [CONTRIBUTING.md](https://github.com/coreblow/coreblow/blob/main/CONTRIBUTIN
 Further reading:
 - [Architecture Blueprint](https://github.com/coreblow/coreblow/blob/main/docs/ARCHITECTURE.md)
 - [Single-Brain Architecture](https://github.com/coreblow/coreblow/blob/main/docs/SINGLE_BRAIN_ARCHITECTURE.md)
-- [Product Requirements](https://github.com/coreblow/coreblow/blob/main/docs/PRD.md)
+- [Project Vision](https://github.com/coreblow/coreblow/blob/main/docs/VISION.md)
 - [Releases & Upcoming Work](https://github.com/coreblow/coreblow/releases)
 - [Discussions](https://github.com/coreblow/coreblow/discussions)
 - [Issues](https://github.com/coreblow/coreblow/issues)

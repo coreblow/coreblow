@@ -2,7 +2,7 @@
 
 **Document Version:** 2.6.0 (Production GA Baseline)<br />
 **Status:** Production GA Certified (CoreBlow v2.6.0)<br />
-**Related Documents:** [Single-Brain Architecture](./SINGLE_BRAIN_ARCHITECTURE.md) | [Product Requirements](./PRD.md)<br />
+**Related Documents:** [Single-Brain Architecture](./SINGLE_BRAIN_ARCHITECTURE.md) | [Project Vision](./VISION.md)<br />
 **Product Canonical URLs:** [https://coreblow.com](https://coreblow.com) | [https://github.com/coreblow](https://github.com/coreblow)<br />
 **Documentation Portal:** [https://docs.coreblow.com](https://docs.coreblow.com)
 
