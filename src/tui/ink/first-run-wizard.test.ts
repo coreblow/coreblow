@@ -7,12 +7,13 @@ import React from "react";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import {
   isProviderConfigured,
+  normalizeSetupModelId,
   saveProviderSetup,
   type ProviderSetupParams,
 } from "../../cli/setup-state.js";
-import { loadConfig } from "../../config/config.js";
+import { clearConfigCache, loadConfig, writeConfigFile } from "../../config/config.js";
 import type { CoreBlowConfig } from "../../config/types.js";
-import { FirstRunWizard } from "./FirstRunWizard.js";
+import { FirstRunWizard, fetchCustomEndpointModels } from "./FirstRunWizard.js";
 
 function createWizardHarness(
   props: {
@@ -77,10 +78,14 @@ describe("FirstRunWizard setup-state", () => {
     delete process.env.OLLAMA_HOST;
     delete process.env.COREBLOW_CUSTOM_API_KEY;
     delete process.env.COREBLOW_CUSTOM_BASE_URL;
+    clearConfigCache();
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline test endpoint")));
   });
 
   afterEach(() => {
+    vi.unstubAllGlobals();
     process.env = { ...originalEnv };
+    clearConfigCache();
     try {
       fs.rmSync(tempDir, { recursive: true, force: true });
     } catch {}
@@ -199,6 +204,47 @@ describe("FirstRunWizard setup-state", () => {
     });
   });
 
+  it("prefixes slash-namespaced custom model IDs cleanly and updates existing agent allowlists", async () => {
+    await writeConfigFile({
+      agents: {
+        defaults: {
+          models: {
+            "custom-localhost-20128/supergratis": {},
+          },
+        },
+      },
+    } as CoreBlowConfig);
+
+    expect(normalizeSetupModelId("custom", "ag/gemini-4-hydrogen-medium")).toBe(
+      "custom/ag/gemini-4-hydrogen-medium",
+    );
+    expect(normalizeSetupModelId("custom", "custom/ag/gemini-4-hydrogen-medium")).toBe(
+      "custom/ag/gemini-4-hydrogen-medium",
+    );
+
+    await saveProviderSetup({
+      provider: "custom",
+      baseUrl: "http://localhost:20128/v1",
+      apiKey: "sk-local-custom",
+      model: "ag/gemini-4-hydrogen-medium",
+    });
+
+    const cfg = loadConfig();
+    expect(cfg.agents?.defaults?.model).toEqual({
+      primary: "custom/ag/gemini-4-hydrogen-medium",
+    });
+    expect(cfg.agents?.defaults?.models).toMatchObject({
+      "custom-localhost-20128/supergratis": {},
+      "custom/ag/gemini-4-hydrogen-medium": {},
+    });
+    expect(cfg.models?.providers?.custom?.models).toMatchObject([
+      {
+        id: "ag/gemini-4-hydrogen-medium",
+        name: "ag/gemini-4-hydrogen-medium",
+      },
+    ]);
+  });
+
   it("steps back through wizard stages on Esc and calls onCancel on step 1", async () => {
     const h = createWizardHarness();
     await new Promise((r) => setTimeout(r, 30));
@@ -243,8 +289,10 @@ describe("FirstRunWizard setup-state", () => {
     // Enter Custom credentials step
     await h.send("\r");
     const initialCredScreen = h.lastChunk();
-    expect(initialCredScreen).toContain("Base URL (COREBLOW_CUSTOM_BASE_URL):");
-    expect(initialCredScreen).toContain("API Key (optional, COREBLOW_CUSTOM_API_KEY):");
+    expect(initialCredScreen).toContain("Base URL:");
+    expect(initialCredScreen).toContain("API Key:");
+    expect(initialCredScreen).not.toContain("COREBLOW_CUSTOM_BASE_URL");
+    expect(initialCredScreen).not.toContain("COREBLOW_CUSTOM_API_KEY");
     // Strictly empty default — never pre-filled fake URL
     expect(h.fullOutput()).not.toContain("my-llm.local");
 
@@ -282,8 +330,8 @@ describe("FirstRunWizard setup-state", () => {
     await h.send("\t"); // toggles back to apiKey
 
     // Enter from apiKey advances to Model ID step
-    await h.send("\r");
-    expect(h.lastChunk()).toContain("3. Enter Model ID for Custom OpenAI-Compatible Endpoint");
+    await h.send("\r", 50);
+    expect(h.lastChunk()).toContain("3. Enter Model ID (Custom OpenAI-Compatible Endpoint)");
     expect(h.lastChunk()).not.toContain("custom/default");
 
     // Empty Model ID cannot be submitted
@@ -332,8 +380,8 @@ describe("FirstRunWizard setup-state", () => {
     await h.send("\r"); // -> custom credentials
     await h.send("http://127.0.0.1:11434/v1");
     await h.send("\r"); // -> apiKey (empty)
-    await h.send("\r"); // -> model ID step allowed with empty apiKey
-    expect(h.lastChunk()).toContain("3. Enter Model ID for Custom OpenAI-Compatible Endpoint");
+    await h.send("\r", 50); // -> model ID step allowed with empty apiKey
+    expect(h.lastChunk()).toContain("3. Enter Model ID (Custom OpenAI-Compatible Endpoint)");
     await h.send("qwen2.5-coder");
     await h.send("\r", 80);
 
@@ -346,6 +394,79 @@ describe("FirstRunWizard setup-state", () => {
         model: "custom/qwen2.5-coder",
       }),
     );
+    h.instance.unmount();
+  });
+
+  it("auto-fetches models from Base URL /models, lets user pick or Tab to manual entry, and normalizes custom/ prefix", async () => {
+    const fetchMock = vi.fn().mockImplementation(() =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({
+            data: [{ id: "gpt-4o-mini" }, { id: "ag/gemini-4-hydrogen-medium" }],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const directResult = await fetchCustomEndpointModels(
+      "http://localhost:20128/v1",
+      "sk-proxy-123",
+      fetchMock as unknown as typeof fetch,
+    );
+    expect(directResult.models).toEqual(["gpt-4o-mini", "ag/gemini-4-hydrogen-medium"]);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://localhost:20128/v1/models",
+      expect.objectContaining({
+        headers: expect.objectContaining({ Authorization: "Bearer sk-proxy-123" }),
+      }),
+    );
+
+    const onComplete = vi.fn();
+    const h = createWizardHarness({ onComplete });
+    await new Promise((r) => setTimeout(r, 30));
+
+    await h.send("\r"); // -> provider
+    for (let i = 0; i < 5; i += 1) {
+      await h.send("\x1b[B", 15);
+    }
+    await h.send("\r"); // -> credentials
+    await h.send("http://localhost:20128/v1");
+    await h.send("\r"); // -> apiKey
+    await h.send("sk-proxy-123");
+    await h.send("\r", 60); // -> model auto-fetch
+
+    expect(h.lastChunk()).toContain(
+      "3. Select Model from Endpoint (Custom OpenAI-Compatible Endpoint)",
+    );
+    expect(h.lastChunk()).toContain("gpt-4o-mini");
+    expect(h.lastChunk()).toContain("ag/gemini-4-hydrogen-medium");
+
+    // Tab switches to manual entry and Tab back switches to fetched list
+    await h.send("\t");
+    expect(h.lastChunk()).toContain("3. Enter Model ID (Custom OpenAI-Compatible Endpoint)");
+    await h.send("\t");
+    expect(h.lastChunk()).toContain(
+      "3. Select Model from Endpoint (Custom OpenAI-Compatible Endpoint)",
+    );
+
+    // Select second fetched model ("ag/gemini-4-hydrogen-medium") and finish setup
+    await h.send("\x1b[B", 20);
+    await h.send("\r", 80);
+
+    expect(onComplete).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider: "custom",
+        baseUrl: "http://localhost:20128/v1",
+        apiKey: "sk-proxy-123",
+        model: "custom/ag/gemini-4-hydrogen-medium",
+      }),
+    );
+    const cfg = loadConfig();
+    expect(cfg.agents?.defaults?.model).toEqual({
+      primary: "custom/ag/gemini-4-hydrogen-medium",
+    });
     h.instance.unmount();
   });
 });

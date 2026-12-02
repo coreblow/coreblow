@@ -43,7 +43,7 @@ export function normalizeSetupModelId(provider: string, rawModel?: string): stri
     if (trimmed === "custom/" || trimmed.startsWith("/")) {
       return undefined;
     }
-    return trimmed.includes("/") ? trimmed : `custom/${trimmed}`;
+    return trimmed.startsWith("custom/") ? trimmed : `custom/${trimmed}`;
   }
   return trimmed;
 }
@@ -215,6 +215,18 @@ export async function saveProviderSetup(params: ProviderSetupParams): Promise<vo
     nextCfg.agents.defaults.model = {
       primary: normalizedModel,
     };
+    const existingAllowlist = nextCfg.agents.defaults.models;
+    if (
+      existingAllowlist &&
+      typeof existingAllowlist === "object" &&
+      !Array.isArray(existingAllowlist) &&
+      Object.keys(existingAllowlist).length > 0
+    ) {
+      nextCfg.agents.defaults.models = {
+        ...existingAllowlist,
+        [normalizedModel]: existingAllowlist[normalizedModel] ?? {},
+      };
+    }
   }
 
   await writeConfigFile(nextCfg as CoreBlowConfig);

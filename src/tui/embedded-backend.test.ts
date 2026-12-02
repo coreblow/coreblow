@@ -62,7 +62,10 @@ describe("EmbeddedTuiBackend", () => {
 
   it("bridges assistant and lifecycle events into chat events", async () => {
     const { EmbeddedTuiBackend } = await import("./embedded-backend.js");
-    const pending = deferred<{ payloads: Array<{ text: string }>; meta: Record<string, unknown> }>();
+    const pending = deferred<{
+      payloads: Array<{ text: string }>;
+      meta: Record<string, unknown>;
+    }>();
     agentCommandFromIngressMock.mockReturnValueOnce(pending.promise);
 
     const backend = new EmbeddedTuiBackend();
@@ -207,9 +210,33 @@ describe("EmbeddedTuiBackend", () => {
 
     expect(agentCommandFromIngressMock).toHaveBeenCalledTimes(1);
     const ingressOptions = agentCommandFromIngressMock.mock.calls.at(0)?.[0] as
-      | { timeout?: unknown }
+      | { timeout?: unknown; provider?: unknown }
       | undefined;
     expect(ingressOptions?.timeout).toBe("300");
+    expect(ingressOptions?.provider).toBeUndefined();
+  });
+
+  it("does not force anthropic default provider override when routing configured or custom models", async () => {
+    const { EmbeddedTuiBackend } = await import("./embedded-backend.js");
+    agentCommandFromIngressMock.mockResolvedValueOnce({
+      payloads: [{ text: "ok" }],
+      meta: {},
+    });
+
+    const backend = new EmbeddedTuiBackend();
+    backend.start();
+    await backend.sendChat({
+      sessionKey: "agent:main:main",
+      message: "halo",
+      runId: "run-no-provider-override",
+    });
+    await flushMicrotasks();
+
+    const ingressOptions = agentCommandFromIngressMock.mock.calls.at(0)?.[0] as
+      | Record<string, unknown>
+      | undefined;
+    expect(ingressOptions).toBeDefined();
+    expect(ingressOptions).not.toHaveProperty("provider");
   });
 
   it("aborts active local runs and restores embedded mode", async () => {

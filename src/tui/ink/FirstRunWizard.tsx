@@ -1,5 +1,5 @@
 import { Box, Text, useInput } from "ink";
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   normalizeSetupModelId,
   saveProviderSetup,
@@ -75,6 +75,107 @@ const CURATED_MODELS_BY_PROVIDER: Record<string, string[]> = {
   ],
   ollama: ["ollama/llama3.3", "ollama/qwen2.5-coder", "ollama/deepseek-r1"],
 };
+
+function extractEndpointModelIds(payload: unknown): string[] {
+  const rawList: unknown[] = Array.isArray(payload)
+    ? payload
+    : payload && typeof payload === "object"
+      ? Array.isArray((payload as { data?: unknown }).data)
+        ? (payload as { data: unknown[] }).data
+        : Array.isArray((payload as { models?: unknown }).models)
+          ? (payload as { models: unknown[] }).models
+          : []
+      : [];
+
+  const seen = new Set<string>();
+  const models: string[] = [];
+  for (const item of rawList) {
+    let rawId = "";
+    if (typeof item === "string") {
+      rawId = item.trim();
+    } else if (item && typeof item === "object") {
+      const candidate = item as { id?: unknown; name?: unknown; model?: unknown };
+      if (typeof candidate.id === "string") {
+        rawId = candidate.id.trim();
+      } else if (typeof candidate.model === "string") {
+        rawId = candidate.model.trim();
+      } else if (typeof candidate.name === "string") {
+        rawId = candidate.name.trim();
+      }
+    }
+    if (rawId && !seen.has(rawId)) {
+      seen.add(rawId);
+      models.push(rawId);
+    }
+  }
+  return models;
+}
+
+export async function fetchCustomEndpointModels(
+  baseUrl: string,
+  apiKey?: string,
+  fetchImpl: typeof fetch = globalThis.fetch,
+  callerSignal?: AbortSignal,
+): Promise<{ models: string[]; error?: string }> {
+  const trimmedUrl = baseUrl.trim().replace(/\/+$/, "");
+  if (!trimmedUrl) {
+    return { models: [], error: "Empty Base URL" };
+  }
+  const candidates = [`${trimmedUrl}/models`];
+  if (!/\/v1$/i.test(trimmedUrl)) {
+    candidates.push(`${trimmedUrl}/v1/models`);
+  }
+
+  const headers: Record<string, string> = { Accept: "application/json" };
+  if (apiKey?.trim()) {
+    headers.Authorization = `Bearer ${apiKey.trim()}`;
+  }
+
+  let lastError: string | undefined;
+  for (let i = 0; i < candidates.length; i += 1) {
+    const endpoint = candidates[i]!;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4000);
+    const onCallerAbort = () => controller.abort();
+    if (callerSignal) {
+      if (callerSignal.aborted) {
+        clearTimeout(timer);
+        return { models: [] };
+      }
+      callerSignal.addEventListener("abort", onCallerAbort, { once: true });
+    }
+
+    try {
+      const res = await fetchImpl(endpoint, { headers, signal: controller.signal });
+      if (!res.ok) {
+        lastError = `HTTP ${res.status}`;
+        if (res.status === 404 && i < candidates.length - 1) {
+          continue;
+        }
+        return { models: [], error: lastError };
+      }
+      const payload: unknown = await res.json();
+      const models = extractEndpointModelIds(payload);
+      if (models.length === 0) {
+        return { models: [], error: "No models returned by endpoint" };
+      }
+      return { models };
+    } catch (err) {
+      if (callerSignal?.aborted) {
+        return { models: [] };
+      }
+      lastError = err instanceof Error ? err.message : String(err);
+      if (i < candidates.length - 1) {
+        continue;
+      }
+      return { models: [], error: lastError };
+    } finally {
+      clearTimeout(timer);
+      callerSignal?.removeEventListener("abort", onCallerAbort);
+    }
+  }
+  return { models: [], error: lastError };
+}
 
 function isValidHttpUrl(raw: string): boolean {
   const trimmed = raw.trim();
@@ -182,12 +283,58 @@ export const FirstRunWizard: React.FC<FirstRunWizardProps> = ({
   const [apiKey, setApiKey] = useState("");
   const [baseUrl, setBaseUrl] = useState("");
   const [customModel, setCustomModel] = useState("");
+  const [customModelMode, setCustomModelMode] = useState<"select" | "manual">("manual");
+  const [customModelIndex, setCustomModelIndex] = useState(0);
+  const [fetchedModels, setFetchedModels] = useState<string[]>([]);
+  const [fetchingModels, setFetchingModels] = useState(false);
+  const [fetchModelNote, setFetchModelNote] = useState<string | null>(null);
+  const userEditedManualRef = useRef(false);
   const [modelIndex, setModelIndex] = useState(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const selectedProvider = PROVIDERS[providerIndex] || PROVIDERS[0]!;
   const isCustomProvider = selectedProvider.id === "custom";
   const availableModels = CURATED_MODELS_BY_PROVIDER[selectedProvider.id] || ["coreblow/native"];
+
+  useEffect(() => {
+    if (step !== "model" || !isCustomProvider) {
+      return;
+    }
+    const trimmedBase = baseUrl.trim();
+    if (!trimmedBase) {
+      return;
+    }
+    const controller = new AbortController();
+    userEditedManualRef.current = false;
+    setFetchingModels(true);
+    setFetchedModels([]);
+    setFetchModelNote(null);
+    setCustomModelIndex(0);
+    setCustomModelMode("manual");
+
+    void fetchCustomEndpointModels(trimmedBase, apiKey, globalThis.fetch, controller.signal).then(
+      (result) => {
+        if (controller.signal.aborted) {
+          return;
+        }
+        setFetchingModels(false);
+        if (result.models.length > 0) {
+          setFetchedModels(result.models);
+          setCustomModelIndex(0);
+          if (!userEditedManualRef.current) {
+            setCustomModelMode("select");
+          }
+        } else {
+          setFetchModelNote(result.error ?? "No models returned by endpoint");
+        }
+      },
+    );
+
+    return () => {
+      controller.abort();
+      setFetchingModels(false);
+    };
+  }, [step, isCustomProvider, baseUrl, apiKey]);
 
   const submitSetup = (chosenModel: string) => {
     setStep("saving");
@@ -357,6 +504,41 @@ export const FirstRunWizard: React.FC<FirstRunWizardProps> = ({
       // Step 4: Model selection / free-text input & Save
       if (step === "model") {
         if (isCustomProvider) {
+          if (key.tab && fetchedModels.length > 0) {
+            setErrorMsg(null);
+            setCustomModelMode((prev) => (prev === "select" ? "manual" : "select"));
+            return;
+          }
+
+          if (customModelMode === "select" && fetchedModels.length > 0) {
+            const totalChoices = fetchedModels.length + 1; // last item triggers manual entry
+            if (key.upArrow) {
+              setCustomModelIndex((prev) => Math.max(0, prev - 1));
+              return;
+            }
+            if (key.downArrow) {
+              setCustomModelIndex((prev) => Math.min(totalChoices - 1, prev + 1));
+              return;
+            }
+            if (key.return) {
+              if (customModelIndex === fetchedModels.length) {
+                setErrorMsg(null);
+                setCustomModelMode("manual");
+                return;
+              }
+              const chosenRaw = fetchedModels[customModelIndex];
+              const normalizedModel = normalizeSetupModelId("custom", chosenRaw);
+              if (!normalizedModel) {
+                setErrorMsg("Model ID cannot be empty");
+                return;
+              }
+              setErrorMsg(null);
+              submitSetup(normalizedModel);
+              return;
+            }
+            return;
+          }
+
           if (key.return) {
             const normalizedModel = normalizeSetupModelId("custom", customModel);
             if (!normalizedModel) {
@@ -370,6 +552,7 @@ export const FirstRunWizard: React.FC<FirstRunWizardProps> = ({
 
           const edit = applyTextInputEdit(customModel, input, key);
           if (edit.handled) {
+            userEditedManualRef.current = true;
             setCustomModel(edit.next);
             setErrorMsg(null);
           }
@@ -497,13 +680,13 @@ export const FirstRunWizard: React.FC<FirstRunWizardProps> = ({
           </Text>
           <Box flexDirection="column" marginY={1}>
             <WizardTextField
-              label="Base URL (COREBLOW_CUSTOM_BASE_URL)"
+              label="Base URL"
               value={baseUrl}
               focused={credentialField === "baseUrl"}
               masked={false}
             />
             <WizardTextField
-              label="API Key (optional, COREBLOW_CUSTOM_API_KEY)"
+              label="API Key"
               value={apiKey}
               focused={credentialField === "apiKey"}
               masked={true}
@@ -550,17 +733,102 @@ export const FirstRunWizard: React.FC<FirstRunWizardProps> = ({
       {step === "model" && isCustomProvider && (
         <Box flexDirection="column" marginY={1}>
           <Text bold color={inkPalette.text}>
-            3. Enter Model ID for {selectedProvider.label}
+            3.{" "}
+            {customModelMode === "select" && fetchedModels.length > 0
+              ? "Select Model from Endpoint"
+              : "Enter Model ID"}{" "}
+            ({selectedProvider.label})
           </Text>
-          <Box marginY={1}>
-            <WizardTextField label="Model ID" value={customModel} focused={true} masked={false} />
-          </Box>
-          <Text color={inkPalette.dim} dimColor>
-            Example: gpt-4o-mini, llama3.3, or custom/my-model (prefixes custom/ if omitted).
-          </Text>
-          <Text color={inkPalette.dim} dimColor>
-            Ctrl+U clear · Enter save & finish · Esc back
-          </Text>
+          {fetchingModels && (
+            <Box marginTop={1}>
+              <Text color={inkPalette.accentSoft}>Fetching available models from endpoint...</Text>
+            </Box>
+          )}
+          {!fetchingModels && fetchModelNote && fetchedModels.length === 0 && (
+            <Box marginTop={1}>
+              <Text color={inkPalette.dim} dimColor>
+                Could not auto-list models ({fetchModelNote}) — enter Model ID manually:
+              </Text>
+            </Box>
+          )}
+          {customModelMode === "select" && fetchedModels.length > 0 ? (
+            (() => {
+              const choices = [...fetchedModels, "Enter Model ID manually..."];
+              const windowSize = 8;
+              const windowStart = Math.max(
+                0,
+                Math.min(
+                  customModelIndex - Math.floor(windowSize / 2),
+                  Math.max(0, choices.length - windowSize),
+                ),
+              );
+              const visibleChoices = choices.slice(windowStart, windowStart + windowSize);
+              return (
+                <Box flexDirection="column" marginY={1}>
+                  {windowStart > 0 && (
+                    <Text color={inkPalette.dim} dimColor>
+                      ↑ {windowStart} more above
+                    </Text>
+                  )}
+                  {visibleChoices.map((item, offset) => {
+                    const idx = windowStart + offset;
+                    const isSelected = idx === customModelIndex;
+                    const isManualOption = idx === fetchedModels.length;
+                    return (
+                      <Box key={`${idx}:${item}`}>
+                        <Text color={isSelected ? inkPalette.accent : inkPalette.dim}>
+                          {isSelected ? "❯ " : "  "}
+                        </Text>
+                        <Text
+                          bold={isSelected}
+                          italic={isManualOption}
+                          color={
+                            isSelected
+                              ? inkPalette.text
+                              : isManualOption
+                                ? inkPalette.accentSoft
+                                : inkPalette.dim
+                          }
+                        >
+                          {item}
+                        </Text>
+                      </Box>
+                    );
+                  })}
+                  {windowStart + windowSize < choices.length && (
+                    <Text color={inkPalette.dim} dimColor>
+                      ↓ {choices.length - (windowStart + windowSize)} more below
+                    </Text>
+                  )}
+                  <Box marginTop={1}>
+                    <Text color={inkPalette.dim} dimColor>
+                      ▲▼ select model · Tab type manually · Enter save & finish · Esc back
+                    </Text>
+                  </Box>
+                </Box>
+              );
+            })()
+          ) : (
+            <Box flexDirection="column">
+              <Box marginY={1}>
+                <WizardTextField
+                  label="Model ID"
+                  value={customModel}
+                  focused={true}
+                  masked={false}
+                />
+              </Box>
+              <Text color={inkPalette.dim} dimColor>
+                Example: ag/gemini-4-hydrogen-medium or gpt-4o-mini (prefixes custom/
+                automatically).
+              </Text>
+              <Text color={inkPalette.dim} dimColor>
+                {fetchedModels.length > 0
+                  ? "Tab choose from fetched list · Ctrl+U clear · Enter save & finish · Esc back"
+                  : "Ctrl+U clear · Enter save & finish · Esc back"}
+              </Text>
+            </Box>
+          )}
         </Box>
       )}
 
