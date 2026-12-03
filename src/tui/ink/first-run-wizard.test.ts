@@ -8,10 +8,18 @@ import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import {
   isProviderConfigured,
   normalizeSetupModelId,
+  saveDefaultModelConfig,
   saveProviderSetup,
   type ProviderSetupParams,
 } from "../../cli/setup-state.js";
-import { clearConfigCache, loadConfig, writeConfigFile } from "../../config/config.js";
+import {
+  clearConfigCache,
+  clearRuntimeConfigSnapshot,
+  getRuntimeConfigSnapshot,
+  loadConfig,
+  setRuntimeConfigSnapshot,
+  writeConfigFile,
+} from "../../config/config.js";
 import type { CoreBlowConfig } from "../../config/types.js";
 import { FirstRunWizard, fetchCustomEndpointModels } from "./FirstRunWizard.js";
 
@@ -19,6 +27,7 @@ function createWizardHarness(
   props: {
     onComplete?: (setup: ProviderSetupParams) => void;
     onCancel?: () => void;
+    initialProviderId?: string;
   } = {},
 ) {
   const stdin = new PassThrough() as PassThrough & {
@@ -43,6 +52,7 @@ function createWizardHarness(
     React.createElement(FirstRunWizard, {
       onComplete,
       onCancel,
+      initialProviderId: props.initialProviderId,
     }),
     {
       stdin: stdin as unknown as NodeJS.ReadStream,
@@ -78,6 +88,7 @@ describe("FirstRunWizard setup-state", () => {
     delete process.env.OLLAMA_HOST;
     delete process.env.COREBLOW_CUSTOM_API_KEY;
     delete process.env.COREBLOW_CUSTOM_BASE_URL;
+    clearRuntimeConfigSnapshot();
     clearConfigCache();
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline test endpoint")));
   });
@@ -85,6 +96,7 @@ describe("FirstRunWizard setup-state", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     process.env = { ...originalEnv };
+    clearRuntimeConfigSnapshot();
     clearConfigCache();
     try {
       fs.rmSync(tempDir, { recursive: true, force: true });
@@ -209,6 +221,7 @@ describe("FirstRunWizard setup-state", () => {
       agents: {
         defaults: {
           models: {
+            "openai/gpt-4o": {},
             "custom-localhost-20128/supergratis": {},
           },
         },
@@ -233,8 +246,8 @@ describe("FirstRunWizard setup-state", () => {
     expect(cfg.agents?.defaults?.model).toEqual({
       primary: "custom/ag/gemini-4-hydrogen-medium",
     });
-    expect(cfg.agents?.defaults?.models).toMatchObject({
-      "custom-localhost-20128/supergratis": {},
+    expect(cfg.agents?.defaults?.models).toEqual({
+      "openai/gpt-4o": {},
       "custom/ag/gemini-4-hydrogen-medium": {},
     });
     expect(cfg.models?.providers?.custom?.models).toMatchObject([
@@ -468,5 +481,131 @@ describe("FirstRunWizard setup-state", () => {
       primary: "custom/ag/gemini-4-hydrogen-medium",
     });
     h.instance.unmount();
+  });
+
+  it("persists /setup updates cleanly without snapshot rollback even when setRuntimeConfigSnapshot is active and removes legacy custom-* entries", async () => {
+    const staleConfig: CoreBlowConfig = {
+      agents: {
+        defaults: {
+          model: { primary: "ag/gemini-4-hydrogen-medium" },
+          models: {
+            "custom-localhost-20128/supergratis": {},
+          },
+        },
+      },
+      models: {
+        providers: {
+          "custom-localhost-20128": {
+            baseUrl: "http://localhost:20128/v1",
+            apiKey: "old-key",
+            api: "openai-completions",
+            models: [
+              {
+                id: "supergratis",
+                name: "supergratis",
+                reasoning: false,
+                input: ["text"],
+                cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+                contextWindow: 128000,
+                maxTokens: 4096,
+              },
+            ],
+          },
+        },
+      },
+    };
+
+    await writeConfigFile(staleConfig);
+    setRuntimeConfigSnapshot(staleConfig, structuredClone(staleConfig));
+
+    await saveProviderSetup({
+      provider: "custom",
+      baseUrl: "http://localhost:20128/v1",
+      apiKey: "sk-new-custom-key",
+      model: "ag/gemini-4-hydrogen-medium",
+    });
+
+    expect(getRuntimeConfigSnapshot()).toBeNull();
+
+    const diskCfg = JSON.parse(
+      fs.readFileSync(path.join(tempDir, "coreblow.json"), "utf8"),
+    ) as CoreBlowConfig;
+    expect(diskCfg.agents?.defaults?.model).toEqual({
+      primary: "custom/ag/gemini-4-hydrogen-medium",
+    });
+    expect(diskCfg.models?.providers?.["custom-localhost-20128"]).toBeUndefined();
+    expect(diskCfg.agents?.defaults?.models).toEqual({
+      "custom/ag/gemini-4-hydrogen-medium": {},
+    });
+
+    const freshLoaded = loadConfig();
+    expect(freshLoaded.agents?.defaults?.model).toEqual({
+      primary: "custom/ag/gemini-4-hydrogen-medium",
+    });
+  });
+
+  it("saveDefaultModelConfig switches default model cleanly while snapshot is active and preserves providers.custom intact", async () => {
+    const initialCfg: CoreBlowConfig = {
+      agents: {
+        defaults: {
+          model: { primary: "custom/ag/gemini-4-hydrogen-medium" },
+          models: {
+            "custom/ag/gemini-4-hydrogen-medium": {},
+          },
+        },
+      },
+      models: {
+        providers: {
+          custom: {
+            baseUrl: "http://localhost:20128/v1",
+            apiKey: "sk-keep-me",
+            api: "openai-completions",
+            models: [
+              {
+                id: "ag/gemini-4-hydrogen-medium",
+                name: "ag/gemini-4-hydrogen-medium",
+                reasoning: false,
+                input: ["text"],
+                cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+                contextWindow: 200000,
+                maxTokens: 8192,
+              },
+            ],
+          },
+        },
+      },
+    } as CoreBlowConfig;
+
+    await writeConfigFile(initialCfg);
+    setRuntimeConfigSnapshot(initialCfg, structuredClone(initialCfg));
+
+    await saveDefaultModelConfig({ model: "anthropic/claude-3-7-sonnet" });
+
+    const reloaded = loadConfig();
+    expect(reloaded.agents?.defaults?.model).toEqual({
+      primary: "anthropic/claude-3-7-sonnet",
+    });
+    expect(reloaded.agents?.defaults?.models).toMatchObject({
+      "custom/ag/gemini-4-hydrogen-medium": {},
+      "anthropic/claude-3-7-sonnet": {},
+    });
+    // Custom endpoint remains intact and schema-valid
+    expect(reloaded.models?.providers?.custom).toMatchObject({
+      baseUrl: "http://localhost:20128/v1",
+      apiKey: "sk-keep-me",
+    });
+  });
+
+  it("opens directly to provider credentials when initialProviderId is supplied", async () => {
+    const hCustom = createWizardHarness({ initialProviderId: "custom" });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(hCustom.lastChunk()).toContain("Configure Custom OpenAI-Compatible Endpoint");
+    expect(hCustom.lastChunk()).toContain("Base URL:");
+    hCustom.instance.unmount();
+
+    const hGemini = createWizardHarness({ initialProviderId: "google" });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(hGemini.lastChunk()).toContain("Enter API Key for Google Gemini");
+    hGemini.instance.unmount();
   });
 });

@@ -1,22 +1,93 @@
-import React from "react";
-import { render } from "ink";
+import { Box, Text, render } from "ink";
+import React, { useState } from "react";
 import type { LiveModelDiscoveryResult } from "../../agents/live-model-discovery.js";
-import { writeConfigFile } from "../../config/config-io.js";
-import { loadConfig } from "../../config/config.js";
-import { cleanupStaleProviderConfig, normalizeModelId, splitModelRef, type ReasoningEffort } from "./model-picker-utils.js";
+import { saveDefaultModelConfig } from "../../cli/setup-state.js";
+import { normalizeModelId, splitModelRef, type ReasoningEffort } from "./model-picker-utils.js";
 import { ModelPickerModal } from "./ModelPickerModal.js";
+import { inkPalette } from "./theme.js";
 
 export type InteractiveModelPickerOutcome =
   | { action: "selected"; modelId: string; effort: ReasoningEffort; saveDefault: boolean }
-  | { action: "configure" }
+  | { action: "configure"; providerId?: string }
   | { action: "cancelled" };
 
-export async function runInteractiveModelPicker(params: {
+export interface RunInteractiveModelPickerParams {
   discovery: LiveModelDiscoveryResult;
   currentModel: string;
   currentSource?: string;
   currentEffort?: ReasoningEffort;
-}): Promise<InteractiveModelPickerOutcome> {
+  showCanonicalProviders?: boolean;
+}
+
+export const StandaloneModelPicker: React.FC<
+  RunInteractiveModelPickerParams & {
+    onOutcome: (outcome: InteractiveModelPickerOutcome) => void;
+  }
+> = ({
+  discovery,
+  currentModel,
+  currentSource,
+  currentEffort,
+  showCanonicalProviders = true,
+  onOutcome,
+}) => {
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+
+  return (
+    <Box flexDirection="column">
+      {saveError && (
+        <Box marginBottom={1}>
+          <Text color={inkPalette.error}>Failed to save default model: {saveError}</Text>
+        </Box>
+      )}
+      <ModelPickerModal
+        models={discovery.models}
+        providerGroups={discovery.providers}
+        showCanonicalProviders={showCanonicalProviders}
+        currentModel={currentModel}
+        currentSource={currentSource}
+        currentEffort={currentEffort ?? "off"}
+        isActive={!isSaving}
+        onSelect={(modelId, effort, saveDefault) => {
+          if (isSaving) {
+            return;
+          }
+          const nextProvider = splitModelRef(modelId).provider;
+          const normalized = normalizeModelId(nextProvider, modelId);
+
+          if (!saveDefault) {
+            onOutcome({ action: "selected", modelId: normalized, effort, saveDefault });
+            return;
+          }
+
+          setIsSaving(true);
+          setSaveError(null);
+          void saveDefaultModelConfig({ model: normalized })
+            .then(() => {
+              onOutcome({ action: "selected", modelId: normalized, effort, saveDefault });
+            })
+            .catch((err) => {
+              setIsSaving(false);
+              setSaveError(err instanceof Error ? err.message : String(err));
+            });
+        }}
+        onConfigureProvider={(providerId) =>
+          onOutcome(providerId ? { action: "configure", providerId } : { action: "configure" })
+        }
+        onClose={() => {
+          if (!isSaving) {
+            onOutcome({ action: "cancelled" });
+          }
+        }}
+      />
+    </Box>
+  );
+};
+
+export async function runInteractiveModelPicker(
+  params: RunInteractiveModelPickerParams,
+): Promise<InteractiveModelPickerOutcome> {
   return await new Promise<InteractiveModelPickerOutcome>((resolve) => {
     let settled = false;
     let instance: ReturnType<typeof render>;
@@ -39,44 +110,8 @@ export async function runInteractiveModelPicker(params: {
       resolve(outcome);
     };
 
-    instance = render(
-      <ModelPickerModal
-        models={params.discovery.models}
-        providerGroups={params.discovery.providers}
-        currentModel={params.currentModel}
-        currentSource={params.currentSource}
-        currentEffort={params.currentEffort ?? "off"}
-        onSelect={(modelId, effort, saveDefault) => {
-          const isUnconfiguredCurrent =
-            !params.currentModel ||
-            params.currentModel === "not configured" ||
-            params.currentModel === "unconfigured";
-          const prevProvider = isUnconfiguredCurrent ? "" : splitModelRef(params.currentModel).provider;
-          const nextProvider = splitModelRef(modelId).provider;
-          const normalized = normalizeModelId(nextProvider, modelId);
-
-          if (saveDefault) {
-            const updatedCfg = cleanupStaleProviderConfig(
-              prevProvider,
-              nextProvider,
-              loadConfig(),
-            );
-            if (!updatedCfg.agents) {
-              updatedCfg.agents = {};
-            }
-            if (!updatedCfg.agents.defaults) {
-              updatedCfg.agents.defaults = {};
-            }
-            updatedCfg.agents.defaults.model = { primary: normalized };
-            void writeConfigFile(updatedCfg);
-          }
-
-          done({ action: "selected", modelId: normalized, effort, saveDefault });
-        }}
-        onConfigureProvider={() => done({ action: "configure" })}
-        onClose={() => done({ action: "cancelled" })}
-      />,
-      { exitOnCtrlC: true },
-    );
+    instance = render(<StandaloneModelPicker {...params} onOutcome={done} />, {
+      exitOnCtrlC: true,
+    });
   });
 }

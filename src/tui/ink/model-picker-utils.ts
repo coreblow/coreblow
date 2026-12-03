@@ -62,13 +62,13 @@ export function cleanupStaleProviderConfig(
   nextProvider: string,
   cfg: CoreBlowConfig,
 ): CoreBlowConfig {
+  const updated = structuredClone(cfg) as Record<string, any>;
   if (!prevProvider || !nextProvider || prevProvider === nextProvider) {
-    return cfg;
+    return updated as CoreBlowConfig;
   }
 
-  const updated: Record<string, any> = { ...cfg };
   if (updated.models?.providers?.[prevProvider]) {
-    // If switching away from a custom endpoint, remove stale custom baseUrl
+    // If switching away from a custom endpoint, remove stale custom baseUrl on the clone
     const prevCfg = { ...updated.models.providers[prevProvider] };
     if (prevProvider === "custom") {
       delete prevCfg.baseUrl;

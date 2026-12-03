@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from "react";
 import { Box, Text, useInput } from "ink";
+import React, { useMemo, useState } from "react";
 import type { TuiModelChoice } from "../tui-backend.js";
 import {
   cycleReasoningEffort,
@@ -19,11 +19,12 @@ export interface ModelPickerProviderGroup {
 export interface ModelPickerModalProps {
   models: TuiModelChoice[];
   providerGroups?: ModelPickerProviderGroup[];
+  showCanonicalProviders?: boolean;
   currentModel?: string;
   currentSource?: string;
   currentEffort?: ReasoningEffort;
   onSelect: (modelId: string, effort: ReasoningEffort, saveDefault: boolean) => void;
-  onConfigureProvider?: () => void;
+  onConfigureProvider?: (providerId?: string) => void;
   onClose: () => void;
   isActive?: boolean;
 }
@@ -36,37 +37,120 @@ const EFFORT_IMPACT_NOTES: Record<ReasoningEffort, string> = {
   max: "Maximum reasoning budget for hard debugging and verification.",
 };
 
+const CANONICAL_PROVIDER_LIST: ReadonlyArray<{ id: string; label: string }> = [
+  { id: "gemini", label: "Gemini" },
+  { id: "anthropic", label: "Anthropic" },
+  { id: "openai", label: "OpenAI" },
+  { id: "custom", label: "Custom" },
+];
+
+function normalizeGroupProviderId(rawId: string): string {
+  const lower = rawId.trim().toLowerCase();
+  if (lower === "google" || lower === "gemini") {
+    return "gemini";
+  }
+  if (lower === "custom" || lower.startsWith("custom-")) {
+    return "custom";
+  }
+  return lower || "default";
+}
+
+function formatProviderLabel(id: string): string {
+  switch (id) {
+    case "gemini":
+    case "google":
+      return "Gemini";
+    case "anthropic":
+      return "Anthropic";
+    case "openai":
+      return "OpenAI";
+    case "custom":
+      return "Custom";
+    case "ollama":
+      return "Ollama";
+    case "openrouter":
+      return "OpenRouter";
+    default:
+      return `${id.charAt(0).toUpperCase()}${id.slice(1)}`;
+  }
+}
+
 function buildProviderGroups(
   models: TuiModelChoice[],
   explicitGroups?: ModelPickerProviderGroup[],
+  showCanonicalProviders = false,
 ): ModelPickerProviderGroup[] {
-  if (explicitGroups && explicitGroups.length > 0) {
-    return explicitGroups.filter((g) => g.models.length > 0);
-  }
   const map = new Map<string, ModelPickerProviderGroup>();
-  for (const m of models) {
-    const providerKey = (m.provider || splitModelRef(m.id).provider || "default").toLowerCase();
-    const existing = map.get(providerKey);
+
+  const ensureGroup = (rawId: string, source?: string): ModelPickerProviderGroup => {
+    const key = normalizeGroupProviderId(rawId);
+    const existing = map.get(key);
     if (existing) {
-      existing.models.push(m);
-    } else {
-      map.set(providerKey, {
-        id: providerKey,
-        label:
-          providerKey === "ollama"
-            ? "Ollama (local)"
-            : `${providerKey.charAt(0).toUpperCase()}${providerKey.slice(1)}`,
-        source: m.source,
-        models: [m],
-      });
+      return existing;
+    }
+    const created: ModelPickerProviderGroup = {
+      id: key,
+      label: formatProviderLabel(key),
+      source,
+      models: [],
+    };
+    map.set(key, created);
+    return created;
+  };
+
+  if (explicitGroups && explicitGroups.length > 0) {
+    for (const explicit of explicitGroups) {
+      if (explicit.models.length === 0) {
+        continue;
+      }
+      const group = ensureGroup(explicit.id, explicit.source);
+      const seenIds = new Set(group.models.map((m) => m.id));
+      for (const m of explicit.models) {
+        if (!seenIds.has(m.id)) {
+          seenIds.add(m.id);
+          group.models.push(m);
+        }
+      }
+    }
+  } else {
+    for (const m of models) {
+      const rawProvider = m.provider || splitModelRef(m.id).provider || "default";
+      const group = ensureGroup(rawProvider, m.source);
+      if (!group.models.some((existing) => existing.id === m.id)) {
+        group.models.push(m);
+      }
     }
   }
-  return Array.from(map.values());
+
+  if (!showCanonicalProviders) {
+    return Array.from(map.values()).filter((g) => g.models.length > 0);
+  }
+
+  const ordered: ModelPickerProviderGroup[] = CANONICAL_PROVIDER_LIST.map((spec) => {
+    const existing = map.get(spec.id);
+    if (existing) {
+      return { ...existing, label: spec.label };
+    }
+    return {
+      id: spec.id,
+      label: spec.label,
+      models: [],
+    };
+  });
+
+  for (const [key, group] of map.entries()) {
+    if (!CANONICAL_PROVIDER_LIST.some((spec) => spec.id === key) && group.models.length > 0) {
+      ordered.push(group);
+    }
+  }
+
+  return ordered;
 }
 
 export const ModelPickerModal: React.FC<ModelPickerModalProps> = ({
   models,
   providerGroups: explicitGroups,
+  showCanonicalProviders = false,
   currentModel = "not configured",
   currentSource,
   currentEffort = "off",
@@ -94,8 +178,8 @@ export const ModelPickerModal: React.FC<ModelPickerModalProps> = ({
   }, [models]);
 
   const groups = useMemo(
-    () => buildProviderGroups(normalizedModels, explicitGroups),
-    [normalizedModels, explicitGroups],
+    () => buildProviderGroups(normalizedModels, explicitGroups, showCanonicalProviders),
+    [normalizedModels, explicitGroups, showCanonicalProviders],
   );
 
   // Adaptive 1-step / 2-step flow: show provider step only when >1 provider is ready,
@@ -109,7 +193,8 @@ export const ModelPickerModal: React.FC<ModelPickerModalProps> = ({
         (m) =>
           m.id.toLowerCase().includes(q) ||
           m.name.toLowerCase().includes(q) ||
-          m.provider.toLowerCase().includes(q),
+          m.provider.toLowerCase().includes(q) ||
+          normalizeGroupProviderId(m.provider).includes(q),
       );
     }
     if (selectedProviderId) {
@@ -137,7 +222,7 @@ export const ModelPickerModal: React.FC<ModelPickerModalProps> = ({
 
   const activateModelRow = (idx: number, saveDefault: boolean) => {
     if (onConfigureProvider && idx === activeProviderModels.length) {
-      onConfigureProvider();
+      onConfigureProvider(selectedProviderId ?? undefined);
       return;
     }
     const chosen = activeProviderModels[idx];
@@ -150,6 +235,10 @@ export const ModelPickerModal: React.FC<ModelPickerModalProps> = ({
     if (idx < groups.length) {
       const group = groups[idx];
       if (group) {
+        if (group.models.length === 0 && onConfigureProvider) {
+          onConfigureProvider(group.id);
+          return;
+        }
         setSelectedProviderId(group.id);
         setSelectedIndex(0);
       }
@@ -179,65 +268,67 @@ export const ModelPickerModal: React.FC<ModelPickerModalProps> = ({
         return;
       }
 
-    if (key.upArrow) {
-      setSelectedIndex((prev) => Math.max(0, prev - 1));
-      return;
-    }
-
-    if (key.downArrow) {
-      setSelectedIndex((prev) => Math.min(maxIndex, prev + 1));
-      return;
-    }
-
-    if (key.leftArrow) {
-      setEffort((prev) => cycleReasoningEffort(prev, "left"));
-      return;
-    }
-
-    if (key.rightArrow) {
-      setEffort((prev) => cycleReasoningEffort(prev, "right"));
-      return;
-    }
-
-    if (key.return) {
-      if (isProviderStep) {
-        activateProviderRow(safeIndex);
-      } else {
-        activateModelRow(safeIndex, true);
-      }
-      return;
-    }
-
-    if (!isProviderStep && input === "s" && filter.length === 0) {
-      activateModelRow(safeIndex, false);
-      return;
-    }
-
-    // Number keys 1-9 jump/select directly when not filtering
-    if (filter.length === 0 && /^[1-9]$/.test(input)) {
-      const idx = Number(input) - 1;
-      if (isProviderStep && idx <= maxIndex) {
-        activateProviderRow(idx);
+      if (key.upArrow) {
+        setSelectedIndex((prev) => Math.max(0, prev - 1));
         return;
       }
-      if (!isProviderStep && idx < activeProviderModels.length) {
-        activateModelRow(idx, true);
-        return;
-      }
-    }
 
-    if (!isProviderStep) {
-      if (key.backspace || key.delete) {
-        setFilter((prev) => prev.slice(0, -1));
-        setSelectedIndex(0);
+      if (key.downArrow) {
+        setSelectedIndex((prev) => Math.min(maxIndex, prev + 1));
         return;
       }
-      if (input && !key.ctrl && !key.meta) {
-        setFilter((prev) => prev + input);
-        setSelectedIndex(0);
+
+      if (key.leftArrow) {
+        setEffort((prev) => cycleReasoningEffort(prev, "left"));
+        return;
       }
-    }
-  }, { isActive });
+
+      if (key.rightArrow) {
+        setEffort((prev) => cycleReasoningEffort(prev, "right"));
+        return;
+      }
+
+      if (key.return) {
+        if (isProviderStep) {
+          activateProviderRow(safeIndex);
+        } else {
+          activateModelRow(safeIndex, true);
+        }
+        return;
+      }
+
+      if (!isProviderStep && input === "s" && filter.length === 0) {
+        activateModelRow(safeIndex, false);
+        return;
+      }
+
+      // Number keys 1-9 jump/select directly when not filtering
+      if (filter.length === 0 && /^[1-9]$/.test(input)) {
+        const idx = Number(input) - 1;
+        if (isProviderStep && idx <= maxIndex) {
+          activateProviderRow(idx);
+          return;
+        }
+        if (!isProviderStep && idx < activeProviderModels.length) {
+          activateModelRow(idx, true);
+          return;
+        }
+      }
+
+      if (!isProviderStep) {
+        if (key.backspace || key.delete) {
+          setFilter((prev) => prev.slice(0, -1));
+          setSelectedIndex(0);
+          return;
+        }
+        if (input && !key.ctrl && !key.meta) {
+          setFilter((prev) => prev + input);
+          setSelectedIndex(0);
+        }
+      }
+    },
+    { isActive },
+  );
 
   return (
     <Box
@@ -278,7 +369,7 @@ export const ModelPickerModal: React.FC<ModelPickerModalProps> = ({
           <>
             {groups.map((group, idx) => {
               const isSelected = idx === safeIndex;
-              const numLabel = idx < 9 ? `${idx + 1}. ` : "   ";
+              const numLabel = showCanonicalProviders || idx >= 9 ? "" : `${idx + 1}. `;
               return (
                 <Box key={group.id} justifyContent="space-between">
                   <Box>
@@ -290,9 +381,15 @@ export const ModelPickerModal: React.FC<ModelPickerModalProps> = ({
                       {group.label}
                     </Text>
                   </Box>
-                  <Text color={inkPalette.accentSoft}>
-                    {group.models.length} {group.models.length === 1 ? "model" : "models"}
-                  </Text>
+                  {group.models.length > 0 ? (
+                    <Text color={inkPalette.accentSoft}>
+                      {group.models.length} {group.models.length === 1 ? "model" : "models"}
+                    </Text>
+                  ) : (
+                    <Text color={inkPalette.dim} dimColor>
+                      setup needed
+                    </Text>
+                  )}
                 </Box>
               );
             })}
@@ -352,7 +449,8 @@ export const ModelPickerModal: React.FC<ModelPickerModalProps> = ({
                     safeIndex === activeProviderModels.length ? inkPalette.accent : inkPalette.dim
                   }
                 >
-                  {safeIndex === activeProviderModels.length ? "❯ " : "  "}Configure another provider...
+                  {safeIndex === activeProviderModels.length ? "❯ " : "  "}Configure another
+                  provider...
                 </Text>
               </Box>
             )}
