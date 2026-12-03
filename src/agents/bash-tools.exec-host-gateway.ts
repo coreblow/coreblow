@@ -1,4 +1,6 @@
 import type { AgentToolResult } from "@mariozechner/pi-agent-core";
+import { requestEmbeddedExecApproval } from "../infra/embedded-exec-approval.js";
+import { isEmbeddedMode } from "../infra/embedded-mode.js";
 import {
   addAllowlistEntry,
   type ExecAsk,
@@ -162,6 +164,69 @@ export async function processGatewayAllowlist(
     params.warnings.push(
       "Warning: heredoc execution requires explicit approval in allowlist mode.",
     );
+  }
+
+  if (requiresAsk && isEmbeddedMode()) {
+    const descriptionParts: string[] = [];
+    if (obfuscation.detected) {
+      descriptionParts.push(`Obfuscation detected: ${obfuscation.reasons.join("; ")}`);
+    }
+    if (inlineEvalHit) {
+      descriptionParts.push(`Inline eval: ${describeInterpreterInlineEval(inlineEvalHit)}`);
+    }
+    if (requiresHeredocApproval) {
+      descriptionParts.push("Contains heredoc execution");
+    }
+
+    const { handled, decision } = await requestEmbeddedExecApproval({
+      tool: "exec",
+      command: params.command,
+      workdir: params.workdir,
+      agentId: params.agentId,
+      sessionKey: params.sessionKey,
+      description: descriptionParts.length > 0 ? descriptionParts.join(" · ") : undefined,
+    });
+
+    let approved = false;
+    if (handled) {
+      if (decision === "allow_once" || decision === "allow_session") {
+        approved = true;
+      } else if (decision === "allow_always") {
+        approved = true;
+        if (hostSecurity === "allowlist" && !requiresInlineEvalApproval && !obfuscation.detected) {
+          const patterns = resolveAllowAlwaysPatterns({
+            segments: allowlistEval.segments,
+            cwd: params.workdir,
+            env: params.env,
+            platform: process.platform,
+          });
+          for (const pattern of patterns) {
+            if (pattern) {
+              addAllowlistEntry(approvals.file, params.agentId, pattern);
+            }
+          }
+        }
+      }
+    } else if (askFallback === "full") {
+      approved = true;
+    } else if (askFallback === "allowlist" && analysisOk && allowlistSatisfied) {
+      approved = true;
+    }
+
+    if (!approved) {
+      const reason = handled
+        ? "user denied in embedded TUI"
+        : `embedded approval unavailable (askFallback=${askFallback})`;
+      throw new Error(`exec denied (${reason}): ${params.command}`);
+    }
+
+    recordMatchedAllowlistUse(
+      resolveApprovalAuditCandidatePath(
+        allowlistEval.segments[0]?.resolution ?? null,
+        params.workdir,
+      ),
+    );
+    return { execCommandOverride: enforcedCommand };
   }
 
   if (requiresAsk) {
