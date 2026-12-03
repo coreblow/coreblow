@@ -5,6 +5,9 @@ export const TOOL_SEARCH_BRIDGE_NAMES = ["tool_search", "tool_describe", "tool_c
 export const DEFAULT_TOOL_SEARCH_CORE_TOOLS = [
   "read",
   "write",
+  "edit",
+  "exec",
+  "web_fetch",
   "memory_search",
   ...TOOL_SEARCH_BRIDGE_NAMES,
 ] as const;
@@ -39,7 +42,9 @@ function firstSentenceSummary(text: string): string {
   return clean.length <= 120 ? clean : `${clean.slice(0, 117)}...`;
 }
 
-export function estimateToolSchemaTokens(tools: ReadonlyArray<{ name: string; description?: string; parameters?: unknown }>): number {
+export function estimateToolSchemaTokens(
+  tools: ReadonlyArray<{ name: string; description?: string; parameters?: unknown }>,
+): number {
   const chars = tools.reduce((total, tool) => {
     const serialized = JSON.stringify({
       name: tool.name,
@@ -55,7 +60,9 @@ export function estimateToolSchemaTokens(tools: ReadonlyArray<{ name: string; de
  * Builds a stateless catalog from the live policy-filtered tool array on every assembly.
  * Never persisted per session so tool additions/removals never drift.
  */
-export function buildStatelessToolCatalog(deferredTools: ReadonlyArray<AgentTool>): ToolSearchCatalog {
+export function buildStatelessToolCatalog(
+  deferredTools: ReadonlyArray<AgentTool>,
+): ToolSearchCatalog {
   const sorted = [...deferredTools].toSorted((a, b) => a.name.localeCompare(b.name));
   const entries: ToolSearchCatalogEntry[] = [];
   const byName = new Map<string, ToolSearchCatalogEntry>();
@@ -156,12 +163,12 @@ export function buildCompactToolListing(params: {
     return { text: fullBlock, tier: "full" };
   }
 
-  const namesBlock = header + `Available deferred tools: ${catalog.entries.map((e) => e.name).join(", ")}`;
+  const namesBlock =
+    header + `Available deferred tools: ${catalog.entries.map((e) => e.name).join(", ")}`;
   if (namesBlock.length <= budgetChars) {
     return { text: namesBlock, tier: "names" };
   }
 
-  const bareBlock =
-    `${header}${catalog.entries.length} deferred tools available. Call tool_search(query) to find tools by capability.`;
+  const bareBlock = `${header}${catalog.entries.length} deferred tools available. Call tool_search(query) to find tools by capability.`;
   return { text: bareBlock, tier: "bare" };
 }

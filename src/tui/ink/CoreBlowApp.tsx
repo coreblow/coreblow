@@ -16,6 +16,7 @@ import {
   formatBackendBadge,
   type ExecutionBackendConfig,
 } from "../../execution/execution-backend.js";
+import { setEmbeddedExecApprovalHandler } from "../../infra/embedded-exec-approval.js";
 import { getCheckpointManager } from "../../security/checkpoint-manager.js";
 import { buildSandboxedCommand, type SandboxMode } from "../../security/os-sandbox.js";
 import { getSqliteSession, isSqliteAvailable } from "../../sessions/sqlite-session-store.js";
@@ -65,6 +66,7 @@ import { SandboxModal } from "./SandboxModal.js";
 import { SessionPickerModal } from "./SessionPickerModal.js";
 import { StatusBar } from "./StatusBar.js";
 import { inkPalette } from "./theme.js";
+import { settleRunningToolCallMessages, upsertToolCallMessage } from "./tool-call-events.js";
 import { ToolRow, TurnSummaryRule, type ToolCallItem } from "./ToolRow.js";
 import { parseSquadMention, executeWarRoomTurn } from "./warroom-cli.js";
 import { WelcomeHero } from "./WelcomeHero.js";
@@ -178,6 +180,32 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
     target: string;
     description?: string;
   } | null>(null);
+  const toolStartTimesRef = useRef<Map<string, number>>(new Map());
+  const approvalResolveRef = useRef<((decision: ApprovalDecision) => void) | null>(null);
+
+  useEffect(() => {
+    if (!isEmbeddedBackend) {
+      return;
+    }
+    setEmbeddedExecApprovalHandler(async (req) => {
+      return await new Promise<ApprovalDecision>((resolve) => {
+        approvalResolveRef.current?.("deny");
+        approvalResolveRef.current = resolve;
+        setPendingApproval({
+          tool: req.tool,
+          target: req.command,
+          description: req.description ?? `Working directory: ${req.workdir}`,
+        });
+        setModal("approval");
+      });
+    });
+    return () => {
+      const pendingResolve = approvalResolveRef.current;
+      approvalResolveRef.current = null;
+      pendingResolve?.("deny");
+      setEmbeddedExecApprovalHandler(null);
+    };
+  }, [isEmbeddedBackend]);
 
   useEffect(() => {
     const onResize = () => {
@@ -349,6 +377,10 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
         } else if (payload?.state === "final" || payload?.state === "aborted") {
           setIsBusy(false);
           setActiveRunId(null);
+          const settleStatus = payload.state === "aborted" ? "error" : "success";
+          setMessages((prev) =>
+            settleRunningToolCallMessages(prev, settleStatus, toolStartTimesRef.current),
+          );
         } else if (payload?.state === "error") {
           setIsBusy(false);
           setActiveRunId(null);
@@ -374,7 +406,7 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
                 ? `${rawErr}\nModel endpoint timed out or refused connection. Verify your provider baseUrl or run \`coreblow model\`.`
                 : rawErr;
           setMessages((prev) => [
-            ...prev,
+            ...settleRunningToolCallMessages(prev, "error", toolStartTimesRef.current),
             {
               id: String(Date.now()),
               role: "error",
@@ -383,21 +415,9 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
           ]);
         }
       } else if (evt.event === "agent") {
-        const payload = evt.payload as any;
+        const payload = evt.payload as { stream?: unknown; data?: Record<string, unknown> };
         if (payload?.stream === "tool") {
-          const toolName = payload.data?.name || "tool";
-          const toolCallItem: ToolCallItem = {
-            id: String(Date.now()),
-            name: toolName,
-            target: payload.data?.input?.path || payload.data?.input?.command || "",
-            status: "running",
-            durationMs: 100,
-            outputPreview: payload.data?.output ? String(payload.data.output) : undefined,
-          };
-          setMessages((prev) => [
-            ...prev,
-            { id: String(Date.now()), role: "tool", text: `› ${toolName}`, toolCall: toolCallItem },
-          ]);
+          setMessages((prev) => upsertToolCallMessage(prev, payload, toolStartTimesRef.current));
         }
       }
     };
@@ -1207,6 +1227,9 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
         const now = Date.now();
         if (modal !== "none") {
           if (modal === "approval") {
+            const pendingResolve = approvalResolveRef.current;
+            approvalResolveRef.current = null;
+            pendingResolve?.("deny");
             setPendingApproval(null);
           }
           setModal("none");
@@ -1747,8 +1770,11 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
             commandOrPath={pendingApproval.target}
             description={pendingApproval.description}
             onDecision={(decision: ApprovalDecision, comment?: string) => {
+              const pendingResolve = approvalResolveRef.current;
+              approvalResolveRef.current = null;
               setModal("none");
               setPendingApproval(null);
+              pendingResolve?.(decision);
               setMessages((prev) => [
                 ...prev,
                 {
