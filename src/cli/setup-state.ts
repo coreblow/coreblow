@@ -1,7 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
-import { clearConfigCache, loadConfig, writeConfigFile } from "../config/config.js";
+import {
+  clearConfigCache,
+  clearRuntimeConfigSnapshot,
+  loadConfig,
+  writeConfigFile,
+} from "../config/config.js";
 import { resolveAgentModelPrimaryValue } from "../config/model-input.js";
 import { resolveStateDir } from "../config/paths.js";
 import type { CoreBlowConfig } from "../config/types.js";
@@ -110,6 +115,58 @@ export function isProviderConfigured(
   return false;
 }
 
+function registerModelInAllowlistIfPresent(defaults: Record<string, any>, modelId: string): void {
+  const existingAllowlist = defaults.models;
+  if (
+    existingAllowlist &&
+    typeof existingAllowlist === "object" &&
+    !Array.isArray(existingAllowlist) &&
+    Object.keys(existingAllowlist).length > 0
+  ) {
+    defaults.models = {
+      ...existingAllowlist,
+      [modelId]: existingAllowlist[modelId] ?? {},
+    };
+  }
+}
+
+async function mutatePersistedConfig(updater: (draft: Record<string, any>) => void): Promise<void> {
+  // Always discard in-memory runtime snapshots before reading and cloning so
+  // nested edits never mutate runtimeConfigSnapshot in place and produce an empty diff.
+  clearRuntimeConfigSnapshot();
+  clearConfigCache();
+  const nextCfg = structuredClone(loadConfig()) as Record<string, any>;
+
+  if (!nextCfg.models) nextCfg.models = {};
+  if (!nextCfg.models.providers) nextCfg.models.providers = {};
+  if (!nextCfg.agents) nextCfg.agents = {};
+  if (!nextCfg.agents.defaults) nextCfg.agents.defaults = {};
+
+  updater(nextCfg);
+
+  await writeConfigFile(nextCfg as CoreBlowConfig);
+  clearRuntimeConfigSnapshot();
+  clearConfigCache();
+}
+
+/**
+ * Persists a default model choice safely from TUI pickers without corrupting
+ * existing custom provider entries or mutating runtime config snapshots.
+ */
+export async function saveDefaultModelConfig(params: { model: string }): Promise<void> {
+  const normalizedModel = params.model.trim();
+  if (!normalizedModel) {
+    throw new Error("Default model cannot be empty.");
+  }
+
+  await mutatePersistedConfig((nextCfg) => {
+    nextCfg.agents.defaults.model = {
+      primary: normalizedModel,
+    };
+    registerModelInAllowlistIfPresent(nextCfg.agents.defaults, normalizedModel);
+  });
+}
+
 /**
  * Persists provider credentials to ~/.coreblow/.env with 0600 permissions
  * and updates CoreBlow configuration.
@@ -164,73 +221,72 @@ export async function saveProviderSetup(params: ProviderSetupParams): Promise<vo
   const newEnvContent = lines.filter(Boolean).join("\n") + "\n";
   fs.writeFileSync(envPath, newEnvContent, { mode: 0o600 });
 
-  // 2. Update CoreBlow Config
-  clearConfigCache();
-  const cfg = loadConfig();
-  const nextCfg: Record<string, any> = { ...cfg };
-
-  if (!nextCfg.models) nextCfg.models = {};
-  if (!nextCfg.models.providers) nextCfg.models.providers = {};
-  if (!nextCfg.agents) nextCfg.agents = {};
-  if (!nextCfg.agents.defaults) nextCfg.agents.defaults = {};
-
-  const existingProviderConfig = nextCfg.models.providers[params.provider];
-  const currentProviderConfig: Record<string, unknown> = {
-    ...existingProviderConfig,
-  };
-  if (trimmedBaseUrl) {
-    currentProviderConfig.baseUrl = trimmedBaseUrl;
-  }
-  if (trimmedApiKey) {
-    currentProviderConfig.apiKey = trimmedApiKey;
-  }
-  if (params.provider === "custom") {
-    currentProviderConfig.api =
-      (typeof currentProviderConfig.api === "string" && currentProviderConfig.api.trim()) ||
-      "openai-completions";
-    const existingModels = Array.isArray(currentProviderConfig.models)
-      ? [...(currentProviderConfig.models as Array<{ id?: string; name?: string }>)]
-      : [];
+  // 2. Update CoreBlow Config safely using a snapshot-free deep clone
+  await mutatePersistedConfig((nextCfg) => {
     if (normalizedModel) {
-      const modelId = normalizedModel.startsWith("custom/")
-        ? normalizedModel.slice("custom/".length)
-        : normalizedModel;
-      if (modelId && !existingModels.some((entry) => entry?.id === modelId)) {
-        existingModels.push({ id: modelId, name: modelId });
+      nextCfg.agents.defaults.model = {
+        primary: normalizedModel,
+      };
+      registerModelInAllowlistIfPresent(nextCfg.agents.defaults, normalizedModel);
+    }
+
+    if (params.provider === "custom") {
+      for (const providerKey of Object.keys(nextCfg.models.providers)) {
+        if (providerKey.startsWith("custom-") && providerKey !== "custom") {
+          delete nextCfg.models.providers[providerKey];
+        }
+      }
+      const existingAllowlist = nextCfg.agents.defaults.models;
+      if (
+        existingAllowlist &&
+        typeof existingAllowlist === "object" &&
+        !Array.isArray(existingAllowlist)
+      ) {
+        for (const modelKey of Object.keys(existingAllowlist)) {
+          if (modelKey.startsWith("custom-")) {
+            delete existingAllowlist[modelKey];
+          }
+        }
       }
     }
-    currentProviderConfig.models = existingModels;
-  }
-  if (
-    typeof currentProviderConfig.baseUrl === "string" &&
-    currentProviderConfig.baseUrl.trim().length > 0
-  ) {
-    if (!Array.isArray(currentProviderConfig.models)) {
-      currentProviderConfig.models = [];
-    }
-    nextCfg.models.providers[params.provider] = currentProviderConfig;
-  }
 
-  if (normalizedModel) {
-    nextCfg.agents.defaults.model = {
-      primary: normalizedModel,
+    const existingProviderConfig = nextCfg.models.providers[params.provider];
+    const currentProviderConfig: Record<string, unknown> = {
+      ...existingProviderConfig,
     };
-    const existingAllowlist = nextCfg.agents.defaults.models;
-    if (
-      existingAllowlist &&
-      typeof existingAllowlist === "object" &&
-      !Array.isArray(existingAllowlist) &&
-      Object.keys(existingAllowlist).length > 0
-    ) {
-      nextCfg.agents.defaults.models = {
-        ...existingAllowlist,
-        [normalizedModel]: existingAllowlist[normalizedModel] ?? {},
-      };
+    if (trimmedBaseUrl) {
+      currentProviderConfig.baseUrl = trimmedBaseUrl;
     }
-  }
-
-  await writeConfigFile(nextCfg as CoreBlowConfig);
-  clearConfigCache();
+    if (trimmedApiKey) {
+      currentProviderConfig.apiKey = trimmedApiKey;
+    }
+    if (params.provider === "custom") {
+      currentProviderConfig.api =
+        (typeof currentProviderConfig.api === "string" && currentProviderConfig.api.trim()) ||
+        "openai-completions";
+      const existingModels = Array.isArray(currentProviderConfig.models)
+        ? [...(currentProviderConfig.models as Array<{ id?: string; name?: string }>)]
+        : [];
+      if (normalizedModel) {
+        const modelId = normalizedModel.startsWith("custom/")
+          ? normalizedModel.slice("custom/".length)
+          : normalizedModel;
+        if (modelId && !existingModels.some((entry) => entry?.id === modelId)) {
+          existingModels.push({ id: modelId, name: modelId });
+        }
+      }
+      currentProviderConfig.models = existingModels;
+    }
+    if (
+      typeof currentProviderConfig.baseUrl === "string" &&
+      currentProviderConfig.baseUrl.trim().length > 0
+    ) {
+      if (!Array.isArray(currentProviderConfig.models)) {
+        currentProviderConfig.models = [];
+      }
+      nextCfg.models.providers[params.provider] = currentProviderConfig;
+    }
+  });
 
   // 3. Register in CredentialPoolManager
   if (trimmedApiKey) {

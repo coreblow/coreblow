@@ -7,6 +7,7 @@ import {
   recordTerminalSessionBreadcrumb,
   resolveSessionByIdOrQuery,
 } from "../../cli/session-resume.js";
+import { saveDefaultModelConfig } from "../../cli/setup-state.js";
 import { writeConfigFile } from "../../config/config-io.js";
 import { loadConfig } from "../../config/config.js";
 import { resolveAgentModelPrimaryValue } from "../../config/model-input.js";
@@ -56,12 +57,7 @@ import {
   type PermissionMode,
 } from "./input-prefixes.js";
 import { MemoryModal } from "./MemoryModal.js";
-import {
-  cleanupStaleProviderConfig,
-  normalizeModelId,
-  splitModelRef,
-  type ReasoningEffort,
-} from "./model-picker-utils.js";
+import { normalizeModelId, splitModelRef, type ReasoningEffort } from "./model-picker-utils.js";
 import { ModelPickerModal } from "./ModelPickerModal.js";
 import { PoolModal } from "./PoolModal.js";
 import { RewindModal, type RewindMode } from "./RewindModal.js";
@@ -124,6 +120,7 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
         : "none";
 
   const [modal, setModal] = useState<ActiveModal>(initialModalState);
+  const [setupInitialProvider, setSetupInitialProvider] = useState<string | undefined>(undefined);
   const [uiMode, setUiMode] = useState<"basic" | "pro">((cfg as any).uiMode || "pro");
   const [sandboxMode, setSandboxMode] = useState<SandboxMode>(
     (cfg as any).sandbox?.mode || ((cfg as any).sandbox?.enabled ? "regular" : "off"),
@@ -435,9 +432,11 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
           break;
         case "/model":
         case "/models":
+          setSetupInitialProvider(undefined);
           setModal("model");
           break;
         case "/setup":
+          setSetupInitialProvider(undefined);
           setModal("setup");
           break;
         case "/chat": {
@@ -1315,6 +1314,7 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
       }
 
       if (key.ctrl && input === "l") {
+        setSetupInitialProvider(undefined);
         setModal("model");
         return;
       }
@@ -1523,11 +1523,14 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
         <Box marginY={1}>
           <ModelPickerModal
             models={modelsList}
+            showCanonicalProviders={true}
             currentModel={activeModel || "not configured"}
             currentEffort={reasoningEffort}
-            onConfigureProvider={() => setModal("setup")}
+            onConfigureProvider={(providerId) => {
+              setSetupInitialProvider(providerId);
+              setModal("setup");
+            }}
             onSelect={(newModel, effort, saveDefault) => {
-              const prevProvider = activeModel ? splitModelRef(activeModel).provider : "";
               const nextProvider = splitModelRef(newModel).provider;
               const normalized = normalizeModelId(nextProvider, newModel);
 
@@ -1545,15 +1548,23 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
               ]);
 
               if (saveDefault) {
-                const updatedCfg = cleanupStaleProviderConfig(
-                  prevProvider,
-                  nextProvider,
-                  loadConfig(),
-                );
-                if (!updatedCfg.agents) updatedCfg.agents = {};
-                if (!updatedCfg.agents.defaults) updatedCfg.agents.defaults = {};
-                updatedCfg.agents.defaults.model = { primary: normalized };
-                void writeConfigFile(updatedCfg);
+                void saveDefaultModelConfig({ model: normalized }).catch((err) => {
+                  setMessages((prev) => [
+                    ...prev,
+                    {
+                      id: String(Date.now()),
+                      role: "error",
+                      text: `Failed to save default model: ${err instanceof Error ? err.message : String(err)}`,
+                    },
+                  ]);
+                });
+                void backend
+                  .patchSession?.({ key: sessionKeyRef.current, model: null })
+                  ?.catch(() => {});
+              } else {
+                void backend
+                  .patchSession?.({ key: sessionKeyRef.current, model: normalized })
+                  ?.catch(() => {});
               }
             }}
             onClose={() => setModal("none")}
@@ -1564,7 +1575,9 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
       {modal === "setup" && (
         <Box marginY={1}>
           <FirstRunWizard
+            initialProviderId={setupInitialProvider}
             onComplete={(setup) => {
+              setSetupInitialProvider(undefined);
               if (setup.model) {
                 setActiveModel(setup.model);
               }
@@ -1577,8 +1590,22 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
                   text: `Setup complete! Configured ${setup.provider} with default model ${setup.model || "coreblow/native"}.`,
                 },
               ]);
+              void backend
+                .patchSession?.({ key: sessionKeyRef.current, model: null })
+                ?.catch(() => {});
+              void backend
+                .listModels()
+                .then((res) => {
+                  if (Array.isArray(res) && res.length > 0) {
+                    setModelsList(res);
+                  }
+                })
+                .catch(() => {});
             }}
-            onCancel={() => setModal("none")}
+            onCancel={() => {
+              setSetupInitialProvider(undefined);
+              setModal("none");
+            }}
           />
         </Box>
       )}

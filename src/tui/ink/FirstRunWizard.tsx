@@ -12,6 +12,7 @@ export interface FirstRunWizardProps {
   onComplete: (setup: ProviderSetupParams) => void;
   onCancel?: () => void;
   isActive?: boolean;
+  initialProviderId?: string;
 }
 
 type WizardStep = "mode_theme" | "provider" | "credentials" | "model" | "saving";
@@ -274,11 +275,27 @@ export const FirstRunWizard: React.FC<FirstRunWizardProps> = ({
   onComplete,
   onCancel,
   isActive = true,
+  initialProviderId,
 }) => {
-  const [step, setStep] = useState<WizardStep>("mode_theme");
+  const normalizedInitialProvider = initialProviderId?.trim().toLowerCase();
+  const mappedInitialProvider =
+    normalizedInitialProvider === "google" ? "gemini" : normalizedInitialProvider;
+  const initialProviderIdx = mappedInitialProvider
+    ? PROVIDERS.findIndex((p) => p.id === mappedInitialProvider)
+    : -1;
+  const hasInitialProvider = initialProviderIdx >= 0;
+
+  const [step, setStep] = useState<WizardStep>(() => {
+    if (!hasInitialProvider) {
+      return "mode_theme";
+    }
+    return PROVIDERS[initialProviderIdx]?.id === "ollama" ? "model" : "credentials";
+  });
   const [mode, setMode] = useState<"basic" | "pro">("pro");
   const [theme, setTheme] = useState<"auto" | "dark" | "light">("auto");
-  const [providerIndex, setProviderIndex] = useState(0);
+  const [providerIndex, setProviderIndex] = useState(() =>
+    hasInitialProvider ? initialProviderIdx : 0,
+  );
   const [credentialField, setCredentialField] = useState<CustomCredentialField>("baseUrl");
   const [apiKey, setApiKey] = useState("");
   const [baseUrl, setBaseUrl] = useState("");
