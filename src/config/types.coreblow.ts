@@ -94,6 +94,25 @@ export type CoreBlowConfig = {
       avatar?: string;
     };
   };
+  /** TUI presentation density preference saved by `/mode`. */
+  uiMode?: "basic" | "pro";
+  /** TUI shell sandbox preference saved by `/sandbox`. */
+  sandbox?: {
+    mode?: "off" | "regular" | "auto-allow";
+    enabled?: boolean;
+  };
+  /** Default shell/tool execution backend saved by `/backend`. */
+  executionBackend?: {
+    type: "local" | "sandbox" | "docker" | "ssh" | "node" | "cloud";
+    target?: string;
+    timeoutMs?: number;
+    maxOutputBytes?: number;
+    dockerNetworkNone?: boolean;
+    sshKeyPath?: string;
+    sshPort?: number;
+    cloudToken?: string;
+    cloudEndpoint?: string;
+  };
   secrets?: SecretsConfig;
   skills?: SkillsConfig;
   plugins?: PluginsConfig;

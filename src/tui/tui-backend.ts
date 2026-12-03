@@ -170,7 +170,7 @@ export type GatewayProbeResult = {
 
 /**
  * Probe a Gateway HTTP endpoint and verify it is a genuine CoreBlow Gateway
- * (`X-CoreBlow-Service: gateway` header, or legacy JSON `{ ok: true, status: "live" }`).
+ * (`X-CoreBlow-Service: gateway` header).
  */
 export async function probeGatewayIdentity(
   rawUrl: string,
@@ -187,17 +187,6 @@ export async function probeGatewayIdentity(
     const serviceHeader = res.headers.get("x-coreblow-service")?.trim().toLowerCase();
     if (res.status >= 200 && res.status < 500 && serviceHeader === "gateway") {
       return { reachable: true, foreignHttpResponder: false };
-    }
-
-    const contentType = (res.headers.get("content-type") ?? "").toLowerCase();
-    if (res.status === 200 && contentType.includes("application/json")) {
-      const payload = (await res.json().catch(() => null)) as {
-        ok?: unknown;
-        status?: unknown;
-      } | null;
-      if (payload && payload.ok === true && payload.status === "live") {
-        return { reachable: true, foreignHttpResponder: false };
-      }
     }
 
     return { reachable: false, foreignHttpResponder: true };

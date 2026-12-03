@@ -518,6 +518,108 @@ export const GENERATED_BASE_CONFIG_SCHEMA = {
         },
         additionalProperties: false,
       },
+      uiMode: {
+        anyOf: [
+          {
+            type: "string",
+            const: "basic",
+          },
+          {
+            type: "string",
+            const: "pro",
+          },
+        ],
+      },
+      sandbox: {
+        type: "object",
+        properties: {
+          mode: {
+            anyOf: [
+              {
+                type: "string",
+                const: "off",
+              },
+              {
+                type: "string",
+                const: "regular",
+              },
+              {
+                type: "string",
+                const: "auto-allow",
+              },
+            ],
+          },
+          enabled: {
+            type: "boolean",
+          },
+        },
+        additionalProperties: false,
+      },
+      executionBackend: {
+        type: "object",
+        properties: {
+          type: {
+            anyOf: [
+              {
+                type: "string",
+                const: "local",
+              },
+              {
+                type: "string",
+                const: "sandbox",
+              },
+              {
+                type: "string",
+                const: "docker",
+              },
+              {
+                type: "string",
+                const: "ssh",
+              },
+              {
+                type: "string",
+                const: "node",
+              },
+              {
+                type: "string",
+                const: "cloud",
+              },
+            ],
+          },
+          target: {
+            type: "string",
+          },
+          timeoutMs: {
+            type: "integer",
+            exclusiveMinimum: 0,
+            maximum: 9007199254740991,
+          },
+          maxOutputBytes: {
+            type: "integer",
+            exclusiveMinimum: 0,
+            maximum: 9007199254740991,
+          },
+          dockerNetworkNone: {
+            type: "boolean",
+          },
+          sshKeyPath: {
+            type: "string",
+          },
+          sshPort: {
+            type: "integer",
+            minimum: 1,
+            maximum: 65535,
+          },
+          cloudToken: {
+            type: "string",
+          },
+          cloudEndpoint: {
+            type: "string",
+          },
+        },
+        required: ["type"],
+        additionalProperties: false,
+      },
       secrets: {
         type: "object",
         properties: {
@@ -15661,6 +15763,10 @@ export const GENERATED_BASE_CONFIG_SCHEMA = {
       label: "Plugin Marketplace Plugin",
       help: "Plugin entry name inside the source marketplace, used for later updates.",
       tags: ["advanced"],
+    },
+    "executionBackend.cloudToken": {
+      sensitive: true,
+      tags: ["security", "auth"],
     },
     "models.providers.*.headers.*": {
       sensitive: true,

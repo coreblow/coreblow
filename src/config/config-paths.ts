@@ -80,12 +80,3 @@ export function getConfigValueAtPath(root: PathNode, path: string[]): unknown {
   }
   return cursor;
 }
-
-
-// Stub functions — used by config-io.ts
-export function getConfigPaths(): { candidates: string[]; xdg: string; home: string } {
-  return { candidates: [], xdg: '', home: process.env.HOME ?? '' };
-}
-export function findConfigFile(): { configPath: string; format: string } | undefined {
-  return undefined;
-}

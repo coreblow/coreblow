@@ -130,7 +130,13 @@ function registerModelInAllowlistIfPresent(defaults: Record<string, any>, modelI
   }
 }
 
-async function mutatePersistedConfig(updater: (draft: Record<string, any>) => void): Promise<void> {
+/**
+ * Safely mutates persisted CoreBlow configuration via a snapshot-free deep clone
+ * and writes it through the canonical validated config writer.
+ */
+export async function mutatePersistedConfig(
+  updater: (draft: Record<string, any>) => void,
+): Promise<void> {
   // Always discard in-memory runtime snapshots before reading and cloning so
   // nested edits never mutate runtimeConfigSnapshot in place and produce an empty diff.
   clearRuntimeConfigSnapshot();
