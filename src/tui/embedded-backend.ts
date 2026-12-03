@@ -364,7 +364,6 @@ export class EmbeddedTuiBackend implements TuiBackend {
     if (evt.stream === "assistant") {
       const text = typeof evt.data.text === "string" ? evt.data.text : "";
       if (!text || text.length <= 2) {
-        run.buffer = text || run.buffer;
         return;
       }
       const previous = run.buffer || undefined;

@@ -66,6 +66,12 @@ import { SandboxModal } from "./SandboxModal.js";
 import { SessionPickerModal } from "./SessionPickerModal.js";
 import { StatusBar } from "./StatusBar.js";
 import { inkPalette } from "./theme.js";
+import {
+  applyChatDeltaMessage,
+  applyChatFinalMessage,
+  isMatchingChatSessionKey,
+  type ChatStreamPayload,
+} from "./chat-stream-events.js";
 import { settleRunningToolCallMessages, upsertToolCallMessage } from "./tool-call-events.js";
 import { ToolRow, TurnSummaryRule, type ToolCallItem } from "./ToolRow.js";
 import { parseSquadMention, executeWarRoomTurn } from "./warroom-cli.js";
@@ -372,31 +378,28 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
   useEffect(() => {
     backend.onEvent = (evt) => {
       if (evt.event === "chat") {
-        const payload = evt.payload as any;
-        if (payload?.state === "delta") {
-          const deltaText = payload.deltaText || payload.message?.content?.[0]?.text;
-          if (deltaText) {
-            setMessages((prev) => {
-              const last = prev[prev.length - 1];
-              if (last && last.role === "assistant" && last.id === payload.runId) {
-                const nextText = payload.replace ? deltaText : last.text + deltaText;
-                return [...prev.slice(0, -1), { ...last, text: nextText }];
-              }
-              return [
-                ...prev,
-                { id: payload.runId || String(Date.now()), role: "assistant", text: deltaText },
-              ];
-            });
-          }
-        } else if (payload?.state === "final" || payload?.state === "aborted") {
+        const payload = evt.payload as ChatStreamPayload | undefined;
+        if (!payload || !isMatchingChatSessionKey(payload.sessionKey, sessionKeyRef.current)) {
+          return;
+        }
+        if (payload.state === "delta") {
+          setMessages((prev) => applyChatDeltaMessage(prev, payload));
+        } else if (payload.state === "final" || payload.state === "aborted") {
           setIsBusy(false);
           setActiveRunId(null);
           setStatusMsg(null);
           const settleStatus = payload.state === "aborted" ? "error" : "success";
-          setMessages((prev) =>
-            settleRunningToolCallMessages(prev, settleStatus, toolStartTimesRef.current),
-          );
-        } else if (payload?.state === "error") {
+          setMessages((prev) => {
+            const settled = settleRunningToolCallMessages(
+              prev,
+              settleStatus,
+              toolStartTimesRef.current,
+            );
+            return payload.state === "final"
+              ? applyChatFinalMessage(settled, payload)
+              : settled;
+          });
+        } else if (payload.state === "error") {
           setIsBusy(false);
           setActiveRunId(null);
           setStatusMsg(null);

@@ -275,4 +275,60 @@ describe("EmbeddedTuiBackend", () => {
     expect(defaultRuntime.log).toBe(originalRuntimeLog);
     expect(defaultRuntime.error).toBe(originalRuntimeError);
   });
+
+  it("preserves 1-2 character leading fragments before emitting the first >=3 char delta", async () => {
+    const { EmbeddedTuiBackend } = await import("./embedded-backend.js");
+    const pending = deferred<{
+      payloads: Array<{ text: string }>;
+      meta: Record<string, unknown>;
+    }>();
+    agentCommandFromIngressMock.mockReturnValueOnce(pending.promise);
+
+    const backend = new EmbeddedTuiBackend();
+    const deltas: string[] = [];
+    backend.onEvent = (evt) => {
+      if (evt.event === "chat") {
+        const payload = evt.payload as { state?: string; deltaText?: string };
+        if (payload.state === "delta" && typeof payload.deltaText === "string") {
+          deltas.push(payload.deltaText);
+        }
+      }
+    };
+
+    backend.start();
+    await flushMicrotasks();
+
+    await backend.sendChat({
+      sessionKey: "agent:main:main",
+      message: "hi",
+      runId: "run-short-lead",
+    });
+
+    registeredListener?.({
+      runId: "run-short-lead",
+      stream: "assistant",
+      data: { text: "T" },
+    });
+    registeredListener?.({
+      runId: "run-short-lead",
+      stream: "assistant",
+      data: { text: "Ti" },
+    });
+    registeredListener?.({
+      runId: "run-short-lead",
+      stream: "assistant",
+      data: { text: "Tid" },
+    });
+    registeredListener?.({
+      runId: "run-short-lead",
+      stream: "assistant",
+      data: { text: "Tidak" },
+    });
+
+    pending.resolve({ payloads: [{ text: "Tidak" }], meta: {} });
+    await flushMicrotasks();
+
+    expect(deltas).toEqual(["Tid", "ak"]);
+    expect(deltas.join("")).toBe("Tidak");
+  });
 });
