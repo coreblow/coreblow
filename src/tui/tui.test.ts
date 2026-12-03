@@ -310,12 +310,27 @@ describe("probeGatewayIdentity & isGatewayReachable", () => {
     );
   });
 
-  it("rejects non-CoreBlow HTTP 200 responders lacking ok===true && status==='live'", async () => {
+  it("rejects non-CoreBlow HTTP 200 responders lacking X-CoreBlow-Service header", async () => {
     await withMockServer(
       (_req, res) => {
         res.statusCode = 200;
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify({ status: "live" }));
+      },
+      async (port) => {
+        const probe = await probeGatewayIdentity(`ws://127.0.0.1:${port}`, 800);
+        expect(probe).toEqual({ reachable: false, foreignHttpResponder: true });
+        await expect(isGatewayReachable(`ws://127.0.0.1:${port}`, 800)).resolves.toBe(false);
+      },
+    );
+  });
+
+  it("rejects HTTP 200 {ok:true,status:'live'} responders without X-CoreBlow-Service: gateway", async () => {
+    await withMockServer(
+      (_req, res) => {
+        res.statusCode = 200;
+        res.setHeader("Content-Type", "application/json");
+        res.end(JSON.stringify({ ok: true, status: "live" }));
       },
       async (port) => {
         const probe = await probeGatewayIdentity(`ws://127.0.0.1:${port}`, 800);

@@ -440,6 +440,35 @@ export const CoreBlowSchema = z
       })
       .strict()
       .optional(),
+    uiMode: z.union([z.literal("basic"), z.literal("pro")]).optional(),
+    sandbox: z
+      .object({
+        mode: z.union([z.literal("off"), z.literal("regular"), z.literal("auto-allow")]).optional(),
+        enabled: z.boolean().optional(),
+      })
+      .strict()
+      .optional(),
+    executionBackend: z
+      .object({
+        type: z.union([
+          z.literal("local"),
+          z.literal("sandbox"),
+          z.literal("docker"),
+          z.literal("ssh"),
+          z.literal("node"),
+          z.literal("cloud"),
+        ]),
+        target: z.string().optional(),
+        timeoutMs: z.number().int().positive().optional(),
+        maxOutputBytes: z.number().int().positive().optional(),
+        dockerNetworkNone: z.boolean().optional(),
+        sshKeyPath: z.string().optional(),
+        sshPort: z.number().int().min(1).max(65535).optional(),
+        cloudToken: z.string().optional().register(sensitive),
+        cloudEndpoint: z.string().optional(),
+      })
+      .strict()
+      .optional(),
     secrets: SecretsConfigSchema,
     auth: z
       .object({

@@ -139,7 +139,9 @@ const SKIP_EAGER_WARMUP_PRIMARY_COMMANDS = new Set([
   "plugins",
   "secrets",
   "security",
+  "setup",
   "status",
+  "tui",
   "update",
   "webhooks",
 ]);

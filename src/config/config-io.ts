@@ -8,7 +8,7 @@
  * Adaptasi (CoreBlow → CoreBlow):
  *   - Hapus JSON5, shell-env, owner-display, backup-rotation complex deps
  *   - Pure JSON read/write dengan atomic rename (tmp → final)
- *   - Resolve config path via CoreBlow config-paths.ts (getConfigPaths)
+ *   - Resolve config path via src/config/paths.ts (resolveConfigPath)
  *   - Merge via applyMergePatch (JSON Merge Patch, RFC 7396)
  *
  * CoreBlow deps yang tidak diport:
@@ -24,8 +24,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import type { CoreBlowConfig } from './config.js';
-import { getConfigPaths, findConfigFile } from './config-paths.js';
-import { loadConfig } from './config.js';
+import { resolveConfigPath } from './paths.js';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -38,7 +37,7 @@ export type ReadConfigResult =
     | { ok: false; error: string; path: string };
 
 export type ConfigIoOptions = {
-    /** Override config path (default: auto-resolved via findConfigFile) */
+    /** Override config path (default: resolved via resolveConfigPath) */
     configPath?: string;
 };
 
@@ -46,24 +45,18 @@ export type ConfigIoOptions = {
 
 /**
  * Resolve the writable config file path.
- * Priority: explicit > env COREBLOW_CONFIG > project dir > home dir.
- * [PORT] coreblow resolveConfigPath() simplified
+ * Priority: explicit > env COREBLOW_CONFIG > resolveConfigPath(process.env).
  */
 export function resolveWritableConfigPath(opts: ConfigIoOptions = {}): string {
     // 1. Explicit override
     if (opts.configPath) return opts.configPath;
 
     // 2. Env var
-    const envPath = process.env.COREBLOW_CONFIG;
+    const envPath = process.env.COREBLOW_CONFIG?.trim();
     if (envPath) return envPath;
 
-    // 3. Already-existing config file (read from existing location)
-    const found = findConfigFile();
-    if (found?.configPath) return found.configPath;
-
-    // 4. Default: XDG-aware home config
-    const paths = getConfigPaths();
-    return paths.xdg;
+    // 3. Canonical config path
+    return resolveConfigPath(process.env);
 }
 
 // ─── readConfigFileRaw ────────────────────────────────────────────────────────

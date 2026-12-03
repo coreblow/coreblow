@@ -7,8 +7,7 @@ import {
   recordTerminalSessionBreadcrumb,
   resolveSessionByIdOrQuery,
 } from "../../cli/session-resume.js";
-import { saveDefaultModelConfig } from "../../cli/setup-state.js";
-import { writeConfigFile } from "../../config/config-io.js";
+import { mutatePersistedConfig, saveDefaultModelConfig } from "../../cli/setup-state.js";
 import { loadConfig } from "../../config/config.js";
 import { DEFAULT_GATEWAY_PORT } from "../../config/paths.js";
 import { resolveAgentModelPrimaryValue } from "../../config/model-input.js";
@@ -562,16 +561,28 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
           const nextMode =
             target === "basic" || target === "pro" ? target : uiMode === "pro" ? "basic" : "pro";
           setUiMode(nextMode);
-          const updatedCfg = { ...loadConfig(), uiMode: nextMode };
-          void writeConfigFile(updatedCfg as any);
-          setMessages((prev) => [
-            ...prev,
-            {
-              id: String(Date.now()),
-              role: "system",
-              text: `UI mode changed to [${nextMode.toUpperCase()}].`,
-            },
-          ]);
+          try {
+            await mutatePersistedConfig((draft) => {
+              draft.uiMode = nextMode;
+            });
+            setMessages((prev) => [
+              ...prev,
+              {
+                id: String(Date.now()),
+                role: "system",
+                text: `UI mode changed to [${nextMode.toUpperCase()}].`,
+              },
+            ]);
+          } catch (err) {
+            setMessages((prev) => [
+              ...prev,
+              {
+                id: String(Date.now()),
+                role: "error",
+                text: `Failed to save UI mode: ${err instanceof Error ? err.message : String(err)}`,
+              },
+            ]);
+          }
           break;
         }
         case "/diff": {
@@ -1054,8 +1065,8 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
     ],
   );
 
-  const handleSubmit = useCallback(async () => {
-    let rawText = inputVal.trim();
+  const handleSubmit = useCallback(async (overrideRawText?: string) => {
+    let rawText = (overrideRawText ?? inputVal).trim();
     if (!rawText) return;
 
     // Expand any paste chips back to original full content
@@ -1065,7 +1076,7 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
     }
 
     setInputVal("");
-    setCursorPos(0);
+    updateCursorPos(0);
     setSlashSelectedIndex(0);
     setSlashPopupDismissed(false);
 
@@ -1427,6 +1438,21 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
 
       // Detect large paste burst
       if (input && !key.ctrl && !key.meta) {
+        // Submit single-line chunks that arrive with a trailing CR (e.g., fast PTY writes).
+        if (
+          input.length > 1 &&
+          input.endsWith("\r") &&
+          !input.slice(0, -1).includes("\r") &&
+          !input.includes("\n")
+        ) {
+          const lineTail = input.slice(0, -1);
+          const combined =
+            inputVal.slice(0, cursorPosRef.current) +
+            lineTail +
+            inputVal.slice(cursorPosRef.current);
+          void handleSubmit(combined);
+          return;
+        }
         setSlashSelectedIndex(0);
         setSlashPopupDismissed(false);
         const pos = cursorPosRef.current;
@@ -1713,27 +1739,37 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
         <Box marginY={1}>
           <SandboxModal
             currentMode={sandboxMode}
-            onSelectMode={(mode) => {
+            onSelectMode={async (mode) => {
               setSandboxMode(mode);
               setModal("none");
-              const currentCfg = loadConfig() as any;
-              const nextCfg = {
-                ...currentCfg,
-                sandbox: {
-                  ...currentCfg.sandbox,
-                  mode,
-                  enabled: mode !== "off",
-                },
-              };
-              void writeConfigFile(nextCfg);
-              setMessages((prev) => [
-                ...prev,
-                {
-                  id: String(Date.now()),
-                  role: "system",
-                  text: `OS-level sandbox mode set to [${mode.toUpperCase()}].`,
-                },
-              ]);
+              try {
+                await mutatePersistedConfig((draft) => {
+                  const existingSandbox =
+                    draft.sandbox && typeof draft.sandbox === "object" ? draft.sandbox : {};
+                  draft.sandbox = {
+                    ...existingSandbox,
+                    mode,
+                    enabled: mode !== "off",
+                  };
+                });
+                setMessages((prev) => [
+                  ...prev,
+                  {
+                    id: String(Date.now()),
+                    role: "system",
+                    text: `OS-level sandbox mode set to [${mode.toUpperCase()}].`,
+                  },
+                ]);
+              } catch (err) {
+                setMessages((prev) => [
+                  ...prev,
+                  {
+                    id: String(Date.now()),
+                    role: "error",
+                    text: `Failed to save sandbox mode: ${err instanceof Error ? err.message : String(err)}`,
+                  },
+                ]);
+              }
             }}
             onClose={() => setModal("none")}
           />
@@ -1756,15 +1792,25 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
         <Box marginY={1}>
           <BackendModal
             currentConfig={backendConfig}
-            onSelectBackend={(newCfg, saveDefault) => {
+            onSelectBackend={async (newCfg, saveDefault) => {
               setBackendConfig(newCfg);
               setModal("none");
               if (saveDefault) {
-                const updated = {
-                  ...loadConfig(),
-                  executionBackend: newCfg,
-                };
-                void writeConfigFile(updated as any);
+                try {
+                  await mutatePersistedConfig((draft) => {
+                    draft.executionBackend = newCfg;
+                  });
+                } catch (err) {
+                  setMessages((prev) => [
+                    ...prev,
+                    {
+                      id: String(Date.now()),
+                      role: "error",
+                      text: `Failed to save execution backend: ${err instanceof Error ? err.message : String(err)}`,
+                    },
+                  ]);
+                  return;
+                }
               }
               setMessages((prev) => [
                 ...prev,
