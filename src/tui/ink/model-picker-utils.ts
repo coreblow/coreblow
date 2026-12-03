@@ -29,6 +29,10 @@ export function normalizeModelId(provider: string, modelId: string): string {
     return m;
   }
 
+  if (p === "custom") {
+    return `custom/${m}`;
+  }
+
   if (p && !m.includes("/")) {
     return `${p}/${m}`;
   }

@@ -250,11 +250,25 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
 
   // Determine backend badge
   const executionBadge = formatBackendBadge(backendConfig.type, backendConfig.target);
-  const backendBadge = backend.connection.url.includes("embedded")
-    ? executionBadge
-    : backend.connection.url.includes("18789")
-      ? `Gateway :18789 [${executionBadge}]`
-      : `Remote Node [${executionBadge}]`;
+  const backendBadge = (() => {
+    if (backend.connection.url.includes("embedded")) {
+      return executionBadge;
+    }
+    try {
+      const parsedUrl = new URL(backend.connection.url);
+      if (
+        parsedUrl.hostname === "127.0.0.1" ||
+        parsedUrl.hostname === "localhost" ||
+        parsedUrl.hostname === "::1" ||
+        parsedUrl.hostname === "[::1]"
+      ) {
+        return `Gateway :${parsedUrl.port || "18789"} [${executionBadge}]`;
+      }
+    } catch {
+      // Ignore unparseable backend URLs and fall back to remote label
+    }
+    return `Remote Node [${executionBadge}]`;
+  })();
 
   // Resume / Load previous conversation recap
   const resumeSessionRecord = useCallback((sessionId: string) => {
@@ -377,6 +391,7 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
         } else if (payload?.state === "final" || payload?.state === "aborted") {
           setIsBusy(false);
           setActiveRunId(null);
+          setStatusMsg(null);
           const settleStatus = payload.state === "aborted" ? "error" : "success";
           setMessages((prev) =>
             settleRunningToolCallMessages(prev, settleStatus, toolStartTimesRef.current),
@@ -384,6 +399,7 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
         } else if (payload?.state === "error") {
           setIsBusy(false);
           setActiveRunId(null);
+          setStatusMsg(null);
           const rawErr = String(payload.errorMessage || "Unknown error");
           const needsAuthHint =
             /(api key|auth|credential|unauthorized|no api key found)/i.test(rawErr) &&

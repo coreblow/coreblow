@@ -21,11 +21,17 @@ describe("model-picker-utils", () => {
       expect(normalizeModelId("coreblow", "coreblow/coreblow/native")).toBe("coreblow/native");
     });
 
-    it("prepends provider when missing from model id", () => {
+    it("prepends provider when missing from model id and keeps custom/ prefix for slash custom models", () => {
       expect(normalizeModelId("anthropic", "claude-3-7-sonnet")).toBe(
         "anthropic/claude-3-7-sonnet",
       );
       expect(normalizeModelId("ollama", "llama3.3")).toBe("ollama/llama3.3");
+      expect(normalizeModelId("custom", "ag/gemini-4-hydrogen-medium")).toBe(
+        "custom/ag/gemini-4-hydrogen-medium",
+      );
+      expect(normalizeModelId("custom", "custom/ag/gemini-4-hydrogen-medium")).toBe(
+        "custom/ag/gemini-4-hydrogen-medium",
+      );
     });
 
     it("handles empty or default inputs gracefully", () => {
