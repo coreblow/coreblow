@@ -3,12 +3,13 @@
  * Permanent Black-Box Stateful E2E User-Journey QC Gate for CoreBlow TUI & Gateway.
  *
  * Exit codes:
- *   0 = CONDITIONAL GO (all automated J1-J7 journeys passed; out-of-scope matrix reported)
+ *   0 = CONDITIONAL GO (all automated J1-J8 journeys passed; out-of-scope matrix reported)
  *   1 = NO-GO (one or more journey assertions failed)
  *   2 = harness / infrastructure error
  */
 import fs from "node:fs";
 import http from "node:http";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
@@ -349,6 +350,7 @@ async function startOpenAiStub(fixturePath) {
       const stream = body.stream !== false;
 
       let assistantText = null;
+      let streamChunks = null;
       let toolCall = null;
 
       if (lastMsg.role === "tool") {
@@ -396,6 +398,13 @@ async function startOpenAiStub(fixturePath) {
             name: "exec",
             arguments: JSON.stringify({ command: "echo E2E_EXEC_19496" }),
           };
+        } else if (promptText.toLowerCase().includes("stream multi chunk gateway")) {
+          streamChunks = [
+            "GATEWAY_STREAM_START_19496",
+            " :: CHUNK_2",
+            " :: CHUNK_3",
+            " :: GATEWAY_STREAM_END_19496",
+          ];
         } else if (promptText.toLowerCase().includes("confirm model")) {
           assistantText = `MODEL_CONFIRMED: ${modelName}`;
         } else {
@@ -469,6 +478,14 @@ async function startOpenAiStub(fixturePath) {
           ],
         });
         sendSse({}, "tool_calls");
+      } else if (Array.isArray(streamChunks) && streamChunks.length > 0) {
+        for (let idx = 0; idx < streamChunks.length; idx += 1) {
+          sendSse(idx === 0 ? { role: "assistant", content: streamChunks[idx] } : { content: streamChunks[idx] });
+          if (idx < streamChunks.length - 1) {
+            await delay(180);
+          }
+        }
+        sendSse({}, "stop", { prompt_tokens: 16, completion_tokens: 24, total_tokens: 40 });
       } else {
         const full = assistantText ?? "";
         const midpoint = Math.max(1, Math.floor(full.length / 2));
@@ -596,6 +613,59 @@ function readJson(filePath) {
   return JSON.parse(fs.readFileSync(filePath, "utf8"));
 }
 
+function allocateEphemeralPort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.on("error", reject);
+    srv.listen(0, "127.0.0.1", () => {
+      const addr = srv.address();
+      const port = typeof addr === "object" && addr ? addr.port : 0;
+      srv.close((closeErr) => {
+        if (closeErr) {
+          reject(closeErr);
+        } else {
+          resolve(port);
+        }
+      });
+    });
+  });
+}
+
+async function stopChildProcess(child, timeoutMs = 3000) {
+  if (!child || child.exitCode !== null || child.signalCode !== null) {
+    return;
+  }
+  await new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        resolve();
+      }
+    };
+    child.once("exit", finish);
+    child.once("close", finish);
+    try {
+      child.kill("SIGTERM");
+    } catch {
+      finish();
+      return;
+    }
+    const timer = setTimeout(() => {
+      try {
+        if (child.exitCode === null && child.signalCode === null) {
+          child.kill("SIGKILL");
+        }
+      } catch {
+        // Ignore kill error
+      }
+      finish();
+    }, timeoutMs);
+  });
+}
+
 async function runJourney(results, id, name, fn) {
   const start = Date.now();
   try {
@@ -638,6 +708,7 @@ function printReport(results, exitCode) {
   console.log(`| J5 Sequential /setup -> /model -> /mode basic Persistence | ${jStatus("J5")} |`);
   console.log(`| J6 Cold Restart Persistence & Model Confirmation | ${jStatus("J6")} |`);
   console.log(`| J7 Legacy :18789 Rejection + Live Gateway :19496 Coexistence | ${jStatus("J7")} |`);
+  console.log(`| Gateway WebSocket Multi-Chunk Streaming | ${jStatus("J8")} |`);
   console.log("| CoreBlowApp /sandbox & /backend Persistence Error Handling | Unit Only (Vitest) |");
   console.log("| Live Cloud Provider APIs / Electron Desktop GUI / Mid-stream Ctrl+C / Windows & Linux Terminals | Not Tested |");
 
@@ -1248,6 +1319,177 @@ async function main() {
         ptyLive.forceKill();
       }
       return `foreignMockPortTested=${foreignPort}`;
+    });
+
+    // ── J8: Real Gateway WebSocket Multi-Chunk Streaming ──────────────────────
+    await runJourney(results, "J8", "Real Gateway WebSocket Multi-Chunk Streaming", async () => {
+      const j8TmpDir = fs.mkdtempSync("/tmp/cb-e2e-j8-");
+      tempDirs.push(j8TmpDir);
+      const j8HomeDir = path.join(j8TmpDir, "home");
+      const j8WorkDir = path.join(j8TmpDir, "workspace");
+      fs.mkdirSync(j8HomeDir, { recursive: true });
+      fs.mkdirSync(j8WorkDir, { recursive: true });
+
+      const j8Port = await allocateEphemeralPort();
+      const j8Token = `e2e-j8-token-${process.pid}-${Date.now()}`;
+      const j8ConfigPath = path.join(j8TmpDir, "coreblow.json");
+      fs.writeFileSync(
+        j8ConfigPath,
+        JSON.stringify(
+          {
+            gateway: {
+              port: j8Port,
+              mode: "local",
+              bind: "loopback",
+              auth: { mode: "token", token: j8Token },
+            },
+            agents: { defaults: { model: { primary: "custom/ag/e2e-model-alpha" } } },
+            models: {
+              providers: {
+                custom: {
+                  baseUrl: stub.baseUrl,
+                  api: "openai-completions",
+                  models: [{ id: "ag/e2e-model-alpha", name: "ag/e2e-model-alpha" }],
+                },
+              },
+            },
+          },
+          null,
+          2,
+        ),
+        "utf8",
+      );
+
+      let gwLogs = "";
+      const gwChild = spawnChild(
+        process.execPath,
+        [ENTRY_JS, "gateway", "--port", String(j8Port), "--bind", "loopback", "--token", j8Token],
+        {
+          cwd: j8WorkDir,
+          env: buildCleanEnv(
+            {
+              HOME: j8HomeDir,
+              COREBLOW_STATE_DIR: j8TmpDir,
+              COREBLOW_CONFIG_PATH: j8ConfigPath,
+              COREBLOW_GATEWAY_PORT: String(j8Port),
+              COREBLOW_GATEWAY_TOKEN: j8Token,
+            },
+            { isCliChild: true },
+          ),
+          stdio: ["ignore", "pipe", "pipe"],
+        },
+      );
+      gwChild.stdout?.on("data", (chunk) => {
+        gwLogs += chunk.toString("utf8");
+      });
+      gwChild.stderr?.on("data", (chunk) => {
+        gwLogs += chunk.toString("utf8");
+      });
+
+      let ptyJ8 = null;
+      try {
+        const readyDeadline = Date.now() + 15000;
+        let gwReady = false;
+        while (Date.now() < readyDeadline) {
+          if (gwChild.exitCode !== null) {
+            throw new Error(
+              `Isolated Gateway exited prematurely with code ${gwChild.exitCode}. Logs:\n${gwLogs.slice(-1500)}`,
+            );
+          }
+          try {
+            const healthRes = await fetch(`http://127.0.0.1:${j8Port}/healthz`, {
+              signal: AbortSignal.timeout(500),
+            });
+            const svc = healthRes.headers.get("x-coreblow-service")?.trim().toLowerCase();
+            if (healthRes.status === 200 && svc === "gateway") {
+              gwReady = true;
+              break;
+            }
+          } catch {
+            // Gateway still starting
+          }
+          await delay(150);
+        }
+        assert(
+          gwReady,
+          `Isolated Gateway did not become healthy on port ${j8Port} within 15s. Logs:\n${gwLogs.slice(-1500)}`,
+        );
+
+        ptyJ8 = await spawnPtySession(
+          ptySpawn,
+          [ENTRY_JS, "tui"],
+          {
+            HOME: j8HomeDir,
+            COREBLOW_STATE_DIR: j8TmpDir,
+            COREBLOW_CONFIG_PATH: j8ConfigPath,
+            COREBLOW_GATEWAY_PORT: String(j8Port),
+            COREBLOW_GATEWAY_TOKEN: j8Token,
+          },
+          j8WorkDir,
+        );
+        activeSessions.push(ptyJ8);
+
+        await ptyJ8.waitFor(
+          (text) => text.includes(`Gateway :${j8Port}`) && text.includes("Type a message, /command"),
+          10000,
+          `Live Gateway :${j8Port} badge in J8 TUI`,
+        );
+
+        await delay(250);
+        const reqBefore = stub.chatRequests.length;
+        await ptyJ8.typeSlowly("stream multi chunk gateway");
+        await ptyJ8.waitFor(
+          (text) => text.includes("stream multi chunk gateway"),
+          4000,
+          "Typed J8 stream prompt in input box",
+        );
+        await ptyJ8.pressKey("\r", 80);
+
+        await ptyJ8.waitFor(
+          (text) =>
+            text.includes("GATEWAY_STREAM_END_19496") &&
+            !text.includes("Thinking..."),
+          15000,
+          "Complete Gateway WebSocket streamed message on J8 screen",
+        );
+        // Settle briefly after final event to verify post-final VT buffer
+        await delay(250);
+
+        const finalScreen = ptyJ8.screen.getScreenText();
+        const startMarker = "GATEWAY_STREAM_START_19496";
+        const expectedFullPhrase =
+          "GATEWAY_STREAM_START_19496 :: CHUNK_2 :: CHUNK_3 :: GATEWAY_STREAM_END_19496";
+        const startCount = finalScreen.split(startMarker).length - 1;
+        const endCount = finalScreen.split("GATEWAY_STREAM_END_19496").length - 1;
+
+        assert(
+          stub.chatRequests.length > reqBefore,
+          "HTTP stub did not receive J8 streaming chat request via Gateway",
+        );
+        assert(
+          startCount === 1,
+          `Expected ${startMarker} to appear EXACTLY ONCE on J8 screen, got count=${startCount}.\nScreen:\n${finalScreen}`,
+        );
+        assert(
+          endCount === 1,
+          `Expected GATEWAY_STREAM_END_19496 to appear EXACTLY ONCE on J8 screen, got count=${endCount}.\nScreen:\n${finalScreen}`,
+        );
+        assert(
+          finalScreen.includes(expectedFullPhrase),
+          `Expected complete assembled phrase "${expectedFullPhrase}" on J8 screen.\nScreen:\n${finalScreen}`,
+        );
+
+        const exitEvt = await ptyJ8.closeGracefully(5000);
+        assert(
+          exitEvt?.exitCode === 0,
+          `Expected J8 Ctrl+D clean exit 0, got ${JSON.stringify(exitEvt)}`,
+        );
+        console.log(`[J8 Verified] port=${j8Port} GATEWAY_STREAM_START_19496 occurrences=${startCount}`);
+        return `port=${j8Port} GATEWAY_STREAM_START_19496=${startCount}`;
+      } finally {
+        ptyJ8?.forceKill();
+        await stopChildProcess(gwChild, 3000);
+      }
     });
 
     const anyFailed = results.some((r) => r.status !== "PASS");
