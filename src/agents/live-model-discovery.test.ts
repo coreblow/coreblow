@@ -144,4 +144,40 @@ describe("live model discovery & readiness", () => {
     expect(readiness.reason).not.toContain("claude-opus-4-6");
     expect(readiness.suggestedModels.map((m) => m.id)).toEqual(["ollama/gemma4:12b"]);
   });
+
+  it("prefixes custom/ on slash-namespaced custom provider model ids", async () => {
+    const fetchMock = vi.fn(async () => {
+      throw new Error("ECONNREFUSED");
+    }) as unknown as typeof fetch;
+
+    const result = await discoverLiveReadyModels({
+      config: {
+        models: {
+          providers: {
+            custom: {
+              baseUrl: "http://localhost:20128/v1",
+              api: "openai-completions",
+              models: [
+                {
+                  id: "ag/gemini-4-hydrogen-medium",
+                  name: "ag/gemini-4-hydrogen-medium",
+                  reasoning: false,
+                  input: ["text"],
+                  cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+                  contextWindow: 128000,
+                  maxTokens: 8192,
+                },
+              ],
+            },
+          },
+        },
+      },
+      env: {},
+      agentDir: makeEmptyAgentDir(),
+      fetchFn: fetchMock,
+    });
+
+    expect(result.providers.map((p) => p.id)).toEqual(["custom"]);
+    expect(result.models.map((m) => m.id)).toEqual(["custom/ag/gemini-4-hydrogen-medium"]);
+  });
 });

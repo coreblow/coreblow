@@ -1,8 +1,8 @@
 import process from "node:process";
 import { loadConfig, type CoreBlowConfig } from "../config/config.js";
 import { resolveAgentModelPrimaryValue } from "../config/model-input.js";
-import type { TuiModelChoice } from "../tui/tui-backend.js";
 import { splitModelRef } from "../tui/ink/model-picker-utils.js";
+import type { TuiModelChoice } from "../tui/tui-backend.js";
 import { loadPersistedAuthProfileStore } from "./auth-profiles/persisted.js";
 
 export const ACTIONABLE_MODEL_GUIDANCE =
@@ -70,7 +70,11 @@ const CLOUD_PROVIDER_ENV_KEYS: ReadonlyArray<{
     label: "OpenRouter API",
     envKeys: ["OPENROUTER_API_KEY"],
     defaultModels: [
-      { id: "openrouter/anthropic/claude-sonnet-4", name: "Claude Sonnet 4 (OpenRouter)", reasoning: true },
+      {
+        id: "openrouter/anthropic/claude-sonnet-4",
+        name: "Claude Sonnet 4 (OpenRouter)",
+        reasoning: true,
+      },
       { id: "openrouter/deepseek/deepseek-r1", name: "DeepSeek R1 (OpenRouter)", reasoning: true },
     ],
   },
@@ -107,7 +111,8 @@ function resolveOllamaBaseUrl(cfg: CoreBlowConfig, env: NodeJS.ProcessEnv): stri
   const configured = cfg.models?.providers?.ollama?.baseUrl?.trim();
   const fromEnv = env.OLLAMA_HOST?.trim() || env.OLLAMA_BASE_URL?.trim();
   const raw = configured || fromEnv || "http://127.0.0.1:11434";
-  const normalized = raw.startsWith("http://") || raw.startsWith("https://") ? raw : `http://${raw}`;
+  const normalized =
+    raw.startsWith("http://") || raw.startsWith("https://") ? raw : `http://${raw}`;
   return normalized.replace(/\/+$/, "").replace(/\/v1$/, "");
 }
 
@@ -205,7 +210,15 @@ export async function discoverLiveReadyModels(params?: {
   };
 
   const addModel = (group: LiveProviderGroup, choice: TuiModelChoice) => {
-    const normalizedId = choice.id.includes("/") ? choice.id : `${choice.provider}/${choice.id}`;
+    const providerLower = choice.provider.trim().toLowerCase();
+    const normalizedId =
+      providerLower === "custom"
+        ? choice.id.toLowerCase().startsWith("custom/")
+          ? choice.id
+          : `custom/${choice.id}`
+        : choice.id.includes("/")
+          ? choice.id
+          : `${choice.provider}/${choice.id}`;
     if (modelSeen.has(normalizedId)) {
       return;
     }
@@ -236,7 +249,11 @@ export async function discoverLiveReadyModels(params?: {
     if (!hasKey && !hasBaseUrl && explicitModels.length === 0) {
       continue;
     }
-    if (providerId.toLowerCase() === "ollama" && !ollamaProbe.reachable && explicitModels.length === 0) {
+    if (
+      providerId.toLowerCase() === "ollama" &&
+      !ollamaProbe.reachable &&
+      explicitModels.length === 0
+    ) {
       continue;
     }
     const label =
@@ -248,9 +265,18 @@ export async function discoverLiveReadyModels(params?: {
     const source = providerCfg?.baseUrl?.trim() || "coreblow.json";
     const group = ensureGroup(providerId, label, source);
     for (const model of explicitModels) {
-      if (model?.id?.trim()) {
+      const rawModelId = model?.id?.trim();
+      if (rawModelId) {
+        const prefixedId =
+          providerId.toLowerCase() === "custom"
+            ? rawModelId.toLowerCase().startsWith("custom/")
+              ? rawModelId
+              : `custom/${rawModelId}`
+            : rawModelId.includes("/")
+              ? rawModelId
+              : `${providerId}/${rawModelId}`;
         addModel(group, {
-          id: model.id.includes("/") ? model.id : `${providerId}/${model.id}`,
+          id: prefixedId,
           name: model.name ?? model.id,
           provider: providerId,
           contextWindow: model.contextWindow,
