@@ -290,7 +290,7 @@ export class OverviewView extends LitElement {
                   <input
                     type="text"
                     aria-label="Gateway WebSocket URL"
-                    placeholder="ws://127.0.0.1:18789"
+                    placeholder="ws://127.0.0.1:19496"
                     .value=${this.gatewayUrlInput || this.app.settings.gatewayUrl}
                     @input=${(e: Event) => {
                       this.gatewayUrlInput = (e.target as HTMLInputElement).value;

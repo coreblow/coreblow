@@ -229,7 +229,7 @@ describe("runOneShotCliQuery", () => {
 
     expect(reply).toBe("halo dari gateway");
     expect(mockFetch).toHaveBeenCalledWith(
-      "http://127.0.0.1:18789/api/corehub/chat/react",
+      "http://127.0.0.1:19496/api/corehub/chat/react",
       expect.objectContaining({
         method: "POST",
       }),

@@ -1,7 +1,7 @@
 /**
  * CoreBlow — Shared Cross-Platform RPC Protocol & Gateway Endpoints
  *
- * Defines canonical HTTP REST & WebSocket JSON-RPC endpoints on Port 18789.
+ * Defines canonical HTTP REST & WebSocket JSON-RPC endpoints on Port 19496.
  */
 
 import type {
@@ -12,7 +12,7 @@ import type {
   WarRoomSummary,
 } from "./types.js";
 
-export const GATEWAY_MICROKERNEL_PORT = 18789;
+export const GATEWAY_MICROKERNEL_PORT = 19496;
 export const DEFAULT_LOCAL_GATEWAY_URL = `http://127.0.0.1:${GATEWAY_MICROKERNEL_PORT}`;
 
 export const GatewayRpcEndpoints = {

@@ -1,4 +1,5 @@
 import type { Command } from "commander";
+import { DEFAULT_GATEWAY_PORT } from "../../config/paths.js";
 import { t } from "../../infra/i18n/index.js";
 import { defaultRuntime } from "../../runtime.js";
 import { formatDocsLink } from "../../terminal/links.js";
@@ -23,7 +24,10 @@ export function registerMaintenanceCommands(program: Command) {
     .option("--generate-gateway-token", t("cli_help.doctor.options.generate_gateway_credential"), false)
     .option("--deep", t("cli_help.doctor.options.deep"), false)
     .option("--net", "Run network latency and gateway health probe", false)
-    .option("--net-url <url>", "Gateway URL to probe (default: http://127.0.0.1:18789/health)")
+    .option(
+      "--net-url <url>",
+      `Gateway URL to probe (default: http://127.0.0.1:${DEFAULT_GATEWAY_PORT}/health)`,
+    )
     .option("--net-samples <n>", "Number of RTT samples to collect", "5")
     .option("--json", "Output diagnostics in JSON format", false)
     .action(async (opts) => {

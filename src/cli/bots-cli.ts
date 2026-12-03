@@ -1,5 +1,6 @@
 import type { Command } from "commander";
 import { clearConfigCache, loadConfig, writeConfigFile } from "../config/config.js";
+import { DEFAULT_GATEWAY_PORT } from "../config/paths.js";
 import { defaultRuntime } from "../runtime.js";
 import { colorize, isRich, theme } from "../terminal/theme.js";
 
@@ -71,7 +72,7 @@ export async function getBotChannelsStatus(): Promise<BotChannelStatus[]> {
   // Try checking gateway health / channels status if available
   let liveChannelStates: Record<string, any> = {};
   try {
-    const port = process.env.COREBLOW_PORT || "18789";
+    const port = process.env.COREBLOW_PORT || String(DEFAULT_GATEWAY_PORT);
     const res = await fetch(`http://127.0.0.1:${port}/api/status`, {
       signal: AbortSignal.timeout(1500),
     });

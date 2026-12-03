@@ -377,7 +377,7 @@ describe("pairing setup code", () => {
       } satisfies ResolveSetupOptions,
       expected: {
         authLabel: "token",
-        url: "ws://gateway.local:18789",
+        url: "ws://gateway.local:19496",
         urlSource: "gateway.bind=custom",
       },
     },

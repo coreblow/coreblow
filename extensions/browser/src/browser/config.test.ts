@@ -8,7 +8,7 @@ describe("browser config", () => {
   it("defaults to enabled with loopback defaults and coreblow-orange color", () => {
     const resolved = resolveBrowserConfig(undefined);
     expect(resolved.enabled).toBe(true);
-    expect(resolved.controlPort).toBe(18791);
+    expect(resolved.controlPort).toBe(19498);
     expect(resolved.color).toBe("#FF4500");
     expect(shouldStartLocalBrowserServer(resolved)).toBe(true);
     expect(resolved.cdpHost).toBe("127.0.0.1");
@@ -16,13 +16,13 @@ describe("browser config", () => {
     const profile = resolveProfile(resolved, resolved.defaultProfile);
     expect(profile?.name).toBe("coreblow");
     expect(profile?.driver).toBe("coreblow");
-    expect(profile?.cdpPort).toBe(18800);
-    expect(profile?.cdpUrl).toBe("http://127.0.0.1:18800");
+    expect(profile?.cdpPort).toBe(19507);
+    expect(profile?.cdpUrl).toBe("http://127.0.0.1:19507");
 
     const coreblow = resolveProfile(resolved, "coreblow");
     expect(coreblow?.driver).toBe("coreblow");
-    expect(coreblow?.cdpPort).toBe(18800);
-    expect(coreblow?.cdpUrl).toBe("http://127.0.0.1:18800");
+    expect(coreblow?.cdpPort).toBe(19507);
+    expect(coreblow?.cdpUrl).toBe("http://127.0.0.1:19507");
     const user = resolveProfile(resolved, "user");
     expect(user?.driver).toBe("existing-session");
     expect(user?.cdpPort).toBe(0);

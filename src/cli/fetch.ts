@@ -126,7 +126,7 @@ function isValidTcpPort(port: number): boolean {
 
 /**
  * Resolves the Gateway TCP port for `coreblow --fetch`, honoring
- * `COREBLOW_GATEWAY_PORT` (1-65535) ahead of `cfg.gateway.port` and 18789.
+ * `COREBLOW_GATEWAY_PORT` (1-65535) ahead of `cfg.gateway.port` and 19496.
  */
 export function resolveFetchGatewayPort(
   cfg?: CoreBlowConfig,

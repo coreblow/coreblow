@@ -18,6 +18,7 @@ import {
   type ExecutionBackendId,
 } from "../sandbox/multi-backend-executor.js";
 import { loadConfig } from "../config/io.js";
+import { DEFAULT_GATEWAY_PORT } from "../config/paths.js";
 import { loadCronStoreSync, resolveCronStorePath, saveCronStore } from "../cron/store.js";
 import { safeEvaluateMath } from "../tools/builtin/calculator.js";
 import {
@@ -2749,7 +2750,7 @@ export class CoreBlowToolExecutor {
       "CoreBlow Sovereign Mesh Status:",
       `- Local Node: ${host} [online]`,
       `  Architecture: ${platform}`,
-      `  Gateway Port: 18789 (127.0.0.1:18789)`,
+      `  Gateway Port: ${DEFAULT_GATEWAY_PORT} (127.0.0.1:${DEFAULT_GATEWAY_PORT})`,
       `  Memory: ${freeMem} free / ${totalMem} total`,
       `  Load: ${load}`,
     ];
@@ -3125,7 +3126,7 @@ function extractApiKeyString(key: unknown): string | undefined {
 
 /**
  * Probes environment variables and local sockets to auto-discover active model runtimes.
- * Upstream discovery: never resolves to 127.0.0.1:18789 (which is the CoreBlow Gateway itself).
+ * Upstream discovery: never resolves to 127.0.0.1:19496 (which is the CoreBlow Gateway itself).
  */
 export async function autoDiscoverRuntimeEndpoints(
   optionsOrFetch: typeof fetch | AutoDiscoverEndpointOptions = fetch,
@@ -3409,7 +3410,9 @@ export async function runCoreBlowReActLoop(options: CoreBlowReActOptions): Promi
   let apiKey = options.apiKey;
 
   const isSelfLoop = Boolean(
-    providerUrl && (providerUrl.includes("127.0.0.1:18789") || providerUrl.includes("localhost:18789")),
+    providerUrl &&
+      (providerUrl.includes(`127.0.0.1:${DEFAULT_GATEWAY_PORT}`) ||
+        providerUrl.includes(`localhost:${DEFAULT_GATEWAY_PORT}`)),
   );
 
   if (!providerUrl || isSelfLoop) {
@@ -3427,7 +3430,7 @@ export async function runCoreBlowReActLoop(options: CoreBlowReActOptions): Promi
       model = (!model || model === "coding" || model === "deep") ? discovered.model : model;
       apiKey = apiKey ?? discovered.apiKey;
     } else {
-      // Upstream fallback: use local proxy, NEVER gateway port 18789
+      // Upstream fallback: use local proxy, NEVER gateway port 19496
       providerUrl = "http://127.0.0.1:20128/v1";
       model = (!model || model === "coding" || model === "deep" || model === "coreblow-agent") ? "supergratis" : model;
       apiKey = apiKey ?? (process.env.COREBLOW_PROXY_API_KEY ?? "");

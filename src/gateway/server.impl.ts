@@ -12,6 +12,7 @@ import { isRestartEnabled } from "../config/commands.js";
 import {
   type ConfigFileSnapshot,
   type CoreBlowConfig,
+  DEFAULT_GATEWAY_PORT,
   applyConfigOverrides,
   isNixMode,
   loadConfig,
@@ -370,7 +371,7 @@ export type GatewayServerOptions = {
 };
 
 export async function startGatewayServer(
-  port = 18789,
+  port = DEFAULT_GATEWAY_PORT,
   opts: GatewayServerOptions = {},
 ): Promise<GatewayServer> {
   const isVitest = Boolean(process.env.VITEST?.trim());

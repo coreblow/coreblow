@@ -108,7 +108,7 @@ describe("StatusBar & Context Telemetry", () => {
         React.createElement(StatusBar, {
           model: "anthropic/claude-3-7-sonnet",
           permissionMode: "auto",
-          backendBadge: "Gateway :18789",
+          backendBadge: "Gateway :19496",
           usedTokens: 12000,
           maxTokens: 200000,
           columns: 70,

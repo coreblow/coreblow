@@ -1,4 +1,5 @@
 import type { Argument, Command, Option } from "commander";
+import { DEFAULT_GATEWAY_PORT } from "../../config/paths.js";
 import { resolveCommitHash } from "../../infra/git-commit.js";
 import { t } from "../../infra/i18n/index.js";
 import { formatDocsLink } from "../../terminal/links.js";
@@ -29,7 +30,7 @@ const EXAMPLES = [
     "message_web_json",
     "Send via your web session and print JSON result.",
   ],
-  ["coreblow gateway --port 18789", "gateway_local", "Run the WebSocket Gateway locally."],
+  [`coreblow gateway --port ${DEFAULT_GATEWAY_PORT}`, "gateway_local", "Run the WebSocket Gateway locally."],
   [
     "coreblow --dev gateway",
     "gateway_dev",

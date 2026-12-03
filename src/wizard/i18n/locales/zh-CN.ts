@@ -210,7 +210,7 @@ export const zh_CN = {
       insecureRemoteUrl:
         "远程主机请使用 wss://，或通过 SSH 隧道使用 ws://127.0.0.1/localhost。紧急绕过：可信私有网络可设置 COREBLOW_ALLOW_INSECURE_PRIVATE_WS=1。",
       directDefaultsTls: "直接远程访问默认使用 TLS。",
-      loopbackSshHint: "如果 Gateway 仅监听 loopback，请选择 SSH 隧道并保持 ws://127.0.0.1:18789。",
+      loopbackSshHint: "如果 Gateway 仅监听 loopback，请选择 SSH 隧道并保持 ws://127.0.0.1:19496。",
       noGatewaysFound: "没有找到 Gateway",
       passwordPrompt: "Gateway 密码",
       plaintextPasswordHint: "直接把密码存入 CoreBlow 配置",

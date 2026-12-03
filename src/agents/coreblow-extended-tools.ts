@@ -11,6 +11,7 @@ import * as fs from "node:fs";
 import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
+import { DEFAULT_GATEWAY_PORT } from "../config/paths.js";
 import { listAvailableBackends } from "../sandbox/multi-backend-executor.js";
 import { getActiveMicrokernel } from "../gateway/microkernel-services.js";
 import { classifyTaskRouteTier, resolveAdaptiveModelRoute } from "../providers/decision-router.js";
@@ -1555,7 +1556,7 @@ export async function executeExtendedTool(
         success: true,
         output: JSON.stringify(
           {
-            gatewayBind: "127.0.0.1:18789",
+            gatewayBind: `127.0.0.1:${DEFAULT_GATEWAY_PORT}`,
             inboundRoutes: ["/api/corehub/chat/react", "/api/cory/layers", "/api/cory/search", "/hooks/*"],
             authPolicy: "token_bearer_required",
           },
@@ -1823,7 +1824,7 @@ export async function executeExtendedTool(
           {
             activeProfile: executionProfile,
             workspaceRoot: cwd,
-            singleBrainGateway: "127.0.0.1:18789",
+            singleBrainGateway: `127.0.0.1:${DEFAULT_GATEWAY_PORT}`,
             enforcedGuards: [
               "catastrophic_command_blocking",
               "operator_approval_no_ask_off_bypass",

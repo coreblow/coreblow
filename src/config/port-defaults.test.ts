@@ -14,7 +14,7 @@ import {
 describe("port-defaults", () => {
   describe("deriveDefaultBridgePort", () => {
     it("derives bridge port from gateway port + 1", () => {
-      expect(deriveDefaultBridgePort(18789)).toBe(18790);
+      expect(deriveDefaultBridgePort(19496)).toBe(19497);
       expect(deriveDefaultBridgePort(8080)).toBe(8081);
     });
 
@@ -27,7 +27,7 @@ describe("port-defaults", () => {
 
   describe("deriveDefaultBrowserControlPort", () => {
     it("derives browser control port from gateway port + 2", () => {
-      expect(deriveDefaultBrowserControlPort(18789)).toBe(18791);
+      expect(deriveDefaultBrowserControlPort(19496)).toBe(19498);
       expect(deriveDefaultBrowserControlPort(9000)).toBe(9002);
     });
 
@@ -38,7 +38,7 @@ describe("port-defaults", () => {
 
   describe("deriveDefaultCanvasHostPort", () => {
     it("derives canvas host port from gateway port + 4", () => {
-      expect(deriveDefaultCanvasHostPort(18789)).toBe(18793);
+      expect(deriveDefaultCanvasHostPort(19496)).toBe(19500);
     });
 
     it("falls back to default for invalid port", () => {
@@ -48,9 +48,9 @@ describe("port-defaults", () => {
 
   describe("deriveDefaultBrowserCdpPortRange", () => {
     it("derives CDP port range from browser control port + 9", () => {
-      const range = deriveDefaultBrowserCdpPortRange(18791);
-      expect(range.start).toBe(18800);
-      expect(range.end).toBe(18899);
+      const range = deriveDefaultBrowserCdpPortRange(19498);
+      expect(range.start).toBe(19507);
+      expect(range.end).toBe(19606);
       expect(range.end).toBeGreaterThanOrEqual(range.start);
     });
 
@@ -60,8 +60,11 @@ describe("port-defaults", () => {
     });
 
     it("uses default range constants", () => {
-      expect(DEFAULT_BROWSER_CDP_PORT_RANGE_START).toBe(18800);
-      expect(DEFAULT_BROWSER_CDP_PORT_RANGE_END).toBe(18899);
+      expect(DEFAULT_BRIDGE_PORT).toBe(19497);
+      expect(DEFAULT_BROWSER_CONTROL_PORT).toBe(19498);
+      expect(DEFAULT_CANVAS_HOST_PORT).toBe(19500);
+      expect(DEFAULT_BROWSER_CDP_PORT_RANGE_START).toBe(19507);
+      expect(DEFAULT_BROWSER_CDP_PORT_RANGE_END).toBe(19606);
     });
   });
 });

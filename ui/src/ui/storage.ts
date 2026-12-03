@@ -61,7 +61,7 @@ export function resolveDefaultGatewayUrl(): string {
   } catch {
     // Fallback below when running outside a browser HTTP origin
   }
-  return "ws://127.0.0.1:18789";
+  return "ws://127.0.0.1:19496";
 }
 
 const DEFAULT_SETTINGS: UiSettings = {
@@ -79,7 +79,7 @@ const DEFAULT_SETTINGS: UiSettings = {
   sshTunnelHost: "",
   sshTunnelUser: "",
   sshTunnelPort: 22,
-  sshTunnelRemotePort: 18789,
+  sshTunnelRemotePort: 19496,
   sshTunnelIdentityFile: "~/.ssh/id_ed25519",
 };
 

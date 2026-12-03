@@ -58,7 +58,7 @@ describe("WelcomeHero component", () => {
       React.createElement(WelcomeHero, {
         model: "anthropic/claude-3-7-sonnet",
         uiMode: "basic",
-        backendBadge: "Gateway :18789",
+        backendBadge: "Gateway :19496",
         columns: 96,
         cwd: sampleWorkspace,
       }),
@@ -66,7 +66,7 @@ describe("WelcomeHero component", () => {
     );
     const plain = stripAnsi(raw);
 
-    expect(plain).toContain(`CoreBlow v${VERSION} · CoreFlow · Gateway :18789`);
+    expect(plain).toContain(`CoreBlow v${VERSION} · CoreFlow · Gateway :19496`);
     expect(plain).toContain("claude-3-7-sonnet · basic");
     expect(plain).toContain("~/coreblow");
     expect(plain).toContain("Available Tools");

@@ -280,9 +280,9 @@ describe("resolveInteractionCallbackUrl", () => {
     expect(url).toBe("http://[::1]:9999/mattermost/interactions/acct");
   });
 
-  it("uses default port 18789 when no config provided", () => {
+  it("uses default port 19496 when no config provided", () => {
     const url = resolveInteractionCallbackUrl("myaccount");
-    expect(url).toBe("http://localhost:18789/mattermost/interactions/myaccount");
+    expect(url).toBe("http://localhost:19496/mattermost/interactions/myaccount");
   });
 });
 

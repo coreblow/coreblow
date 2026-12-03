@@ -10,6 +10,7 @@ import {
 import { saveDefaultModelConfig } from "../../cli/setup-state.js";
 import { writeConfigFile } from "../../config/config-io.js";
 import { loadConfig } from "../../config/config.js";
+import { DEFAULT_GATEWAY_PORT } from "../../config/paths.js";
 import { resolveAgentModelPrimaryValue } from "../../config/model-input.js";
 import {
   executeCommandOnBackend,
@@ -262,7 +263,7 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
         parsedUrl.hostname === "::1" ||
         parsedUrl.hostname === "[::1]"
       ) {
-        return `Gateway :${parsedUrl.port || "18789"} [${executionBadge}]`;
+        return `Gateway :${parsedUrl.port || String(DEFAULT_GATEWAY_PORT)} [${executionBadge}]`;
       }
     } catch {
       // Ignore unparseable backend URLs and fall back to remote label

@@ -2,6 +2,7 @@ import * as readline from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
 import process from "node:process";
 import chalk from "chalk";
+import { DEFAULT_GATEWAY_PORT } from "../config/paths.js";
 import { VERSION } from "../version.js";
 
 export interface SlashCommandContext {
@@ -115,7 +116,8 @@ export async function runOneShotCliQuery(
   } = {},
 ): Promise<string> {
   const fetchFn = options.fetchFn ?? fetch;
-  const gatewayUrl = options.gatewayUrl ?? "http://127.0.0.1:18789/api/corehub/chat/react";
+  const gatewayUrl =
+    options.gatewayUrl ?? `http://127.0.0.1:${DEFAULT_GATEWAY_PORT}/api/corehub/chat/react`;
   const shouldExit = options.exitProcess !== false;
 
   let reply = "";
@@ -165,7 +167,7 @@ async function executeInteractiveTurn(prompt: string, sessionId: string): Promis
 
   // Try Gateway SSE streaming first
   try {
-    const res = await fetch("http://127.0.0.1:18789/api/corehub/chat/react", {
+    const res = await fetch(`http://127.0.0.1:${DEFAULT_GATEWAY_PORT}/api/corehub/chat/react`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -237,7 +239,10 @@ async function executeInteractiveTurn(prompt: string, sessionId: string): Promis
 export async function runInteractiveCliChat(): Promise<void> {
   let sessionId = `cli_${Date.now().toString(36)}`;
 
-  console.log(chalk.bold.hex("#F6C453")(`CoreBlow v${VERSION}`) + chalk.dim(" · Single-Brain :18789"));
+  console.log(
+    chalk.bold.hex("#F6C453")(`CoreBlow v${VERSION}`) +
+      chalk.dim(` · Single-Brain :${DEFAULT_GATEWAY_PORT}`),
+  );
   console.log(
     chalk.dim("Type ") +
       chalk.hex("#F6C453")("/help") +

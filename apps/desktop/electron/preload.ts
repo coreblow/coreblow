@@ -89,7 +89,7 @@ function resolveInitialGatewayUrl(): string {
     } catch {}
   }
   const envPort = Number.parseInt(process.env.COREBLOW_GATEWAY_PORT ?? "", 10);
-  const port = Number.isFinite(envPort) && envPort > 0 ? envPort : 18789;
+  const port = Number.isFinite(envPort) && envPort > 0 ? envPort : 19496;
   return `http://127.0.0.1:${port}`;
 }
 

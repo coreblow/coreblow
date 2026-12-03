@@ -53,10 +53,10 @@ function mockSnapshot(params?: {
     issues: [],
     legacyIssues: [],
   });
-  mocks.resolveGatewayPort.mockReturnValue(18789);
+  mocks.resolveGatewayPort.mockReturnValue(19496);
   mocks.resolveControlUiLinks.mockReturnValue({
-    httpUrl: "http://127.0.0.1:18789/",
-    wsUrl: "ws://127.0.0.1:18789",
+    httpUrl: "http://127.0.0.1:19496/",
+    wsUrl: "ws://127.0.0.1:19496",
   });
   mocks.copyToClipboard.mockResolvedValue(true);
 }
@@ -81,7 +81,7 @@ describe("dashboardCommand bind selection", () => {
     await dashboardCommand(runtime, { noOpen: true });
 
     expect(mocks.resolveControlUiLinks).toHaveBeenCalledWith({
-      port: 18789,
+      port: 19496,
       bind: "loopback",
       customBindHost: undefined,
       basePath: undefined,
@@ -94,7 +94,7 @@ describe("dashboardCommand bind selection", () => {
     await dashboardCommand(runtime, { noOpen: true });
 
     expect(mocks.resolveControlUiLinks).toHaveBeenCalledWith({
-      port: 18789,
+      port: 19496,
       bind: "custom",
       customBindHost: "10.0.0.5",
       basePath: undefined,
@@ -107,7 +107,7 @@ describe("dashboardCommand bind selection", () => {
     await dashboardCommand(runtime, { noOpen: true });
 
     expect(mocks.resolveControlUiLinks).toHaveBeenCalledWith({
-      port: 18789,
+      port: 19496,
       bind: "tailnet",
       customBindHost: undefined,
       basePath: undefined,

@@ -60,23 +60,23 @@ describe("coreblow --fetch card", () => {
     expect(narrow).not.toContain("Operational");
 
     const onlineFormatted = formatCoreBlowFetch(
-      { ...info, gatewayOnline: true, status: "Gateway Online (:18789)" },
+      { ...info, gatewayOnline: true, status: "Gateway Online (:19496)" },
       { colorMode: "none", columns: 60 },
     );
-    expect(onlineFormatted).toContain("● Gateway Online (:18789)");
+    expect(onlineFormatted).toContain("● Gateway Online (:19496)");
   });
 
-  it("honors COREBLOW_GATEWAY_PORT ahead of config port and default 18789", () => {
+  it("honors COREBLOW_GATEWAY_PORT ahead of config port and default 19496", () => {
     expect(
       resolveFetchGatewayPort({ gateway: { port: 19002 } }, { COREBLOW_GATEWAY_PORT: "19804" }),
     ).toBe(19804);
     expect(resolveFetchGatewayPort({ gateway: { port: 19002 } }, {})).toBe(19002);
-    expect(resolveFetchGatewayPort({}, {})).toBe(18789);
+    expect(resolveFetchGatewayPort({}, {})).toBe(19496);
     expect(
       resolveFetchGatewayPort({ gateway: { port: 19002 } }, { COREBLOW_GATEWAY_PORT: "70000" }),
     ).toBe(19002);
-    expect(resolveFetchGatewayPort({}, { COREBLOW_GATEWAY_PORT: "0" })).toBe(18789);
-    expect(resolveFetchGatewayPort({}, { COREBLOW_GATEWAY_PORT: "not-a-port" })).toBe(18789);
+    expect(resolveFetchGatewayPort({}, { COREBLOW_GATEWAY_PORT: "0" })).toBe(19496);
+    expect(resolveFetchGatewayPort({}, { COREBLOW_GATEWAY_PORT: "not-a-port" })).toBe(19496);
   });
 
   it("probes the port specified by COREBLOW_GATEWAY_PORT during collectCoreBlowFetchInfo", async () => {

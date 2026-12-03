@@ -90,7 +90,7 @@ describe("FirstRunSetup Component", () => {
 
     expect(container.textContent).toContain("CoreBlow Setup");
     expect(container.textContent).toContain("System prerequisites");
-    expect(container.textContent).toContain("Start Single-Brain Gateway (:18789)");
+    expect(container.textContent).toContain("Start Single-Brain Gateway (:19496)");
 
     vi.useRealTimers();
   });

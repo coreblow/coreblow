@@ -14,7 +14,7 @@ export interface StatusBarProps {
 
 export const StatusBar: React.FC<StatusBarProps> = ({
   gatewayHealthy,
-  activeNodeName = "Local :18789",
+  activeNodeName = "Local :19496",
   activeModelName = "Auto",
   layoutMode,
   onToggleLayoutMode,
