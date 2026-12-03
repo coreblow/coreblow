@@ -19,6 +19,7 @@ import {
 } from "@mariozechner/pi-tui";
 import { resolveAgentIdByWorkspacePath, resolveDefaultAgentId } from "../../agents/agent-scope.js";
 import { loadConfig } from "../../config/config.js";
+import { DEFAULT_GATEWAY_PORT } from "../../config/paths.js";
 import { VERSION } from "../../version.js";
 import {
   buildAgentMainSessionKey,
@@ -287,7 +288,7 @@ export async function runLegacyPiTui(opts: TuiOptions) {
   root.addChild(editor);
 
   const isEmbedded = client.connection.url.includes("embedded");
-  const modeBadge = isEmbedded ? "local embedded" : "gateway :18789";
+  const modeBadge = isEmbedded ? "local embedded" : `gateway :${DEFAULT_GATEWAY_PORT}`;
   chatLog.addSystem(
     [
       `CoreBlow v${VERSION} · [${modeBadge}] · ${process.cwd()}`,
@@ -532,7 +533,7 @@ export async function runLegacyPiTui(opts: TuiOptions) {
     const reasoningLabel =
       reasoning === "on" ? "reasoning" : reasoning === "stream" ? "reasoning:stream" : null;
     const embeddedMode = client.connection.url.includes("embedded");
-    const modeBadge = embeddedMode ? "local embedded" : "gateway :18789";
+    const modeBadge = embeddedMode ? "local embedded" : `gateway :${DEFAULT_GATEWAY_PORT}`;
     const footerParts = [
       modeBadge,
       `agent ${agentLabel}`,

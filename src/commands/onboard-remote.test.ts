@@ -256,7 +256,7 @@ describe("promptRemoteGatewayConfig", () => {
     });
     const text: WizardPrompter["text"] = vi.fn(async (params) => {
       if (params.message === "Gateway WebSocket URL") {
-        expect(params.initialValue).toBe("ws://127.0.0.1:18789");
+        expect(params.initialValue).toBe("ws://127.0.0.1:19496");
         return String(params.initialValue);
       }
       return "";
@@ -269,7 +269,7 @@ describe("promptRemoteGatewayConfig", () => {
 
     const next = await promptRemoteGatewayConfig({} as CoreBlowConfig, prompter);
 
-    expect(next.gateway?.remote?.url).toBe("ws://127.0.0.1:18789");
+    expect(next.gateway?.remote?.url).toBe("ws://127.0.0.1:19496");
     expect(select).not.toHaveBeenCalledWith(
       expect.objectContaining({ message: "Connection method" }),
     );

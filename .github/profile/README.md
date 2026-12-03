@@ -30,5 +30,5 @@
 | Source modules | 64 top-level `src/` modules |
 | TypeScript files | 11,000+ |
 | Plugins | 101 workspace packages |
-| Default Gateway port | 18789 |
+| Default Gateway port | 19496 |
 | License | MIT |

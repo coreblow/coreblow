@@ -102,7 +102,7 @@ describe("cron-bots-backend TUI integration", () => {
       );
 
       expect(output).toContain("CoreBlow 24/7 Bot Messaging & Gateway");
-      expect(output).toContain("Gateway :18789");
+      expect(output).toContain("Gateway :19496");
       expect(output).toContain("Telegram");
       expect(output).toContain("Discord");
       expect(output).toContain("Slack");

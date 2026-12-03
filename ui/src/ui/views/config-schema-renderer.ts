@@ -584,7 +584,7 @@ export const OFFLINE_SCHEMA_CATALOG: JsonSchemaNode = {
           type: "integer",
           minimum: 1,
           maximum: 65535,
-          default: 18789,
+          default: 19496,
           description: "Gateway control plane WebSocket & HTTP port",
         },
         mode: {
@@ -1017,7 +1017,7 @@ export const OFFLINE_SCHEMA_CATALOG: JsonSchemaNode = {
       description: "Distributed execution node host daemon parameters",
       properties: {
         enabled: { type: "boolean", default: false, description: "Enable node daemon listener" },
-        port: { type: "integer", default: 18790, description: "Peer node host listening port" },
+        port: { type: "integer", default: 19497, description: "Peer node host listening port" },
       },
     },
   },

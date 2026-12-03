@@ -140,7 +140,7 @@ function scenarioConfig(options: CoreBlowTestStateOptions): Record<string, unkno
         channel: "stable",
       },
       gateway: {
-        port: options.gateway?.port ?? 18789,
+        port: options.gateway?.port ?? 19496,
         bind: "loopback",
         auth: {
           mode: "token",
@@ -164,7 +164,7 @@ function scenarioConfig(options: CoreBlowTestStateOptions): Record<string, unkno
   if (scenario === "gateway-loopback") {
     return {
       gateway: {
-        port: options.gateway?.port ?? 18789,
+        port: options.gateway?.port ?? 19496,
         auth: {
           mode: "token",
           token: options.gateway?.token ?? "coreblow-test-token",

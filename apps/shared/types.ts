@@ -5,7 +5,7 @@
  * - Desktop Canvas & Companion Bar (macOS AppKit/SwiftUI)
  * - Mobile Cockpit (iOS SwiftUI & watchOS)
  * - Android Jetpack Compose Surface
- * - CoreBlow Microkernel RPC Fleet (Port 18789)
+ * - CoreBlow Microkernel RPC Fleet (Port 19496)
  */
 
 export type DesktopStudioRouteTier = "fast" | "deep" | "local" | "coding" | "vision" | "decision";

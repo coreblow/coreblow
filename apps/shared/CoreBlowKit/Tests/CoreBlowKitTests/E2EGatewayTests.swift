@@ -10,7 +10,7 @@ import CryptoKit
 @Suite("E2E Gateway")
 struct E2EGatewayTests {
 
-    let gatewayURL = URL(string: "ws://localhost:18789/ws")!
+    let gatewayURL = URL(string: "ws://localhost:19496/ws")!
     let encoder = JSONEncoder()
     let decoder = JSONDecoder()
 
@@ -280,7 +280,7 @@ struct E2EGatewayTests {
 
     @Test("Health endpoint responds OK")
     func healthCheck() async throws {
-        let url = URL(string: "http://localhost:18789/health")!
+        let url = URL(string: "http://localhost:19496/health")!
         let (data, response) = try await URLSession.shared.data(from: url)
         let http = response as! HTTPURLResponse
         #expect(http.statusCode == 200)

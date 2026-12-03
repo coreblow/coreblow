@@ -22,7 +22,7 @@ export const FirstRunSetup: React.FC<FirstRunSetupProps> = ({ onComplete, onSkip
 
   const [steps, setSteps] = useState<StepItem[]>([
     { id: "prereq", label: "System prerequisites", status: "pending" },
-    { id: "gateway", label: "Start Single-Brain Gateway (:18789)", status: "pending" },
+    { id: "gateway", label: "Start Single-Brain Gateway (:19496)", status: "pending" },
     { id: "memory", label: "Initialize Cory 4-Layer Memory", status: "pending" },
     { id: "tools", label: "Load 75 Native Tools & 8 Backends", status: "pending" },
     { id: "providers", label: "Discover AI Providers & Local Ollama", status: "pending" },
@@ -51,8 +51,8 @@ export const FirstRunSetup: React.FC<FirstRunSetupProps> = ({ onComplete, onSkip
       addLog(`Platform: ${platform}. Architecture validated.`);
       updateStep("prereq", "done", dur1);
 
-      // Step 2: Start Single-Brain Gateway (:18789)
-      addLog("Probing Single-Brain Gateway on port 18789...");
+      // Step 2: Start Single-Brain Gateway (:19496)
+      addLog("Probing Single-Brain Gateway on port 19496...");
       const t2 = performance.now();
       updateStep("gateway", "running");
       if (window.coreblowDesktop?.gateway?.ensure) {

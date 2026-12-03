@@ -12,11 +12,11 @@ function derivePort(base: number, offset: number, fallback: number): number {
   return clampPort(base + offset, fallback);
 }
 
-export const DEFAULT_BRIDGE_PORT = 18790;
-export const DEFAULT_BROWSER_CONTROL_PORT = 18791;
-export const DEFAULT_CANVAS_HOST_PORT = 18793;
-export const DEFAULT_BROWSER_CDP_PORT_RANGE_START = 18800;
-export const DEFAULT_BROWSER_CDP_PORT_RANGE_END = 18899;
+export const DEFAULT_BRIDGE_PORT = 19497;
+export const DEFAULT_BROWSER_CONTROL_PORT = 19498;
+export const DEFAULT_CANVAS_HOST_PORT = 19500;
+export const DEFAULT_BROWSER_CDP_PORT_RANGE_START = 19507;
+export const DEFAULT_BROWSER_CDP_PORT_RANGE_END = 19606;
 
 export function deriveDefaultBridgePort(gatewayPort: number): number {
   return derivePort(gatewayPort, 1, DEFAULT_BRIDGE_PORT);

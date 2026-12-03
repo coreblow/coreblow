@@ -36,7 +36,7 @@ export function resolveDefaultGatewayBaseUrl(): string {
     const desktopUrl = window.coreblowDesktop?.gateway?.url?.trim();
     if (desktopUrl) return desktopUrl.replace(/\/$/, "");
   }
-  return "http://127.0.0.1:18789";
+  return "http://127.0.0.1:19496";
 }
 
 export const GATEWAY_BASE_URL = resolveDefaultGatewayBaseUrl();

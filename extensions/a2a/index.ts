@@ -22,7 +22,7 @@ const plugin = {
   register(api: CoreBlowPluginApi) {
     const cfg = (api.pluginConfig ?? {}) as A2aPluginConfig;
     const taskStore = new A2ATaskStore(cfg.maxTasks);
-    const baseUrl = (cfg.baseUrl ?? "http://127.0.0.1:18789").replace(/\/+$/, "");
+    const baseUrl = (cfg.baseUrl ?? "http://127.0.0.1:19496").replace(/\/+$/, "");
     const httpHandler = createA2aHttpHandler({
       agentCard: {
         name: cfg.agentName ?? "CoreBlow Agent",

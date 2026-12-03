@@ -2,7 +2,7 @@
  * CoreBlow — Always-On Cloud / Remote Nodes 24/7 Registry & Health Probing
  *
  * Persists and coordinates local and remote 24/7 CoreBlow Gateways:
- * - Local Gateway (127.0.0.1:18789)
+ * - Local Gateway (127.0.0.1:19496)
  * - Tailscale, VPS, Docker, SSH-tunneled gateways
  * - Live latency probing and health checks
  * - Bidirectional session sync between local Mac and 24/7 cloud nodes
@@ -11,7 +11,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { resolveStateDir } from "../config/paths.js";
+import { DEFAULT_GATEWAY_PORT, resolveStateDir } from "../config/paths.js";
 import {
   listUnifiedSessions,
   upsertUnifiedSession,
@@ -41,7 +41,7 @@ export interface RemoteNodesFile {
 export const BUILTIN_LOCAL_NODE: Readonly<RemoteNodeConfig> = Object.freeze({
   id: "local",
   name: "Local Gateway",
-  url: "http://127.0.0.1:18789",
+  url: `http://127.0.0.1:${DEFAULT_GATEWAY_PORT}`,
   kind: "local",
   enabled: true,
   healthy: true,

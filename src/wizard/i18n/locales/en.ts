@@ -213,7 +213,7 @@ export const en = {
         "Use wss:// for remote hosts, or ws://127.0.0.1/localhost via SSH tunnel. Break-glass: COREBLOW_ALLOW_INSECURE_PRIVATE_WS=1 for trusted private networks.",
       directDefaultsTls: "Direct remote access defaults to TLS.",
       loopbackSshHint:
-        "If your gateway is loopback-only, choose SSH tunnel and keep ws://127.0.0.1:18789.",
+        "If your gateway is loopback-only, choose SSH tunnel and keep ws://127.0.0.1:19496.",
       noGatewaysFound: "No gateways found",
       passwordPrompt: "Gateway password",
       plaintextPasswordHint: "Stores the password directly in CoreBlow config",

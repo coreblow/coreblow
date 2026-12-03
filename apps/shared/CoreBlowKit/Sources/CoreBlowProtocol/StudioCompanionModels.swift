@@ -4,7 +4,7 @@
 // Shared DOP Contracts across:
 // - macOS CoreBlow Studio & Companion Bar
 // - iOS & watchOS Native Companion Cockpit
-// - Microkernel JSON-RPC Gateway (Port 18789)
+// - Microkernel JSON-RPC Gateway (Port 19496)
 //
 
 import Foundation

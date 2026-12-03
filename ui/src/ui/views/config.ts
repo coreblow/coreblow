@@ -95,7 +95,7 @@ export class ConfigView extends LitElement {
 
   connectedCallback() {
     super.connectedCallback();
-    this.editGatewayUrl = this.app?.settings?.gatewayUrl ?? "ws://127.0.0.1:18789";
+    this.editGatewayUrl = this.app?.settings?.gatewayUrl ?? "ws://127.0.0.1:19496";
     this.editGatewayToken = this.app?.settings?.token ?? "";
     this.sections = extractSchemaSections(this.schema);
     this.rawConfig = this.buildInitialDefaults();
@@ -119,7 +119,7 @@ export class ConfigView extends LitElement {
   private buildInitialDefaults(): Record<string, unknown> {
     const defaults: Record<string, unknown> = {
       gateway: {
-        port: 18789,
+        port: 19496,
         mode: "local",
         bind: "loopback",
         customBindHost: "127.0.0.1",
@@ -724,7 +724,7 @@ export class ConfigView extends LitElement {
 
   private renderConnectionModePanel() {
     const currentMode = this.app?.settings?.connectionMode || "local";
-    const sshCmd = `ssh -N -L 18789:127.0.0.1:18789 ${this.app?.settings?.sshTunnelUser || "user"}@${this.app?.settings?.sshTunnelHost || "gateway-host"} -p ${this.app?.settings?.sshTunnelPort || 22}`;
+    const sshCmd = `ssh -N -L 19496:127.0.0.1:19496 ${this.app?.settings?.sshTunnelUser || "user"}@${this.app?.settings?.sshTunnelHost || "gateway-host"} -p ${this.app?.settings?.sshTunnelPort || 22}`;
 
     return html`
       <div
@@ -760,7 +760,7 @@ export class ConfigView extends LitElement {
               ${currentMode === "local" ? html`<span style="color: var(--accent); font-size: 12px;" aria-hidden="true">✓</span>` : ""}
             </div>
             <div style="font-size: 11px; color: var(--muted); line-height: 1.4;">
-              localhost:18789. Private offline-first CoreBlow daemon on this host.
+              localhost:19496. Private offline-first CoreBlow daemon on this host.
             </div>
           </button>
 
@@ -816,7 +816,7 @@ export class ConfigView extends LitElement {
                       this.requestUpdate();
                     }}
                   >
-                    <option value="local">Default Local Daemon (127.0.0.1:18789)</option>
+                    <option value="local">Default Local Daemon (127.0.0.1:19496)</option>
                     ${this.remoteNodes.map(
                       (n) =>
                         html`<option value=${n.id} ?selected=${this.app?.settings?.activeRemoteNodeId === n.id}>${n.name} (${n.url})</option>`,

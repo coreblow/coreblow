@@ -53,7 +53,7 @@ if (!gotSingleInstanceLock) {
   });
 }
 
-const DEFAULT_GATEWAY_PORT = 18789;
+const DEFAULT_GATEWAY_PORT = 19496;
 
 function resolveGatewayTarget(): { baseUrl: string; healthUrl: string; port: number } {
   const raw = process.env.COREBLOW_GATEWAY_URL?.trim();
@@ -146,7 +146,7 @@ function resolveSupportedNodeBinary(env: Record<string, string>): string | null 
 }
 
 /**
- * Ensure the local CoreBlow Gateway daemon is running on 127.0.0.1:18789.
+ * Ensure the local CoreBlow Gateway daemon is running on 127.0.0.1:19496.
  * If not running, start it as a background process.
  */
 async function ensureGatewayDaemon(): Promise<boolean> {

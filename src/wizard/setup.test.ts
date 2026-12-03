@@ -164,7 +164,7 @@ vi.mock("../commands/onboard-hooks.js", () => ({
 }));
 
 vi.mock("../config/config.js", () => ({
-  DEFAULT_GATEWAY_PORT: 18789,
+  DEFAULT_GATEWAY_PORT: 19496,
   resolveGatewayPort,
   readConfigFileSnapshot,
   writeConfigFile,
@@ -190,8 +190,8 @@ vi.mock("../commands/onboard-helpers.js", () => ({
   waitForGatewayReachable: vi.fn(async () => {}),
   formatControlUiSshHint: vi.fn(() => "ssh hint"),
   resolveControlUiLinks: vi.fn(() => ({
-    httpUrl: "http://127.0.0.1:18789",
-    wsUrl: "ws://127.0.0.1:18789",
+    httpUrl: "http://127.0.0.1:19496",
+    wsUrl: "ws://127.0.0.1:19496",
   })),
 }));
 

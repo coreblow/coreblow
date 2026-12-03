@@ -2,7 +2,7 @@
  * scripts/run-live-smoke.ts
  *
  * Real Gateway Live Smoke Test (Option 2):
- * 1. Boots real Gateway server on 127.0.0.1:18789 with full 12-service microkernel.
+ * 1. Boots real Gateway server on 127.0.0.1:19496 with full 12-service microkernel.
  * 2. Sends Turn 1 via SSE: "Remember: the canonical release version of CoreBlow is 2.0.0"
  * 3. Sends Turn 2 via SSE: "What is the canonical release version of CoreBlow?"
  * 4. Verifies both turns return HTTP 200 with real streamed replies (no 404 self-loop).
@@ -14,7 +14,7 @@ import http from "node:http";
 import { startGatewayServer } from "../src/gateway/server.impl.js";
 import { getActiveMicrokernel } from "../src/gateway/microkernel-services.js";
 
-const PORT = 18789;
+const PORT = 19496;
 const TOKEN = process.env.COREBLOW_GATEWAY_TOKEN || "fa7bf442335435e16297730b33f304310664d980c86c657f"; // pragma: allowlist secret
 
 async function sendSseChatTurn(prompt: string): Promise<{
@@ -122,7 +122,7 @@ async function getCoryLayers(): Promise<{ ok: boolean; items: Array<{ layer: str
 }
 
 async function run() {
-  console.log("=== STEP 1: Booting real Gateway on 127.0.0.1:18789 ===");
+  console.log("=== STEP 1: Booting real Gateway on 127.0.0.1:19496 ===");
   process.env.COREBLOW_GATEWAY_TOKEN = TOKEN;
   process.env.COREBLOW_PROXY_API_KEY = process.env.COREBLOW_PROXY_API_KEY || "sk-96b0ddd1aa0881dd-m93qzq-690585f1"; // pragma: allowlist secret
   process.env.COREBLOW_SKIP_BROWSER_CONTROL_SERVER = "1";

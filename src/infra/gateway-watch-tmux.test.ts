@@ -62,7 +62,7 @@ describe("gateway-watch tmux wrapper", () => {
     ).toBe("coreblow-gateway-watch-dev-profile-19001");
     expect(
       resolveGatewayWatchTmuxSessionName({
-        args: ["--dev", "gateway", "--port=18789"],
+        args: ["--dev", "gateway", "--port=19496"],
         env: {},
       }),
     ).toBe("coreblow-gateway-watch-dev");

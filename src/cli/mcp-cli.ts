@@ -1,4 +1,5 @@
 import { Command } from "commander";
+import { DEFAULT_GATEWAY_PORT } from "../config/paths.js";
 import { defaultRuntime } from "../runtime.js";
 
 function fail(message: string): never {
@@ -95,7 +96,7 @@ export function registerMcpCli(program: Command) {
         const resolvedUrl =
           (opts.url as string | undefined) ||
           process.env.COREBLOW_GATEWAY_URL?.trim() ||
-          "ws://127.0.0.1:18789";
+          `ws://127.0.0.1:${DEFAULT_GATEWAY_PORT}`;
         const { serveCoreBlowChannelMcp } = await import("../mcp/channel-server.js");
         await serveCoreBlowChannelMcp({
           gatewayUrl: resolvedUrl,

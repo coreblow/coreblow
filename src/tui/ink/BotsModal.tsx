@@ -7,6 +7,7 @@ import {
   type BotChannelStatus,
 } from "../../cli/bots-cli.js";
 import { loadConfig, resolveGatewayPort } from "../../config/config.js";
+import { DEFAULT_GATEWAY_PORT } from "../../config/paths.js";
 import { isGatewayReachable } from "../tui-backend.js";
 import { inkPalette } from "./theme.js";
 
@@ -39,6 +40,7 @@ export const BotsModal: React.FC<BotsModalProps> = ({
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [gatewayOnline, setGatewayOnline] = useState(false);
+  const [gatewayPort, setGatewayPort] = useState(DEFAULT_GATEWAY_PORT);
   const [pairingNotice, setPairingNotice] = useState<string | null>(null);
 
   const refreshChannels = useCallback(async () => {
@@ -47,6 +49,7 @@ export const BotsModal: React.FC<BotsModalProps> = ({
       if (unmountedRef.current) return;
       setChannels(list);
       const port = resolveGatewayPort(loadConfig());
+      setGatewayPort(port);
       const isOnline = await isGatewayReachable(`http://127.0.0.1:${port}`, 800);
       if (unmountedRef.current) return;
       setGatewayOnline(isOnline);
@@ -175,7 +178,7 @@ export const BotsModal: React.FC<BotsModalProps> = ({
           CoreBlow 24/7 Bot Messaging & Gateway
         </Text>
         <Text color={gatewayOnline ? inkPalette.success : inkPalette.dim}>
-          ● Gateway :18789 {gatewayOnline ? "online" : "offline"}
+          ● Gateway :{gatewayPort} {gatewayOnline ? "online" : "offline"}
         </Text>
       </Box>
 

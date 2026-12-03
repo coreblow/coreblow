@@ -81,7 +81,7 @@ describe("status-overview-surface", () => {
       }),
     ).toEqual([
       { Item: "OS", Value: "macOS · node 22" },
-      { Item: "Dashboard", Value: "http://127.0.0.1:18789/" },
+      { Item: "Dashboard", Value: "http://127.0.0.1:19496/" },
       { Item: "Tailscale exposure", Value: "muted(off · box.tail.ts.net)" },
       { Item: "Channel", Value: baseStatusExpectedUpdateChannelLabel },
       { Item: "Git", Value: "main · tag v1.2.3" },

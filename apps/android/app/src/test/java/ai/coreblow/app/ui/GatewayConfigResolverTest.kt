@@ -31,9 +31,9 @@ class GatewayConfigResolverTest {
     assertEquals(
       GatewayEndpointConfig(
         host = "gateway.example",
-        port = 18789,
+        port = 19496,
         tls = false,
-        displayUrl = "http://gateway.example:18789",
+        displayUrl = "http://gateway.example:19496",
       ),
       parsed,
     )

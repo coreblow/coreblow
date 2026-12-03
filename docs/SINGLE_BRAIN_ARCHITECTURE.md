@@ -18,7 +18,7 @@ All client surfaces act as thin clients routing turns through the single Gateway
          └───────────────────┴───────────────┴─────────────────────┘
                                      ▼
         ┌─────────────────────────────────────────────────────────────┐
-        │  ONE GATEWAY  (src/gateway/server.impl.ts, port 18789)      │
+        │  ONE GATEWAY  (src/gateway/server.impl.ts, port 19496)      │
         │           │                                                 │
         │           ▼                                                 │
         │  ONE TURN ENGINE (src/agents/pi-embedded-runner/attempt.ts) │
@@ -57,8 +57,8 @@ All client surfaces act as thin clients routing turns through the single Gateway
 | ID | Decision | Resolution |
 | :--- | :--- | :--- |
 | D5 | Gateway Service Registry Topology | Dual-registry bootstrap (Infra + 12-Service Cognitive Microkernel side-by-side, coordinated shutdown). |
-| D6 | Desktop Thin-Client Binding | `apps/desktop/` (sole cross-platform Electron app) connects directly to Gateway (`:18789`), eliminating duplicate client-side agent loops. |
-| D7 | Canonical Agent-Turn Endpoint | Gateway (`:18789`) is the single canonical agent-turn authority. |
+| D6 | Desktop Thin-Client Binding | `apps/desktop/` (sole cross-platform Electron app) connects directly to Gateway (`:19496`), eliminating duplicate client-side agent loops. |
+| D7 | Canonical Agent-Turn Endpoint | Gateway (`:19496`) is the single canonical agent-turn authority. |
 | D8 | Memory Read API Shape | `GET /api/cory/search` + `GET /api/cory/layers` served by Gateway HTTP (`src/gateway/microkernel-services.ts`). |
 | D9 | Desktop Gateway Supervision | Desktop auto-supervises local `coreblow gateway` when offline and connects over authenticated local RPC/WebSocket. |
 | D10 | CoreFlow & Route Compatibility | Canonical CoreFlow branding (`CoreFlowOrchestratorService`, `/api/corehub/coreflow/*`) with backward-compatible `/api/corehub/war-room/*` route aliases. |

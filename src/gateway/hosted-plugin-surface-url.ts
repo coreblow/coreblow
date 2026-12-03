@@ -1,3 +1,4 @@
+import { DEFAULT_GATEWAY_PORT } from "../config/paths.js";
 import { isLoopbackHost } from "./net.js";
 
 type HostSource = string | null | undefined;
@@ -74,7 +75,7 @@ export function resolveHostedPluginSurfaceUrl(
   }
 
   let exposedPort = params.port;
-  if (!override && (forwardedHost || requestHost) && params.port === 18789) {
+  if (!override && (forwardedHost || requestHost) && params.port === DEFAULT_GATEWAY_PORT) {
     if (advertisedHost.port && advertisedHost.port > 0) {
       exposedPort = advertisedHost.port;
     } else {

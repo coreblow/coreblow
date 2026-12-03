@@ -1,6 +1,6 @@
 import type { CoreBlowConfig } from "../api.js";
 
-const DEFAULT_GATEWAY_PORT = 18789;
+const DEFAULT_GATEWAY_PORT = 19496;
 
 export function buildViewerUrl(params: {
   config: CoreBlowConfig;

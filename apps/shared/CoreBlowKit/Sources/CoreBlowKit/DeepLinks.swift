@@ -48,7 +48,7 @@ public struct GatewayConnectDeepLink: Codable, Sendable, Equatable {
 
         return GatewayConnectDeepLink(
             host: hostname,
-            port: parsed.port ?? (tls ? 443 : 18789),
+            port: parsed.port ?? (tls ? 443 : 19496),
             tls: tls,
             bootstrapToken: json["bootstrapToken"] as? String,
             token: json["token"] as? String,
@@ -131,7 +131,7 @@ public enum DeepLinkParser {
             guard let hostParam = query["host"],
                   !hostParam.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             else { return nil }
-            let port = query["port"].flatMap { Int($0) } ?? 18789
+            let port = query["port"].flatMap { Int($0) } ?? 19496
             let tls = (query["tls"] as NSString?)?.boolValue ?? false
             if !tls, !LoopbackHost.isLoopbackHost(hostParam) {
                 return nil

@@ -28,7 +28,7 @@ describe("RemoteNodeRegistry", () => {
     expect(nodes.length).toBe(1);
     expect(nodes[0].id).toBe("local");
     expect(nodes[0].name).toBe(BUILTIN_LOCAL_NODE.name);
-    expect(nodes[0].url).toBe("http://127.0.0.1:18789");
+    expect(nodes[0].url).toBe("http://127.0.0.1:19496");
     expect(nodes[0].kind).toBe("local");
     expect(nodes[0].enabled).toBe(true);
   });

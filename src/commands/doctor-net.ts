@@ -7,6 +7,7 @@
  * Self-contained module: zero cross-repo dependencies.
  */
 
+import { DEFAULT_GATEWAY_PORT } from "../config/paths.js";
 import type { RuntimeEnv } from "../runtime.js";
 import { defaultRuntime, writeRuntimeJson } from "../runtime.js";
 
@@ -45,7 +46,7 @@ export interface DoctorNetResult {
   error?: string;
 }
 
-export const DEFAULT_DOCTOR_NET_URL = "http://127.0.0.1:18789/health";
+export const DEFAULT_DOCTOR_NET_URL = `http://127.0.0.1:${DEFAULT_GATEWAY_PORT}/health`;
 export const DEFAULT_DOCTOR_NET_SAMPLES = 5;
 export const DEFAULT_DOCTOR_NET_TIMEOUT_MS = 5000;
 

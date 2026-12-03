@@ -73,9 +73,9 @@ describe("BrowserProfilesService", () => {
       browserConfig: { profiles: {} },
     });
 
-    expect(result.cdpPort).toBe(18801);
+    expect(result.cdpPort).toBe(19508);
     expect(result.isRemote).toBe(false);
-    expect(state.resolved.profiles.work?.cdpPort).toBe(18801);
+    expect(state.resolved.profiles.work?.cdpPort).toBe(19508);
     expect(writeConfigFile).toHaveBeenCalled();
   });
 

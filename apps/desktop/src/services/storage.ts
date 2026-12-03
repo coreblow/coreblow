@@ -176,7 +176,7 @@ export const DEFAULT_PREFERENCES: UiPreferences = {
   sshTunnelHost: "",
   sshTunnelUser: "",
   sshTunnelPort: 22,
-  sshTunnelRemotePort: 18789,
+  sshTunnelRemotePort: 19496,
   sshTunnelIdentityFile: "~/.ssh/id_ed25519",
   encryptSecretsWithKeychain: true,
 };

@@ -1,4 +1,5 @@
 import { runCoreBlowReActLoop } from "../../agents/coreblow-react-engine.js";
+import { DEFAULT_GATEWAY_PORT } from "../../config/paths.js";
 
 export type WarRoomRole = "lead" | "coder" | "researcher" | "auditor" | "verifier" | "all";
 
@@ -75,7 +76,7 @@ export async function executeWarRoomTurn(params: {
   cwd?: string;
 }): Promise<WarRoomTurnResult> {
   const fetcher = params.fetchFn ?? fetch;
-  const gwUrl = params.gatewayUrl ?? "http://127.0.0.1:18789";
+  const gwUrl = params.gatewayUrl ?? `http://127.0.0.1:${DEFAULT_GATEWAY_PORT}`;
 
   // 1. Try Gateway War Room API if online
   try {

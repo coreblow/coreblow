@@ -8,7 +8,7 @@
 import * as net from 'node:net';
 
 /** Default port untuk CoreBlow Gateway — dedicated port, tidak konflik dengan dev server (e.g. Vite 5173, CRA 3000).
- *  Pola: identik dengan CoreBlow yang pakai DEFAULT_GATEWAY_PORT = 18789 (src/config/paths.ts).
+ *  Pola: identik dengan CoreBlow yang pakai DEFAULT_GATEWAY_PORT = 19496 (src/config/paths.ts).
  */
 export const DEFAULT_GATEWAY_PORT = 3100;
 

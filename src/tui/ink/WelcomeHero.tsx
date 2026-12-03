@@ -238,7 +238,7 @@ export const WelcomeHero: React.FC<WelcomeHeroProps> = ({
     !trimmedModel || trimmedModel === "not configured"
       ? "not configured"
       : trimmedModel.split("/").pop() || trimmedModel;
-  const isHealthy = backendBadge === "Local" || backendBadge.includes("18789");
+  const isHealthy = backendBadge === "Local" || backendBadge.startsWith("Gateway :");
   const showWideDashboard = columns >= WIDE_DASHBOARD_MIN_COLUMNS;
   const isNarrow = columns < 64;
   const skillGroups = groupInstalledSkills(skills);

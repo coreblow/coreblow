@@ -352,8 +352,8 @@ const SEARCH_INDEX: SearchableSetting[] = [
     id: "gateway-local",
     section: "remotes:primary",
     title: "Local Gateway",
-    description: "Start a private CoreBlow daemon on localhost (:18789)",
-    keywords: ["local", "gateway", "daemon", "localhost", "18789"],
+    description: "Start a private CoreBlow daemon on localhost (:19496)",
+    keywords: ["local", "gateway", "daemon", "localhost", "19496"],
   },
   {
     id: "gateway-remote",
@@ -509,7 +509,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [sshHost, setSshHost] = useState(preferences.sshTunnelHost ?? "");
   const [sshUser, setSshUser] = useState(preferences.sshTunnelUser ?? "");
   const [sshPort, setSshPort] = useState(preferences.sshTunnelPort ?? 22);
-  const [sshRemotePort, setSshRemotePort] = useState(preferences.sshTunnelRemotePort ?? 18789);
+  const [sshRemotePort, setSshRemotePort] = useState(preferences.sshTunnelRemotePort ?? 19496);
   const [sshKeyPath, setSshKeyPath] = useState(
     preferences.sshTunnelIdentityFile ?? "~/.ssh/id_ed25519",
   );
@@ -3765,7 +3765,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     {
                       mode: "local" as const,
                       title: "Local gateway",
-                      desc: "Start a private CoreBlow daemon on localhost (:18789). Default offline-first mode.",
+                      desc: "Start a private CoreBlow daemon on localhost (:19496). Default offline-first mode.",
                     },
                     {
                       mode: "remote" as const,
@@ -3902,7 +3902,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         fontSize: "12px",
                       }}
                     >
-                      <option value="local">Default Local Daemon (127.0.0.1:18789)</option>
+                      <option value="local">Default Local Daemon (127.0.0.1:19496)</option>
                       {remoteNodes.map((n) => (
                         <option key={n.id} value={n.id}>
                           {n.name} &mdash; {n.url} ({n.kind})
@@ -4026,7 +4026,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         <input
                           type="number"
                           value={sshRemotePort}
-                          onChange={(e) => setSshRemotePort(Number(e.target.value) || 18789)}
+                          onChange={(e) => setSshRemotePort(Number(e.target.value) || 19496)}
                           style={{
                             width: "100%",
                             padding: "5px 10px",
@@ -4087,7 +4087,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           wordBreak: "break-all",
                         }}
                       >
-                        ssh -N -L 18789:127.0.0.1:{sshRemotePort || 18789} {sshUser || "user"}@
+                        ssh -N -L 19496:127.0.0.1:{sshRemotePort || 19496} {sshUser || "user"}@
                         {sshHost || "host"} -p {sshPort || 22}
                       </code>
                     </div>
@@ -4427,7 +4427,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                   <input
                     type="text"
-                    placeholder="Node Gateway URL (e.g. http://100.x.y.z:18789)"
+                    placeholder="Node Gateway URL (e.g. http://100.x.y.z:19496)"
                     value={newNodeUrl}
                     onChange={(e) => setNewNodeUrl(e.target.value)}
                     style={{
@@ -4603,7 +4603,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                 <SettingRow label="Architecture">
                   <span style={{ fontSize: "12px", color: "var(--ink-secondary)" }}>
-                    Single-Brain Quiet-Instrument Gateway (:18789)
+                    Single-Brain Quiet-Instrument Gateway (:19496)
                   </span>
                 </SettingRow>
 
