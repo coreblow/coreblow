@@ -27,12 +27,16 @@ describe('Dangerous Tools Constants', () => {
             expect(DEFAULT_GATEWAY_HTTP_TOOL_DENY).toContain('gateway');
         });
 
+        it('should include plugins', () => {
+            expect(DEFAULT_GATEWAY_HTTP_TOOL_DENY).toContain('plugins');
+        });
+
         it('should include whatsapp_login', () => {
             expect(DEFAULT_GATEWAY_HTTP_TOOL_DENY).toContain('whatsapp_login');
         });
 
-        it('should have exactly 5 entries', () => {
-            expect(DEFAULT_GATEWAY_HTTP_TOOL_DENY).toHaveLength(5);
+        it('should have exactly 6 entries', () => {
+            expect(DEFAULT_GATEWAY_HTTP_TOOL_DENY).toHaveLength(6);
         });
     });
 

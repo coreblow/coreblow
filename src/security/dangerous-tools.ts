@@ -15,6 +15,8 @@ export const DEFAULT_GATEWAY_HTTP_TOOL_DENY = [
   "cron",
   // Gateway control plane — prevents gateway reconfiguration via HTTP
   "gateway",
+  // Plugin & capability management — prevents mutating runtime capabilities via HTTP
+  "plugins",
   // Interactive setup — requires terminal QR scan, hangs on HTTP
   "whatsapp_login",
 ] as const;
@@ -30,6 +32,7 @@ export const DANGEROUS_ACP_TOOL_NAMES = [
   "sessions_spawn",
   "sessions_send",
   "gateway",
+  "plugins",
   "fs_write",
   "fs_delete",
   "fs_move",
