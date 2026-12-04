@@ -228,6 +228,45 @@ type AuditPruneResult = {
   exportHash?: string;
 };
 
+/* Gateway WS RPC plugins.* */
+type GatewayPluginEntry = {
+  id: string;
+  name: string;
+  description?: string;
+  version?: string;
+  origin?: string;
+  kind?: string;
+  status?: string;
+  enabled: boolean;
+  channels: string[];
+  providers: string[];
+  tools?: string[];
+  commands?: string[];
+  gatewayMethods?: string[];
+  requiresEnv: string[];
+};
+
+type GatewayCoreHubSearchHit = {
+  name?: string;
+  displayName?: string;
+  description?: string;
+  family?: string;
+  channel?: string;
+  version?: string;
+};
+
+type GatewayPluginActionResult = {
+  ok?: boolean;
+  mode?: string;
+  pluginId?: string;
+  enabled?: boolean;
+  channels?: string[];
+  providers?: string[];
+  requiresEnv?: string[];
+  restartRequired?: boolean;
+  next?: string[];
+};
+
 /* B5: Catalog browser */
 type CatalogEntry = {
   id?: string;
@@ -244,6 +283,8 @@ type CatalogEntry = {
   isKernel?: boolean;
   hotReloadSafe?: boolean;
   installed?: boolean;
+  origin?: string;
+  requiresEnv?: string[];
 };
 
 type CatalogVersion = {
@@ -385,12 +426,32 @@ export class CoreHubView extends LitElement {
   @state() private catalogLoading = false;
   @state() private catalogError = "";
   @state() private catalogSearchQuery = "";
+  /* Gateway WS RPC plugins.* */
+  @state() private gatewayPlugins: GatewayPluginEntry[] = [];
+  @state() private gatewayPluginsLoading = false;
+  @state() private gatewayPluginsError = "";
+  @state() private gatewayPluginsQuery = "";
+  @state() private gatewayPluginsKind: "all" | "channel" | "provider" = "all";
+  @state() private gatewaySearchCoreHubHits: GatewayCoreHubSearchHit[] = [];
+  @state() private pluginInstallSpec = "";
+  @state() private pluginActionId = "";
+  @state() private pluginActionNotice = "";
+  @state() private pluginActionError = "";
+  @state() private pluginRestartRequired = false;
+  @state() private pluginNextGuidance: string[] = [];
 
   createRenderRoot() { return this; }
+
+  private get gatewayClient() {
+    return this.app?.gateway?.getClient();
+  }
 
   connectedCallback() {
     super.connectedCallback();
     void this.loadCoreHub();
+    if (this.gatewayClient?.connected) {
+      void this.loadGatewayPlugins();
+    }
   }
 
   private get registryUrl(): string {
@@ -544,6 +605,186 @@ export class CoreHubView extends LitElement {
 
   private openAdmin() {
     window.open(coreHubAdminUrl(this.registryUrl), "_blank", "noopener,noreferrer");
+  }
+
+  /* ── Gateway WS RPC plugins.* ── */
+  private normalizePluginLookupId(raw: string): string {
+    return raw.trim().toLowerCase().replace(/^corehub:/, "").replace(/^@coreblow\//, "");
+  }
+
+  private findGatewayPlugin(rawId: string): GatewayPluginEntry | undefined {
+    const normalized = this.normalizePluginLookupId(rawId);
+    if (!normalized) return undefined;
+    return this.gatewayPlugins.find(
+      (plugin) =>
+        plugin.id.toLowerCase() === normalized ||
+        plugin.channels.some((ch) => ch.toLowerCase() === normalized) ||
+        plugin.providers.some((p) => p.toLowerCase() === normalized),
+    );
+  }
+
+  private async loadGatewayPlugins() {
+    const client = this.gatewayClient;
+    if (!client?.connected) {
+      this.gatewayPluginsError = "Connect to the CoreBlow Gateway WebSocket to manage live plugins.";
+      return;
+    }
+    this.gatewayPluginsLoading = true;
+    this.gatewayPluginsError = "";
+    try {
+      const query = this.gatewayPluginsQuery.trim();
+      const kind = this.gatewayPluginsKind === "all" ? undefined : this.gatewayPluginsKind;
+      const result = await client.request<{
+        plugins?: GatewayPluginEntry[];
+      }>("plugins.list", {
+        ...(query ? { query } : {}),
+        ...(kind ? { kind } : {}),
+      });
+      this.gatewayPlugins = Array.isArray(result?.plugins) ? result.plugins : [];
+      this.gatewaySearchCoreHubHits = [];
+    } catch (error) {
+      this.gatewayPluginsError = error instanceof Error ? error.message : String(error);
+    } finally {
+      this.gatewayPluginsLoading = false;
+    }
+  }
+
+  private async searchGatewayPlugins() {
+    const client = this.gatewayClient;
+    if (!client?.connected) {
+      this.gatewayPluginsError = "Connect to the CoreBlow Gateway WebSocket to search plugins.";
+      return;
+    }
+    const query = this.gatewayPluginsQuery.trim();
+    if (!query) {
+      await this.loadGatewayPlugins();
+      return;
+    }
+    this.gatewayPluginsLoading = true;
+    this.gatewayPluginsError = "";
+    try {
+      const kind = this.gatewayPluginsKind === "all" ? undefined : this.gatewayPluginsKind;
+      const result = await client.request<{
+        local?: GatewayPluginEntry[];
+        corehub?: GatewayCoreHubSearchHit[];
+        corehubError?: string;
+      }>("plugins.search", {
+        query,
+        ...(kind ? { kind } : {}),
+        limit: 20,
+      });
+      this.gatewayPlugins = Array.isArray(result?.local) ? result.local : [];
+      this.gatewaySearchCoreHubHits = Array.isArray(result?.corehub) ? result.corehub : [];
+      if (result?.corehubError) {
+        this.gatewayPluginsError = `CoreHub search warning: ${result.corehubError}`;
+      }
+    } catch (error) {
+      this.gatewayPluginsError = error instanceof Error ? error.message : String(error);
+    } finally {
+      this.gatewayPluginsLoading = false;
+    }
+  }
+
+  private async toggleGatewayPlugin(pluginId: string, enabled: boolean) {
+    const client = this.gatewayClient;
+    if (!client?.connected) {
+      this.pluginActionError = "Connect to the CoreBlow Gateway WebSocket before toggling plugins.";
+      return;
+    }
+    this.pluginActionId = pluginId;
+    this.pluginActionError = "";
+    this.pluginActionNotice = "";
+    try {
+      const result = await client.request<GatewayPluginActionResult>("plugins.setEnabled", {
+        id: pluginId,
+        enabled,
+      });
+      const resolvedId = result?.pluginId ?? pluginId;
+      this.pluginActionNotice = `Plugin ${resolvedId} ${enabled ? "enabled" : "disabled"} in coreblow.json.`;
+      this.pluginRestartRequired = result?.restartRequired === true;
+      this.pluginNextGuidance = Array.isArray(result?.next) ? result.next : [];
+      await this.loadGatewayPlugins();
+    } catch (error) {
+      this.pluginActionError = error instanceof Error ? error.message : String(error);
+    } finally {
+      this.pluginActionId = "";
+    }
+  }
+
+  private async installGatewayPlugin(rawSpecOrId: string) {
+    const client = this.gatewayClient;
+    const target = rawSpecOrId.trim();
+    if (!target) {
+      this.pluginActionError = "Enter a plugin ID or CoreHub/npm package spec to install.";
+      return;
+    }
+    if (!client?.connected) {
+      this.pluginActionError = "Connect to the CoreBlow Gateway WebSocket before installing plugins.";
+      return;
+    }
+    this.pluginActionId = target;
+    this.pluginActionError = "";
+    this.pluginActionNotice = "";
+    try {
+      const isSpec = target.includes(":") || target.startsWith("@") || target.includes("/");
+      const result = await client.request<GatewayPluginActionResult>(
+        "plugins.install",
+        isSpec ? { spec: target, enable: true } : { id: target, enable: true },
+      );
+      const resolvedId = result?.pluginId ?? target;
+      const modeLabel = result?.mode === "bundled-enabled" ? "enabled (bundled)" : "installed and enabled";
+      this.pluginActionNotice = `Plugin ${resolvedId} ${modeLabel} in coreblow.json.`;
+      this.pluginRestartRequired = result?.restartRequired === true;
+      this.pluginNextGuidance = Array.isArray(result?.next) ? result.next : [];
+      if (target === this.pluginInstallSpec.trim()) {
+        this.pluginInstallSpec = "";
+      }
+      await this.loadGatewayPlugins();
+    } catch (error) {
+      this.pluginActionError = error instanceof Error ? error.message : String(error);
+    } finally {
+      this.pluginActionId = "";
+    }
+  }
+
+  private async uninstallGatewayPlugin(pluginId: string) {
+    const client = this.gatewayClient;
+    if (!client?.connected) {
+      this.pluginActionError = "Connect to the CoreBlow Gateway WebSocket before uninstalling plugins.";
+      return;
+    }
+    if (globalThis.confirm && !globalThis.confirm(`Uninstall external plugin ${pluginId} and remove its files?`)) {
+      return;
+    }
+    this.pluginActionId = pluginId;
+    this.pluginActionError = "";
+    this.pluginActionNotice = "";
+    try {
+      const result = await client.request<GatewayPluginActionResult>("plugins.uninstall", {
+        id: pluginId,
+        deleteFiles: true,
+      });
+      this.pluginActionNotice = `Plugin ${result?.pluginId ?? pluginId} uninstalled.`;
+      this.pluginRestartRequired = result?.restartRequired === true;
+      this.pluginNextGuidance = Array.isArray(result?.next) ? result.next : [];
+      await this.loadGatewayPlugins();
+    } catch (error) {
+      this.pluginActionError = error instanceof Error ? error.message : String(error);
+    } finally {
+      this.pluginActionId = "";
+    }
+  }
+
+  private async requestGatewayRestart() {
+    const client = this.gatewayClient;
+    if (!client?.connected) return;
+    try {
+      await client.request("gateway.restart.request", {});
+      this.pluginRestartRequired = false;
+      this.pluginActionNotice = "Gateway restart requested.";
+    } catch (error) {
+      this.pluginActionError = error instanceof Error ? error.message : String(error);
+    }
   }
 
   /* ── B1: Audit log viewer ── */
@@ -1123,6 +1364,8 @@ export class CoreHubView extends LitElement {
             ${this.renderField("Admin Token", this.token, (value) => this.updateToken(value), true)}
           </div>
         </div>
+
+        ${this.renderGatewayPlugins()}
 
         <div class="card" style="border-color: ${gatewayTokenConfigured && coreHubTokenConfigured ? 'rgba(34,197,94,0.25)' : 'rgba(245,158,11,0.35)'};">
           <h2 class="card-title" style="margin: 0;">Admin Session</h2>
@@ -2143,13 +2386,34 @@ export class CoreHubView extends LitElement {
                   <div style="margin-top: 10px; font-size: 11px; color: var(--muted); font-style: italic;">
                     Native Kernel Capability — Shipped directly with CoreBlow microkernel distribution.
                   </div>
-                ` : html`
+                ` : (() => {
+                  const livePlugin = this.findGatewayPlugin(cleanId);
+                  const isBusy = this.pluginActionId === cleanId || this.pluginActionId === `corehub:${cleanId}`;
+                  const hasWsClient = Boolean(this.gatewayClient?.connected);
+                  return html`
                   <div style="margin-top: 10px; display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap;">
                     <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
-                      <span style="font-size: 11px; color: var(--muted);">Install:</span>
+                      <span style="font-size: 11px; color: var(--muted);">CLI:</span>
                       <code style="font-family: var(--mono); font-size: 11px; padding: 3px 6px; background: rgba(0,0,0,0.25); border-radius: 4px; border: 1px solid var(--border); user-select: all;">${installSnippet}</code>
                     </div>
-                    <div style="display: flex; gap: 8px; align-items: center;">
+                    <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                      ${hasWsClient ? (livePlugin ? html`
+                        <button
+                          type="button"
+                          style="background: ${livePlugin.enabled ? 'rgba(245,158,11,0.14)' : 'rgba(34,197,94,0.14)'}; border: 1px solid ${livePlugin.enabled ? 'rgba(245,158,11,0.35)' : 'rgba(34,197,94,0.35)'}; color: var(--foreground); font-size: 11px; padding: 4px 10px; border-radius: var(--radius-sm); cursor: pointer; font-weight: 600;"
+                          ?disabled=${isBusy}
+                          @click=${() => this.toggleGatewayPlugin(livePlugin.id, !livePlugin.enabled)}>
+                          ${isBusy ? "Working..." : livePlugin.enabled ? "Disable" : "Enable"}
+                        </button>
+                      ` : html`
+                        <button
+                          type="button"
+                          style="background: var(--accent); border: 1px solid var(--accent); color: var(--primary-foreground); font-size: 11px; padding: 4px 10px; border-radius: var(--radius-sm); cursor: pointer; font-weight: 600;"
+                          ?disabled=${isBusy}
+                          @click=${() => this.installGatewayPlugin(`corehub:${cleanId}`)}>
+                          ${isBusy ? "Installing..." : "Install"}
+                        </button>
+                      `) : nothing}
                       <button
                         type="button"
                         style="background: rgba(239,68,68,0.12); border: 1px solid rgba(239,68,68,0.25); color: rgba(239,68,68,0.9); font-size: 11px; padding: 4px 10px; border-radius: var(--radius-sm); cursor: pointer;"
@@ -2158,7 +2422,7 @@ export class CoreHubView extends LitElement {
                       </button>
                     </div>
                   </div>
-                `}
+                `;})()}
 
                 <div style="margin-top: 8px; display: flex; gap: 10px; flex-wrap: wrap; font-size: 11px; color: var(--muted);">
                   <span>Publisher: ${entry.publisher?.handle ?? "unknown"}</span>
@@ -2175,6 +2439,200 @@ export class CoreHubView extends LitElement {
         ` : this.catalogEntries.length === 0 && !this.catalogLoading && !this.catalogError ? html`
           <div style="margin-top: 12px; padding: 24px 0; color: var(--muted); font-size: 12px;">Enter a search query or press "Search" to browse all entries.</div>
         ` : nothing}
+      </div>
+    `;
+  }
+
+  /* ── Gateway WS RPC plugins.* Manager ── */
+  private renderGatewayPlugins() {
+    const connected = Boolean(this.gatewayClient?.connected);
+    const enabledCount = this.gatewayPlugins.filter((p) => p.enabled).length;
+    return html`
+      <div class="card" data-testid="gateway-plugins-card">
+        <div style="display: flex; gap: 12px; align-items: flex-start; flex-wrap: wrap;">
+          <div style="flex: 1; min-width: 240px;">
+            <h2 class="card-title" style="margin: 0;">Gateway Plugins &amp; Extensions</h2>
+            <div class="card-sub">Live plugin lifecycle synced with ~/.coreblow/coreblow.json via Gateway RPC (plugins.*).</div>
+          </div>
+          <span style="font-family: var(--mono); font-size: 11px; padding: 4px 8px; border-radius: 9999px; background: var(--bg-elevated); border: 1px solid var(--border); color: var(--muted);">
+            ${enabledCount}/${this.gatewayPlugins.length} enabled
+          </span>
+          <button
+            type="button"
+            style="background: var(--bg-elevated); border: 1px solid var(--border); padding: 8px 12px; border-radius: var(--radius-sm); cursor: pointer; color: var(--foreground); font-size: 12px;"
+            ?disabled=${!connected || this.gatewayPluginsLoading}
+            @click=${() => this.loadGatewayPlugins()}>
+            ${this.gatewayPluginsLoading ? "Loading..." : "Refresh Plugins"}
+          </button>
+        </div>
+
+        ${this.pluginActionNotice ? html`
+          <div style="margin-top: 12px; padding: 10px 12px; border-radius: var(--radius-sm); border: 1px solid rgba(34,197,94,0.35); background: rgba(34,197,94,0.08); font-size: 12px;">
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
+              <span style="font-weight: 700;">${this.pluginActionNotice}</span>
+              ${this.pluginRestartRequired ? html`
+                <button
+                  type="button"
+                  style="background: var(--accent); border: 1px solid var(--accent); padding: 4px 10px; border-radius: var(--radius-sm); cursor: pointer; color: var(--primary-foreground); font-size: 11px; font-weight: 600;"
+                  @click=${() => this.requestGatewayRestart()}>
+                  Restart Gateway
+                </button>
+              ` : nothing}
+            </div>
+            ${this.pluginNextGuidance.length > 0 ? html`
+              <ul style="margin: 6px 0 0 18px; padding: 0; color: var(--muted); font-size: 11px;">
+                ${this.pluginNextGuidance.map((step) => html`<li>${step}</li>`)}
+              </ul>
+            ` : nothing}
+          </div>
+        ` : nothing}
+
+        ${this.pluginActionError ? html`
+          <div style="margin-top: 12px; padding: 10px 12px; border-radius: var(--radius-sm); border: 1px solid rgba(239,68,68,0.35); background: rgba(239,68,68,0.08); font-size: 12px;">
+            <div style="font-weight: 700;">Plugin action failed</div>
+            <div style="margin-top: 4px; color: var(--muted);">${this.pluginActionError}</div>
+          </div>
+        ` : nothing}
+
+        ${this.gatewayPluginsError ? html`
+          <div style="margin-top: 12px; color: rgba(239,68,68,0.9); font-size: 12px;">${this.gatewayPluginsError}</div>
+        ` : nothing}
+
+        <div style="margin-top: 12px; display: grid; grid-template-columns: minmax(180px, 2fr) auto auto; gap: 8px; align-items: end;">
+          ${this.renderField("Filter or Search CoreHub", this.gatewayPluginsQuery, (v) => { this.gatewayPluginsQuery = v; })}
+          <label style="display: grid; gap: 6px;">
+            <span style="font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em;">Kind</span>
+            <select
+              style="background: var(--bg-elevated); border: 1px solid var(--border); padding: 8px 10px; border-radius: var(--radius-sm); color: var(--foreground); font-size: 12px;"
+              .value=${this.gatewayPluginsKind}
+              @change=${(e: Event) => {
+                this.gatewayPluginsKind = (e.target as HTMLSelectElement).value as "all" | "channel" | "provider";
+                void this.loadGatewayPlugins();
+              }}>
+              <option value="all">All</option>
+              <option value="channel">Channels</option>
+              <option value="provider">Providers</option>
+            </select>
+          </label>
+          <button
+            type="button"
+            style="background: var(--accent); border: 1px solid var(--accent); padding: 8px 12px; border-radius: var(--radius-sm); cursor: pointer; color: var(--primary-foreground); font-size: 12px; font-weight: 600;"
+            ?disabled=${!connected || this.gatewayPluginsLoading}
+            @click=${() => this.searchGatewayPlugins()}>
+            Search Plugins
+          </button>
+        </div>
+
+        <div style="margin-top: 10px; display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap;">
+          <div style="flex: 1; min-width: 220px;">
+            ${this.renderField("Install by ID or Spec (e.g. telegram or corehub:plugin-id)", this.pluginInstallSpec, (v) => { this.pluginInstallSpec = v; })}
+          </div>
+          <button
+            type="button"
+            style="background: var(--bg-elevated); border: 1px solid var(--border); padding: 8px 12px; border-radius: var(--radius-sm); cursor: pointer; color: var(--foreground); font-size: 12px; font-weight: 600;"
+            ?disabled=${!connected || !this.pluginInstallSpec.trim() || Boolean(this.pluginActionId)}
+            @click=${() => this.installGatewayPlugin(this.pluginInstallSpec)}>
+            ${this.pluginActionId && this.pluginActionId === this.pluginInstallSpec.trim() ? "Installing..." : "Install / Enable"}
+          </button>
+        </div>
+
+        ${this.gatewaySearchCoreHubHits.length > 0 ? html`
+          <div style="margin-top: 14px;">
+            <div style="font-size: 12px; font-weight: 700; margin-bottom: 8px;">CoreHub Registry Matches</div>
+            <div style="display: grid; gap: 8px;">
+              ${this.gatewaySearchCoreHubHits.map((hit) => {
+                const pkgName = hit.name ?? hit.displayName ?? "";
+                const spec = pkgName ? `corehub:${pkgName}` : "";
+                const isBusy = this.pluginActionId === spec;
+                return html`
+                  <div style="border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px 12px; background: rgba(255,255,255,0.02); display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;">
+                    <div style="min-width: 0; flex: 1;">
+                      <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                        <span style="font-weight: 700; font-size: 12.5px;">${hit.displayName ?? hit.name ?? "unknown"}</span>
+                        <span style="font-family: var(--mono); font-size: 11px; color: var(--muted);">${pkgName}</span>
+                        ${hit.version ? html`<span style="font-size: 10px; color: var(--muted);">v${hit.version}</span>` : nothing}
+                      </div>
+                      <div style="font-size: 11.5px; color: var(--muted); margin-top: 3px;">${hit.description ?? "CoreHub package"}</div>
+                    </div>
+                    ${spec ? html`
+                      <button
+                        type="button"
+                        style="background: var(--accent); border: 1px solid var(--accent); padding: 5px 10px; border-radius: var(--radius-sm); cursor: pointer; color: var(--primary-foreground); font-size: 11px; font-weight: 600;"
+                        ?disabled=${isBusy}
+                        @click=${() => this.installGatewayPlugin(spec)}>
+                        ${isBusy ? "Installing..." : "Install"}
+                      </button>
+                    ` : nothing}
+                  </div>
+                `;
+              })}
+            </div>
+          </div>
+        ` : nothing}
+
+        ${!connected ? html`
+          <div style="margin-top: 12px; color: var(--muted); font-size: 12px;">Gateway WebSocket is not connected yet. Connect to list and toggle installed/bundled plugins.</div>
+        ` : this.gatewayPlugins.length === 0 && !this.gatewayPluginsLoading ? html`
+          <div style="margin-top: 12px; color: var(--muted); font-size: 12px;">No plugins matched the current filter.</div>
+        ` : html`
+          <div style="margin-top: 14px; display: grid; gap: 8px; max-height: 420px; overflow-y: auto;">
+            ${this.gatewayPlugins.map((plugin) => {
+              const isBusy = this.pluginActionId === plugin.id;
+              const isBundled = plugin.origin === "bundled";
+              return html`
+                <div style="border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px 12px; background: rgba(255,255,255,0.02); display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+                  <div style="flex: 1; min-width: 220px;">
+                    <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                      <span style="font-weight: 700; font-size: 13px;">${plugin.name || plugin.id}</span>
+                      <span style="font-family: var(--mono); font-size: 11px; color: var(--muted);">${plugin.id}</span>
+                      ${plugin.version ? html`<span style="font-size: 10px; color: var(--muted);">v${plugin.version}</span>` : nothing}
+                      <span style="font-size: 10px; padding: 2px 7px; border-radius: 9999px; background: ${plugin.enabled ? 'rgba(34,197,94,0.14)' : 'rgba(148,163,184,0.14)'}; color: ${plugin.enabled ? 'rgba(34,197,94,0.95)' : 'var(--muted)'}; font-weight: 600;">
+                        ${plugin.enabled ? "enabled" : "disabled"}
+                      </span>
+                      ${plugin.origin ? html`
+                        <span style="font-size: 10px; padding: 2px 7px; border-radius: 9999px; background: rgba(59,130,246,0.12); color: rgba(96,165,250,0.95);">
+                          ${plugin.origin}
+                        </span>
+                      ` : nothing}
+                      ${plugin.channels.map((ch) => html`
+                        <span style="font-size: 10px; padding: 1px 6px; border-radius: 4px; background: rgba(99,102,241,0.12); color: rgba(129,140,248,0.95);">channel:${ch}</span>
+                      `)}
+                      ${plugin.providers.map((prov) => html`
+                        <span style="font-size: 10px; padding: 1px 6px; border-radius: 4px; background: rgba(168,85,247,0.12); color: rgba(192,132,252,0.95);">provider:${prov}</span>
+                      `)}
+                    </div>
+                    ${plugin.description ? html`
+                      <div style="margin-top: 4px; font-size: 12px; color: var(--muted);">${plugin.description}</div>
+                    ` : nothing}
+                    ${plugin.requiresEnv.length > 0 ? html`
+                      <div style="margin-top: 6px; font-size: 11px; color: rgba(245,158,11,0.95); font-family: var(--mono);">
+                        Env required: ${plugin.requiresEnv.join(", ")}
+                      </div>
+                    ` : nothing}
+                  </div>
+                  <div style="display: flex; gap: 6px; align-items: center; flex-shrink: 0;">
+                    <button
+                      type="button"
+                      style="background: ${plugin.enabled ? 'rgba(245,158,11,0.14)' : 'rgba(34,197,94,0.14)'}; border: 1px solid ${plugin.enabled ? 'rgba(245,158,11,0.35)' : 'rgba(34,197,94,0.35)'}; color: var(--foreground); font-size: 11px; padding: 5px 10px; border-radius: var(--radius-sm); cursor: pointer; font-weight: 600;"
+                      ?disabled=${isBusy}
+                      @click=${() => this.toggleGatewayPlugin(plugin.id, !plugin.enabled)}>
+                      ${isBusy ? "Working..." : plugin.enabled ? "Disable" : "Enable"}
+                    </button>
+                    ${!isBundled ? html`
+                      <button
+                        type="button"
+                        style="background: rgba(239,68,68,0.12); border: 1px solid rgba(239,68,68,0.3); color: rgba(239,68,68,0.95); font-size: 11px; padding: 5px 10px; border-radius: var(--radius-sm); cursor: pointer;"
+                        ?disabled=${isBusy}
+                        @click=${() => this.uninstallGatewayPlugin(plugin.id)}>
+                        Uninstall
+                      </button>
+                    ` : nothing}
+                  </div>
+                </div>
+              `;
+            })}
+          </div>
+        `}
       </div>
     `;
   }

@@ -27,6 +27,7 @@ export interface CoreBlowDesktopApi {
     health: () => Promise<boolean>;
     ensure: () => Promise<boolean>;
     getUrl?: () => Promise<string>;
+    getAuthToken?: () => Promise<string | null>;
   };
   vault: {
     isAvailable: () => Promise<boolean>;
@@ -99,7 +100,7 @@ const desktopApi: CoreBlowDesktopApi = {
     node: process.versions.node,
     chrome: process.versions.chrome,
     electron: process.versions.electron,
-    coreblow: "2.6.0",
+    coreblow: "2.6.1-beta.2",
   },
   dialog: {
     selectDirectory: () => ipcRenderer.invoke("coreblow:dialog:selectDirectory"),
@@ -114,6 +115,7 @@ const desktopApi: CoreBlowDesktopApi = {
     health: () => ipcRenderer.invoke("coreblow:gateway:health"),
     ensure: () => ipcRenderer.invoke("coreblow:gateway:ensure"),
     getUrl: () => ipcRenderer.invoke("coreblow:gateway:getUrl"),
+    getAuthToken: () => ipcRenderer.invoke("coreblow:gateway:getAuthToken"),
   },
   vault: {
     isAvailable: () => ipcRenderer.invoke("coreblow:vault:isAvailable"),

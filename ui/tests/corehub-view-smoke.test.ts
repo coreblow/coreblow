@@ -381,4 +381,80 @@ describe("CoreHub view authenticated Gateway proxy smoke", () => {
       "x-corehub-token": COREHUB_TOKEN,
     });
   });
+
+  it("lists and toggles live plugins via Gateway WS RPC plugins.*", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({ error: { message: "admin optional" } }, { status: 404, statusText: "Not Found" }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    let telegramEnabled = false;
+    const requestMock = vi.fn(async (method: string, params?: Record<string, unknown>) => {
+      if (method === "plugins.list") {
+        return {
+          plugins: [
+            {
+              id: "telegram",
+              name: "Telegram",
+              description: "Telegram bot channel",
+              version: "2.6.1",
+              origin: "bundled",
+              enabled: telegramEnabled,
+              channels: ["telegram"],
+              providers: [],
+              requiresEnv: ["TELEGRAM_BOT_TOKEN"],
+            },
+          ],
+          total: 1,
+        };
+      }
+      if (method === "plugins.setEnabled") {
+        telegramEnabled = Boolean(params?.enabled);
+        return {
+          ok: true,
+          pluginId: String(params?.id ?? "telegram"),
+          enabled: telegramEnabled,
+          requiresEnv: telegramEnabled ? ["TELEGRAM_BOT_TOKEN"] : [],
+          restartRequired: true,
+          next: ["Restart the gateway so the updated plugin configuration takes effect."],
+        };
+      }
+      return {};
+    });
+
+    const app = createMockApp();
+    (app as unknown as { gateway: { getClient: () => { connected: boolean; request: typeof requestMock } } }).gateway = {
+      getClient: () => ({ connected: true, request: requestMock }),
+    };
+
+    const view = document.createElement("coreblow-corehub-view") as HTMLElement & {
+      app: CoreBlowApp;
+      updateComplete: Promise<boolean>;
+    };
+    view.app = app;
+    document.body.append(view);
+
+    await waitFor(() =>
+      requestMock.mock.calls.some(([method]) => method === "plugins.list"),
+    );
+    await view.updateComplete;
+    await waitFor(() => (document.body.textContent ?? "").includes("TELEGRAM_BOT_TOKEN"));
+
+    expect(document.body.textContent).toContain("Gateway Plugins & Extensions");
+    expect(document.body.textContent).toContain("0/1 enabled");
+
+    clickButton("Enable");
+    await waitFor(() =>
+      requestMock.mock.calls.some(
+        ([method, params]) =>
+          method === "plugins.setEnabled" &&
+          (params as Record<string, unknown>)?.id === "telegram" &&
+          (params as Record<string, unknown>)?.enabled === true,
+      ),
+    );
+    await view.updateComplete;
+    await waitFor(() => (document.body.textContent ?? "").includes("1/1 enabled"));
+    expect(document.body.textContent).toContain("Plugin telegram enabled in coreblow.json.");
+    expect(document.body.textContent).toContain("Restart Gateway");
+  });
 });

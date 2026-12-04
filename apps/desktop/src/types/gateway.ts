@@ -94,6 +94,25 @@ export interface CoreHubSkill {
   author?: string;
   version?: string;
   installed?: boolean;
+  enabled?: boolean;
+  origin?: string;
+  channels?: string[];
+  providers?: string[];
+  requiresEnv?: string[];
+}
+
+export interface GatewayPluginItem {
+  id: string;
+  name: string;
+  description?: string;
+  version?: string;
+  origin?: string;
+  kind?: string;
+  status?: string;
+  enabled: boolean;
+  channels: string[];
+  providers: string[];
+  requiresEnv: string[];
 }
 
 export interface GitGateStatus {

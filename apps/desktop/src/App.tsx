@@ -173,10 +173,14 @@ export const App: React.FC = () => {
       }));
     });
 
-    // 2. Load initial E-Stop state
-    gatewayClient.getEstopState().then((state) => {
-      setEstopPaused(state.paused);
-    });
+    // 2. Hydrate local Gateway auth token via Electron IPC, then load initial E-Stop state
+    gatewayClient
+      .hydrateLocalAuthToken()
+      .catch(() => undefined)
+      .then(() => gatewayClient.getEstopState())
+      .then((state) => {
+        setEstopPaused(state.paused);
+      });
   }, []);
 
   const switchOrLoadSession = useCallback(async (sessionId: string) => {
@@ -574,8 +578,13 @@ export const App: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    checkHealth();
-    loadNodes();
+    void gatewayClient
+      .hydrateLocalAuthToken()
+      .catch(() => undefined)
+      .then(() => {
+        void checkHealth();
+        void loadNodes();
+      });
     const interval = setInterval(() => {
       checkHealth();
     }, 5000);
@@ -586,10 +595,14 @@ export const App: React.FC = () => {
   useEffect(() => {
     const targetNode = nodes.find((n) => n.id === activeNodeId) || nodes[0];
     if (targetNode) {
-      gatewayClient.setTargetNode(targetNode.url, targetNode.bearerToken);
-      checkHealth();
+      const applyTarget = async () => {
+        const resolvedToken =
+          targetNode.bearerToken ??
+          (targetNode.id === "local" ? await gatewayClient.hydrateLocalAuthToken() : undefined);
+        gatewayClient.setTargetNode(targetNode.url, resolvedToken);
+        await checkHealth();
 
-      gatewayClient.listSessions().then((remoteSessions) => {
+        const remoteSessions = await gatewayClient.listSessions();
         if (!remoteSessions || remoteSessions.length === 0) return;
         setThreads((localThreads) => {
           const localMap = new Map(localThreads.map((t) => [t.id, t]));
@@ -601,7 +614,8 @@ export const App: React.FC = () => {
           }
           return Array.from(localMap.values()).sort((a, b) => b.updatedAt - a.updatedAt);
         });
-      });
+      };
+      void applyTarget();
     }
 
     try {
