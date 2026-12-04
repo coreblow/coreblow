@@ -261,10 +261,73 @@ export function renderApp(app: CoreBlowApp) {
 
       <!-- Main Content Area -->
       <main id="main-content" tabindex="-1" class="content" style="padding: var(--shell-pad); overflow-y: auto;">
+        ${!app.connected && app.gatewayAuthError && app.tab !== "overview"
+          ? renderGatewayAuthRecoveryBanner(app)
+          : ""}
         ${renderCurrentTab(app)}
       </main>
     </div>
     <coreblow-command-palette .app=${app}></coreblow-command-palette>
+  `;
+}
+
+function renderGatewayAuthRecoveryBanner(app: CoreBlowApp) {
+  const authError = app.gatewayAuthError;
+  if (!authError) return "";
+  let tokenDraft = app.settings.token ?? "";
+  return html`
+    <div
+      class="card"
+      role="alert"
+      data-testid="gateway-auth-recovery-banner"
+      style="margin-bottom: 16px; border: 1px solid rgba(239,68,68,0.45); background: rgba(239,68,68,0.08);"
+    >
+      <div style="display: flex; align-items: flex-start; gap: 12px; flex-wrap: wrap;">
+        <div style="color: var(--danger, #ef4444); flex-shrink: 0; margin-top: 2px;">
+          ${renderIcon("alertTriangle", "20px")}
+        </div>
+        <div style="flex: 1; min-width: 240px;">
+          <div style="font-weight: 700; font-size: 14px; color: var(--text-strong);">
+            Gateway Authentication Required (${authError.code})
+          </div>
+          <div style="font-size: 12px; color: var(--foreground); margin-top: 4px;">
+            ${authError.reason}
+          </div>
+          <div style="font-size: 12px; color: var(--muted); margin-top: 6px;">
+            Run <code style="font-family: var(--mono);">coreblow dashboard</code> in your terminal for an auto-paired link, or paste your Gateway token below:
+          </div>
+          <form
+            @submit=${(e: Event) => {
+              e.preventDefault();
+              app.applySettings({
+                ...app.settings,
+                token: tokenDraft.trim(),
+              });
+              app.gateway.reconnect();
+            }}
+            style="margin-top: 10px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center;"
+          >
+            <input
+              type="password"
+              aria-label="Gateway Token"
+              placeholder="Paste gateway token"
+              .value=${tokenDraft}
+              @input=${(e: Event) => {
+                tokenDraft = (e.target as HTMLInputElement).value;
+              }}
+              style="flex: 1; min-width: 200px; background: var(--bg-elevated); border: 1px solid var(--border); padding: 7px 10px; border-radius: var(--radius-sm); color: var(--foreground); font-family: var(--mono); font-size: 12px;"
+            />
+            <button
+              type="submit"
+              class="btn"
+              style="background: var(--accent); color: #04100d; border: none; padding: 7px 14px; border-radius: var(--radius-sm); font-size: 12px; font-weight: 700; cursor: pointer;"
+            >
+              Connect Gateway
+            </button>
+          </form>
+        </div>
+      </div>
+    </div>
   `;
 }
 
@@ -274,6 +337,7 @@ function renderCurrentTab(app: CoreBlowApp) {
       .app=${app}
       .connected=${app.connected}
       .version=${formatCoreBlowVersion(app.gatewayVersion)}
+      .authError=${app.gatewayAuthError}
     ></coreblow-overview-view>`;
   }
   if (app.tab === "chat") {

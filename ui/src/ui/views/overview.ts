@@ -20,6 +20,7 @@ export class OverviewView extends LitElement {
   @property({ attribute: false }) app!: CoreBlowApp;
   @property({ type: Boolean }) connected = false;
   @property({ type: String }) version = formatCoreBlowVersion();
+  @property({ attribute: false }) authError: { code: number; reason: string } | null = null;
   @state() private estopPaused = false;
   @state() private estopLoading = false;
   @state() private estopReason = "";
@@ -204,6 +205,7 @@ export class OverviewView extends LitElement {
       ? this.app.settings.locale
       : "en";
 
+    const authError = this.authError ?? this.app?.gatewayAuthError ?? null;
     return html`
       <div style="display: flex; flex-direction: column; gap: 16px;">
         <!-- Status Banner -->
@@ -280,6 +282,26 @@ export class OverviewView extends LitElement {
                 `
               : ""}
           </div>
+
+          ${!connected && authError
+            ? html`
+                <div
+                  role="alert"
+                  data-testid="gateway-auth-recovery-banner"
+                  style="margin-top: 12px; padding: 10px 12px; border-radius: var(--radius-sm); border: 1px solid rgba(239,68,68,0.4); background: rgba(239,68,68,0.08); font-size: 12px;"
+                >
+                  <div style="font-weight: 700; color: var(--danger, #ef4444);">
+                    Gateway Authentication Required (${authError.code})
+                  </div>
+                  <div style="margin-top: 4px; color: var(--foreground);">
+                    ${authError.reason}
+                  </div>
+                  <div style="margin-top: 4px; color: var(--muted);">
+                    Run <code style="font-family: var(--mono);">coreblow dashboard</code> in your terminal to pair automatically, or paste your Gateway token below and click <strong>Connect Gateway</strong>.
+                  </div>
+                </div>
+              `
+            : ""}
 
           ${!connected
             ? html`

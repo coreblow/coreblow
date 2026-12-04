@@ -1,5 +1,10 @@
 import { CONTROL_UI_VERSION } from "./version.ts";
 import { generateUUID } from "./uuid.ts";
+import {
+  clearDeviceAuthToken,
+  loadDeviceAuthToken,
+  saveDeviceAuthToken,
+} from "./storage.ts";
 
 export type GatewayEventFrame = {
   type: "event";
@@ -20,14 +25,28 @@ export type GatewayHelloOk = {
   type: "hello-ok";
   protocol: number;
   server?: { version?: string; connId?: string };
+  auth?: {
+    deviceToken?: string;
+    role?: string;
+    scopes?: string[];
+    issuedAtMs?: number;
+  };
+};
+
+export type GatewayCloseInfo = {
+  code: number;
+  reason: string;
+  authRequired?: boolean;
+  willRetry?: boolean;
 };
 
 export type GatewayBrowserClientOptions = {
   url: string;
   token?: string;
+  bootstrapToken?: string;
   onHello?: (hello: GatewayHelloOk) => void;
   onEvent?: (evt: GatewayEventFrame) => void;
-  onClose?: (info: { code: number; reason: string }) => void;
+  onClose?: (info: GatewayCloseInfo) => void;
 };
 
 type Pending = {
@@ -49,22 +68,16 @@ type BrowserDeviceKey = StoredBrowserDeviceKey & {
 
 let cachedBrowserDeviceKeyPromise: Promise<BrowserDeviceKey | null> | null = null;
 
+export function __resetBrowserDeviceKeyCacheForTest(): void {
+  cachedBrowserDeviceKeyPromise = null;
+}
+
 function toBase64Url(bytes: Uint8Array): string {
   let binary = "";
   for (let i = 0; i < bytes.length; i++) {
     binary += String.fromCharCode(bytes[i]);
   }
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
-}
-
-function fromBase64Url(value: string): Uint8Array {
-  const padded = value.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((value.length + 3) % 4);
-  const binary = atob(padded);
-  const out = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    out[i] = binary.charCodeAt(i);
-  }
-  return out;
 }
 
 function toHex(bytes: Uint8Array): string {
@@ -131,6 +144,7 @@ async function getBrowserDeviceKey(): Promise<BrowserDeviceKey | null> {
 }
 
 async function buildControlUiConnectDevice(params: {
+  key: BrowserDeviceKey | null;
   nonce: string;
   token?: string;
   role: string;
@@ -145,9 +159,8 @@ async function buildControlUiConnectDevice(params: {
     }
   | undefined
 > {
-  if (!params.nonce) return undefined;
-  const key = await getBrowserDeviceKey();
-  if (!key) return undefined;
+  if (!params.nonce || !params.key) return undefined;
+  const { key } = params;
   const signedAt = Date.now();
   const payload = [
     "v3",
@@ -178,21 +191,44 @@ async function buildControlUiConnectDevice(params: {
   };
 }
 
+export function isAuthCloseFailure(code: number, reason: string): boolean {
+  if (code === 1008) {
+    return true;
+  }
+  const normalized = reason.toLowerCase();
+  return (
+    normalized.includes("unauthorized") ||
+    normalized.includes("token") ||
+    normalized.includes("bootstrap_token_invalid")
+  );
+}
+
+type ConnectAuthKind = "bootstrap-token" | "device-token" | "token" | "none";
+
 export class GatewayBrowserClient {
   private ws: WebSocket | null = null;
   private pending = new Map<string, Pending>();
   private closed = false;
   private connectSent = false;
+  private pendingBootstrapToken: string | undefined;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastAuthKind: ConnectAuthKind = "none";
+  private lastDeviceId: string | undefined;
+  private lastConnectErrorReason: string | undefined;
 
-  constructor(private opts: GatewayBrowserClientOptions) {}
+  constructor(private opts: GatewayBrowserClientOptions) {
+    this.pendingBootstrapToken = opts.bootstrapToken?.trim() || undefined;
+  }
 
   start() {
     this.closed = false;
+    this.clearReconnectTimer();
     this.connect();
   }
 
   stop() {
     this.closed = true;
+    this.clearReconnectTimer();
     this.ws?.close();
     this.ws = null;
     this.flushPending(new Error("gateway client stopped"));
@@ -202,8 +238,18 @@ export class GatewayBrowserClient {
     return this.ws?.readyState === WebSocket.OPEN;
   }
 
+  private clearReconnectTimer() {
+    if (this.reconnectTimer !== null) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+  }
+
   private connect() {
     if (this.closed) return;
+    this.clearReconnectTimer();
+    this.lastAuthKind = "none";
+    this.lastConnectErrorReason = undefined;
     this.ws = new WebSocket(this.opts.url);
     this.ws.addEventListener("open", () => {
       this.connectSent = false;
@@ -212,11 +258,28 @@ export class GatewayBrowserClient {
     this.ws.addEventListener("close", (ev) => {
       this.ws = null;
       this.flushPending(new Error(`gateway closed (${ev.code})`));
-      this.opts.onClose?.({ code: ev.code, reason: ev.reason });
+      if (this.closed) {
+        return;
+      }
+      const reason = ev.reason || this.lastConnectErrorReason || "";
+      const authRequired = isAuthCloseFailure(ev.code, reason);
+      if (authRequired && this.lastAuthKind === "device-token" && this.lastDeviceId) {
+        clearDeviceAuthToken({
+          deviceId: this.lastDeviceId,
+          gatewayUrl: this.opts.url,
+          role: "operator",
+        });
+      }
+      const willRetry = !this.closed && !authRequired;
+      this.opts.onClose?.({
+        code: ev.code,
+        reason,
+        authRequired,
+        willRetry,
+      });
 
-      // Basic reconnect backoff
-      if (!this.closed) {
-        setTimeout(() => this.connect(), 2000);
+      if (willRetry) {
+        this.reconnectTimer = setTimeout(() => this.connect(), 2000);
       }
     });
   }
@@ -226,8 +289,105 @@ export class GatewayBrowserClient {
     this.pending.clear();
   }
 
+  private async resolveConnectAuth(deviceKey: BrowserDeviceKey | null, role: string): Promise<{
+    kind: ConnectAuthKind;
+    auth?: { bootstrapToken?: string; deviceToken?: string; token?: string };
+    signatureToken?: string;
+  }> {
+    if (this.pendingBootstrapToken) {
+      const bootstrapToken = this.pendingBootstrapToken;
+      this.pendingBootstrapToken = undefined;
+      return {
+        kind: "bootstrap-token",
+        auth: { bootstrapToken },
+        signatureToken: bootstrapToken,
+      };
+    }
+    if (deviceKey) {
+      const storedDeviceToken = loadDeviceAuthToken({
+        deviceId: deviceKey.deviceId,
+        gatewayUrl: this.opts.url,
+        role,
+      });
+      if (storedDeviceToken) {
+        return {
+          kind: "device-token",
+          auth: { deviceToken: storedDeviceToken },
+          signatureToken: storedDeviceToken,
+        };
+      }
+    }
+    const manualToken = this.opts.token?.trim();
+    if (manualToken) {
+      return {
+        kind: "token",
+        auth: { token: manualToken },
+        signatureToken: manualToken,
+      };
+    }
+    return { kind: "none" };
+  }
+
+  private async sendConnectHandshake(nonce: string) {
+    const role = "operator";
+    const scopes = ["operator.admin"];
+    const deviceKey = await getBrowserDeviceKey();
+    this.lastDeviceId = deviceKey?.deviceId;
+    const selectedAuth = await this.resolveConnectAuth(deviceKey, role);
+    this.lastAuthKind = selectedAuth.kind;
+
+    const device = await buildControlUiConnectDevice({
+      key: deviceKey,
+      nonce,
+      token: selectedAuth.signatureToken,
+      role,
+      scopes,
+    });
+    try {
+      const hello = await this.request<GatewayHelloOk>("connect", {
+        minProtocol: 3,
+        maxProtocol: 3,
+        client: {
+          id: "coreblow-control-ui",
+          version: CONTROL_UI_VERSION,
+          platform: "web",
+          mode: "ui",
+        },
+        role,
+        scopes,
+        ...(device ? { device } : {}),
+        ...(selectedAuth.auth ? { auth: selectedAuth.auth } : {}),
+        userAgent:
+          typeof navigator !== "undefined" ? navigator.userAgent : "coreblow-control-ui",
+      });
+      if (deviceKey && hello?.auth?.deviceToken) {
+        saveDeviceAuthToken({
+          deviceId: deviceKey.deviceId,
+          gatewayUrl: this.opts.url,
+          role: hello.auth.role ?? role,
+          token: hello.auth.deviceToken,
+          scopes: hello.auth.scopes ?? scopes,
+        });
+      }
+      this.opts.onHello?.(hello);
+    } catch (err) {
+      if (this.closed) {
+        return;
+      }
+      this.lastConnectErrorReason = err instanceof Error ? err.message : String(err);
+      console.error("Connect failed", err);
+    }
+  }
+
   private handleMessage(raw: string) {
-    let parsed: any;
+    let parsed: {
+      type?: string;
+      event?: string;
+      payload?: Record<string, unknown>;
+      id?: string;
+      ok?: boolean;
+      error?: { message?: string };
+    };
     try {
       parsed = JSON.parse(raw);
     } catch {
@@ -238,39 +398,14 @@ export class GatewayBrowserClient {
       if (parsed.event === "connect.challenge" && !this.connectSent) {
         this.connectSent = true;
         const nonce = typeof parsed.payload?.nonce === "string" ? parsed.payload.nonce : "";
-        const role = "operator";
-        const scopes = ["operator.admin"];
-        void buildControlUiConnectDevice({
-          nonce,
-          token: this.opts.token,
-          role,
-          scopes,
-        })
-          .then((device) =>
-            this.request<GatewayHelloOk>("connect", {
-              minProtocol: 3,
-              maxProtocol: 3,
-              client: { id: "coreblow-control-ui", version: CONTROL_UI_VERSION, platform: "web", mode: "ui" },
-              role,
-              scopes,
-              ...(device ? { device } : {}),
-              ...(this.opts.token ? { auth: { token: this.opts.token } } : {}),
-              userAgent: navigator.userAgent,
-            }),
-          )
-          .then((hello) => {
-            this.opts.onHello?.(hello);
-          })
-          .catch((err) => {
-            console.error("Connect failed", err);
-          });
+        void this.sendConnectHandshake(nonce);
         return;
       }
       this.opts.onEvent?.(parsed as GatewayEventFrame);
       return;
     }
 
-    if (parsed.type === "res") {
+    if (parsed.type === "res" && parsed.id) {
       const pending = this.pending.get(parsed.id);
       if (!pending) return;
       this.pending.delete(parsed.id);
@@ -279,7 +414,6 @@ export class GatewayBrowserClient {
       } else {
         pending.reject(new Error(parsed.error?.message || "gateway request failed"));
       }
-      return;
     }
   }
 

@@ -2,19 +2,55 @@ import { readConfigFileSnapshot, resolveGatewayPort } from "../config/config.js"
 import type { CoreBlowConfig } from "../config/types.js";
 import { readGatewayTokenEnv } from "../gateway/credentials.js";
 import { resolveConfiguredSecretInputWithFallback } from "../gateway/resolve-configured-secret-input-string.js";
+import { openUrlPrivately } from "../infra/browser-handoff.js";
 import { copyToClipboard } from "../infra/clipboard.js";
+import { issueDeviceBootstrapToken } from "../infra/device-bootstrap.js";
 import type { RuntimeEnv } from "../runtime.js";
 import { defaultRuntime } from "../runtime.js";
 import {
   detectBrowserOpenSupport,
   formatControlUiSshHint,
-  openUrl,
   resolveControlUiLinks,
 } from "./onboard-helpers.js";
 
 type DashboardOptions = {
   noOpen?: boolean;
 };
+
+const CONTROL_UI_HTTP_PROBE_TIMEOUT_MS = 1_200;
+
+export async function probeControlUiHttpReady(
+  httpUrl: string,
+  timeoutMs = CONTROL_UI_HTTP_PROBE_TIMEOUT_MS,
+): Promise<{ ready: boolean; reason?: string }> {
+  if (typeof fetch !== "function") {
+    return { ready: true };
+  }
+  const probeUrl = new URL(httpUrl);
+  probeUrl.search = "";
+  probeUrl.hash = "";
+  try {
+    let response = await fetch(probeUrl.toString(), {
+      method: "HEAD",
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (response.status === 405) {
+      response = await fetch(probeUrl.toString(), {
+        method: "GET",
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    }
+    if (response.ok) {
+      return { ready: true };
+    }
+    return { ready: false, reason: `HTTP ${response.status}` };
+  } catch (err) {
+    return {
+      ready: false,
+      reason: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
 
 async function resolveDashboardToken(
   cfg: CoreBlowConfig,
@@ -68,12 +104,36 @@ export async function dashboardCommand(
     customBindHost,
     basePath,
   });
-  // Avoid embedding externally managed SecretRef tokens in terminal/clipboard/browser args.
-  const includeTokenInUrl = token.length > 0 && !resolvedToken.tokenSecretRefConfigured;
-  // Prefer URL fragment to avoid leaking auth tokens via query params.
-  const dashboardUrl = includeTokenInUrl
-    ? `${links.httpUrl}#token=${encodeURIComponent(token)}`
-    : links.httpUrl;
+
+  if (!options.noOpen && !process.env.VITEST) {
+    const httpProbe = await probeControlUiHttpReady(links.httpUrl);
+    if (!httpProbe.ready) {
+      runtime.log(
+        `Warning: Gateway HTTP endpoint is not ready at ${links.httpUrl} (${httpProbe.reason ?? "unreachable"}). Start it with \`coreblow gateway\` if the page fails to load.`,
+      );
+    }
+  }
+
+  // Avoid auto-issuing handoff credentials when gateway.auth.token relies on an external SecretRef.
+  const allowBootstrapHandoff =
+    !resolvedToken.tokenSecretRefConfigured && !resolvedToken.unresolvedRefReason;
+
+  let dashboardUrl = links.httpUrl;
+  let issuedBootstrapToken: string | undefined;
+  if (allowBootstrapHandoff) {
+    try {
+      const issued = await issueDeviceBootstrapToken({
+        roles: ["operator"],
+        scopes: ["operator.admin"],
+      });
+      issuedBootstrapToken = issued.token;
+      dashboardUrl = `${links.httpUrl}#bootstrapToken=${encodeURIComponent(issued.token)}&gatewayUrl=${encodeURIComponent(links.wsUrl)}`;
+    } catch {
+      if (token.length > 0) {
+        dashboardUrl = `${links.httpUrl}#token=${encodeURIComponent(token)}`;
+      }
+    }
+  }
 
   runtime.log(`Dashboard URL: ${dashboardUrl}`);
   if (resolvedToken.tokenSecretRefConfigured && token) {
@@ -96,13 +156,14 @@ export async function dashboardCommand(
   if (!options.noOpen) {
     const browserSupport = await detectBrowserOpenSupport();
     if (browserSupport.ok) {
-      opened = await openUrl(dashboardUrl);
+      const handoff = await openUrlPrivately(dashboardUrl);
+      opened = handoff.opened;
     }
     if (!opened) {
       hint = formatControlUiSshHint({
         port,
         basePath,
-        token: includeTokenInUrl ? token || undefined : undefined,
+        token: allowBootstrapHandoff && !issuedBootstrapToken ? token || undefined : undefined,
       });
     }
   } else {
