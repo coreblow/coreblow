@@ -24,8 +24,23 @@ import {
 } from "../agents/war-room/index.js";
 import { resolveAgentWorkspaceDir, resolveDefaultAgentId } from "../agents/agent-scope.js";
 import { cleanupBrowserSessionsForLifecycleEnd } from "../browser-lifecycle-cleanup.js";
-import { loadConfig, writeConfigFile, type CoreBlowConfig } from "../config/config.js";
+import {
+  loadConfig,
+  readConfigFileSnapshot,
+  readConfigFileSnapshotForWrite,
+  resolveConfigSnapshotHash,
+  validateConfigObjectWithPlugins,
+  writeConfigFile,
+  type CoreBlowConfig,
+} from "../config/config.js";
+import { applyMergePatch } from "../config/merge-patch.js";
 import { resolveStateDir } from "../config/paths.js";
+import {
+  redactConfigObject,
+  redactConfigSnapshot,
+  restoreRedactedValues,
+} from "../config/redact-snapshot.js";
+import { buildConfigSchema } from "../config/schema.js";
 import { enablePluginInConfig } from "../plugins/enable.js";
 import { clearPluginLoaderCache } from "../plugins/loader.js";
 import {
@@ -66,12 +81,15 @@ import {
 } from "../providers/credential-pool.js";
 import { UniversalAgentImporterService, type ExternalAgentSource } from "../migration/index.js";
 import {
-  listUnifiedSessions,
-  getUnifiedSession,
   upsertUnifiedSession,
-  deleteUnifiedSession,
   appendTurnToUnifiedSession,
 } from "../sessions/unified-session-store.js";
+import {
+  deleteMergedUnifiedSession,
+  getMergedUnifiedSession,
+  listMergedUnifiedSessions,
+  syncUnifiedSessionToCanonicalGateway,
+} from "./session-unification-bridge.js";
 import {
   getGlobalRemoteNodeRegistry,
   type RemoteNodeConfig,
@@ -780,6 +798,7 @@ export async function handleCoreHubRoute(
     (pathname.startsWith("/api/corehub/mcp/servers") && (method === "POST" || method === "DELETE")) ||
     (pathname.startsWith("/api/corehub/pairing/") && method === "POST") ||
     (pathname.startsWith("/api/corehub/channels/") && method === "POST") ||
+    (pathname === "/api/corehub/config" && (method === "PATCH" || method === "POST")) ||
     (pathname === "/api/corehub/skills/audit" && method === "POST");
   const cfg = options.cfg ?? loadConfig();
 
@@ -814,7 +833,7 @@ export async function handleCoreHubRoute(
     if (isMutation) {
       if (!checkOrigin()) return true;
       res.statusCode = 204;
-      res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
+      res.setHeader("Access-Control-Allow-Methods", "POST, PATCH, PUT, DELETE, OPTIONS");
       res.setHeader(
         "Access-Control-Allow-Headers",
         "Content-Type, Authorization, X-CoreBlow-Scopes",
@@ -2020,13 +2039,13 @@ export async function handleCoreHubRoute(
     return true;
   }
 
-  // GET /api/corehub/sessions (Unified Session Store list & search)
+  // GET /api/corehub/sessions (Unified + Canonical Gateway Session Store list & search)
   if (method === "GET" && pathname === "/api/corehub/sessions") {
     res.setHeader("Access-Control-Allow-Origin", "*");
     res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-    const q = url.searchParams.get("q") ?? undefined;
+    const q = url.searchParams.get("q") ?? url.searchParams.get("query") ?? undefined;
     const limit = url.searchParams.get("limit") ? parseInt(url.searchParams.get("limit")!, 10) : undefined;
-    const sessions = listUnifiedSessions({ query: q, limit });
+    const sessions = listMergedUnifiedSessions({ query: q, limit, cfg });
     sendJson(res, 200, {
       ok: true,
       count: sessions.length,
@@ -2039,8 +2058,9 @@ export async function handleCoreHubRoute(
   if (method === "GET" && pathname.startsWith("/api/corehub/sessions/")) {
     res.setHeader("Access-Control-Allow-Origin", "*");
     res.setHeader("Access-Control-Allow-Methods", "GET, DELETE, OPTIONS");
-    const id = pathname.slice("/api/corehub/sessions/".length).trim();
-    const session = getUnifiedSession(id);
+    const rawId = pathname.slice("/api/corehub/sessions/".length).trim();
+    const id = decodeURIComponent(rawId);
+    const session = getMergedUnifiedSession(id, { cfg });
     if (!session) {
       sendJson(res, 404, { ok: false, error: `Session "${id}" not found` });
       return true;
@@ -2195,6 +2215,43 @@ export async function handleCoreHubRoute(
     return true;
   }
 
+  // GET /api/corehub/config (canonical redacted config snapshot + baseHash, mirroring WS RPC config.get)
+  if (method === "GET" && pathname === "/api/corehub/config") {
+    const auth =
+      options.auth ?? resolveGatewayAuth({ authConfig: cfg.gateway?.auth, env: process.env });
+    const authResult = await authorizeScopedGatewayHttpRequestOrReply({
+      req,
+      res,
+      auth,
+      trustedProxies: options.trustedProxies ?? cfg.gateway?.trustedProxies,
+      allowRealIpFallback: options.allowRealIpFallback ?? cfg.gateway?.allowRealIpFallback,
+      rateLimiter: options.rateLimiter,
+      operatorMethod: "config.get",
+      resolveOperatorScopes: resolveCoreHubOperatorScopes,
+    });
+    if (!authResult) {
+      return true;
+    }
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    res.setHeader("Access-Control-Allow-Methods", "GET, PATCH, POST, OPTIONS");
+    try {
+      const snapshot = await readConfigFileSnapshot();
+      const schema = buildConfigSchema();
+      const redacted = redactConfigSnapshot(snapshot, schema.uiHints);
+      sendJson(res, 200, {
+        ok: true,
+        path: redacted.path,
+        exists: redacted.exists,
+        valid: redacted.valid,
+        hash: resolveConfigSnapshotHash(snapshot),
+        config: redacted.config,
+      });
+    } catch (err) {
+      sendJson(res, 500, { ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+    return true;
+  }
+
   // Privileged Mutations: Origin verification + Authentication + Admin Scope Authorization
   if (isMutation) {
     if (!checkOrigin()) {
@@ -2217,7 +2274,9 @@ export async function handleCoreHubRoute(
         ? "agents.create"
         : pathname === "/api/corehub/chat-views/render"
           ? "plugins.view"
-          : "plugin.install";
+          : pathname === "/api/corehub/config"
+            ? "config.patch"
+            : "plugin.install";
 
     const authResult = await authorizeScopedGatewayHttpRequestOrReply({
       req,
@@ -3347,7 +3406,7 @@ export async function handleCoreHubRoute(
           );
 
           try {
-            appendTurnToUnifiedSession({
+            const savedTurn = appendTurnToUnifiedSession({
               sessionId,
               prompt,
               reply: result.reply,
@@ -3357,6 +3416,7 @@ export async function handleCoreHubRoute(
               model,
               surface: "desktop",
             });
+            await syncUnifiedSessionToCanonicalGateway(savedTurn, { cfg }).catch(() => undefined);
           } catch {}
 
           res.write("data: [DONE]\n\n");
@@ -3385,7 +3445,7 @@ export async function handleCoreHubRoute(
         });
 
         try {
-          appendTurnToUnifiedSession({
+          const savedTurn = appendTurnToUnifiedSession({
             sessionId,
             prompt,
             reply: result.reply,
@@ -3395,6 +3455,7 @@ export async function handleCoreHubRoute(
             model,
             surface: "desktop",
           });
+          await syncUnifiedSessionToCanonicalGateway(savedTurn, { cfg }).catch(() => undefined);
         } catch {}
 
         sendJson(res, 200, result);
@@ -3413,7 +3474,7 @@ export async function handleCoreHubRoute(
       }
     }
 
-    // POST /api/corehub/sessions (Create or upsert session thread)
+    // POST /api/corehub/sessions (Create or upsert session thread & mirror to canonical Gateway store)
     if (method === "POST" && pathname === "/api/corehub/sessions") {
       try {
         const body = (await parseJsonBody(req)) as Record<string, unknown>;
@@ -3430,6 +3491,7 @@ export async function handleCoreHubRoute(
           model: typeof body.model === "string" ? body.model : undefined,
           surface: typeof body.surface === "string" ? (body.surface as any) : "desktop",
         });
+        await syncUnifiedSessionToCanonicalGateway(saved, { cfg }).catch(() => undefined);
         sendJson(res, 200, { ok: true, session: saved });
         return true;
       } catch (err) {
@@ -3440,9 +3502,19 @@ export async function handleCoreHubRoute(
 
     // DELETE /api/corehub/sessions/:id
     if (method === "DELETE" && pathname.startsWith("/api/corehub/sessions/")) {
-      const id = pathname.slice("/api/corehub/sessions/".length).trim();
-      const deleted = deleteUnifiedSession(id);
-      sendJson(res, 200, { ok: true, deleted, id });
+      const rawId = pathname.slice("/api/corehub/sessions/".length).trim();
+      const id = decodeURIComponent(rawId);
+      const result = await deleteMergedUnifiedSession(id, { cfg });
+      if (result.protectedMain) {
+        sendJson(res, 400, {
+          ok: false,
+          deleted: false,
+          id,
+          error: "Cannot delete the protected main session.",
+        });
+        return true;
+      }
+      sendJson(res, 200, { ok: true, deleted: result.deleted, id });
       return true;
     }
 
@@ -3491,7 +3563,7 @@ export async function handleCoreHubRoute(
       const suffix = pathname.endsWith("/sync-sessions") ? "/sync-sessions" : "/sync";
       const id = pathname.slice("/api/corehub/nodes/".length, -suffix.length).trim();
       const reg = getGlobalRemoteNodeRegistry();
-      const localSessions = listUnifiedSessions();
+      const localSessions = listMergedUnifiedSessions({ cfg });
       const syncRes = await reg.syncSessionsWithNode(id, localSessions);
       sendJson(res, syncRes.ok ? 200 : 502, syncRes);
       return true;
@@ -3906,6 +3978,68 @@ export async function handleCoreHubRoute(
           platform,
           status: "healthy",
           message: `Channel '${platform}' connection verified successfully.`,
+        });
+        return true;
+      } catch (err) {
+        sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        return true;
+      }
+    }
+
+    // ── Canonical Runtime Config Patch (baseHash + redaction-safe merge) ──
+    // PATCH / POST /api/corehub/config
+    if ((method === "PATCH" || method === "POST") && pathname === "/api/corehub/config") {
+      try {
+        const body = (await parseJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
+        const patch =
+          body.patch && typeof body.patch === "object" && !Array.isArray(body.patch)
+            ? (body.patch as Record<string, unknown>)
+            : undefined;
+        if (!patch) {
+          sendJson(res, 400, { ok: false, error: "Missing required 'patch' object field." });
+          return true;
+        }
+        const { snapshot, writeOptions } = await readConfigFileSnapshotForWrite();
+        const snapshotHash = resolveConfigSnapshotHash(snapshot);
+        const baseHash = typeof body.baseHash === "string" ? body.baseHash.trim() : undefined;
+        if (snapshot.exists && baseHash && snapshotHash && baseHash !== snapshotHash) {
+          sendJson(res, 409, {
+            ok: false,
+            conflict: true,
+            error: "config changed since last load; reload and retry",
+            hash: snapshotHash,
+          });
+          return true;
+        }
+        const merged = applyMergePatch(snapshot.config, patch, {
+          mergeObjectArraysById: true,
+        });
+        const schema = buildConfigSchema();
+        const restored = restoreRedactedValues(merged, snapshot.config, schema.uiHints);
+        if (!restored.ok) {
+          sendJson(res, 400, {
+            ok: false,
+            error: restored.humanReadableMessage ?? "invalid config patch",
+          });
+          return true;
+        }
+        const validated = validateConfigObjectWithPlugins(restored.result);
+        if (!validated.ok) {
+          sendJson(res, 400, {
+            ok: false,
+            error: validated.issues.map((i) => `${i.path}: ${i.message}`).join("; ") || "invalid config",
+            issues: validated.issues,
+          });
+          return true;
+        }
+        await writeConfigFile(validated.config, writeOptions);
+        clearPluginManifestRegistryCache();
+        clearPluginLoaderCache();
+        const nextSnapshot = await readConfigFileSnapshot();
+        sendJson(res, 200, {
+          ok: true,
+          hash: resolveConfigSnapshotHash(nextSnapshot),
+          config: redactConfigObject(validated.config, schema.uiHints),
         });
         return true;
       } catch (err) {

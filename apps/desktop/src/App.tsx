@@ -711,6 +711,22 @@ export const App: React.FC = () => {
 
   const handleSelectThread = (id: string) => {
     setActiveThreadId(id);
+    // Refresh from Gateway in the background so cross-surface turns (Web UI / CLI / Channels) stay fresh
+    void gatewayClient
+      .getSession(id)
+      .then((remote) => {
+        if (!remote) return;
+        setThreads((curr) =>
+          curr.map((t) => {
+            if (t.id !== remote.id) return t;
+            if (remote.updatedAt >= t.updatedAt && remote.messages.length >= t.messages.length) {
+              return { ...t, ...remote };
+            }
+            return t;
+          }),
+        );
+      })
+      .catch(() => undefined);
   };
 
   const newThreadRef = useRef<() => void>(() => {});
