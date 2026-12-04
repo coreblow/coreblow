@@ -2,7 +2,14 @@ import { LitElement } from "lit";
 import { customElement, state } from "lit/decorators.js";
 import { i18n, I18nController, isSupportedLocale } from "../i18n/index.ts";
 import { renderApp } from "./app-render.ts";
-import { loadSettings, saveSettings, type UiSettings } from "./storage.ts";
+import {
+  loadStartupSettings,
+  resolveQueryBootstrapToken,
+  resolveQueryGatewayUrl,
+  resolveQueryToken,
+  saveSettings,
+  type UiSettings,
+} from "./storage.ts";
 import { ThemeName, ThemeMode } from "./theme.ts";
 import { Tab, iconForTab } from "./navigation.ts";
 import { GatewayController } from "./app-gateway.ts";
@@ -17,10 +24,13 @@ export type EventLogEntry = { ts: number; raw: string; level?: string };
 @customElement("coreblow-app")
 export class CoreBlowApp extends LitElement {
   private i18nController = new I18nController(this);
-  @state() settings: UiSettings = loadSettings();
+  private initialStartup = loadStartupSettings();
+  private lastBootstrapToken: string | null = this.initialStartup.bootstrapToken;
+  @state() settings: UiSettings = this.initialStartup.settings;
   @state() tab: Tab = "overview";
   @state() connected = false;
   @state() gatewayVersion: string | null = null;
+  @state() gatewayAuthError: { code: number; reason: string } | null = null;
 
   constructor() {
     super();
@@ -36,7 +46,7 @@ export class CoreBlowApp extends LitElement {
   @state() eventLog: EventLogEntry[] = [];
 
   // Connect gateway
-  gateway = new GatewayController(this);
+  gateway = new GatewayController(this, this.initialStartup.bootstrapToken ?? undefined);
   health = new HealthController(this);
   chat = new ChatController(this);
   sessionsController = new SessionsController(this);
@@ -91,6 +101,25 @@ export class CoreBlowApp extends LitElement {
   }
 
   private handleHashChange = () => {
+    const rawBootstrapToken = resolveQueryBootstrapToken();
+    const rawToken = resolveQueryToken();
+    const rawGatewayUrl = resolveQueryGatewayUrl();
+    if (rawBootstrapToken || rawToken || rawGatewayUrl) {
+      const isDuplicateBootstrap =
+        Boolean(rawBootstrapToken) &&
+        rawBootstrapToken === this.lastBootstrapToken &&
+        !rawToken;
+      const startup = loadStartupSettings();
+      this.settings = startup.settings;
+      if (isDuplicateBootstrap) {
+        return;
+      }
+      if (startup.bootstrapToken) {
+        this.lastBootstrapToken = startup.bootstrapToken;
+      }
+      this.gateway.reconnect(startup.bootstrapToken ?? undefined);
+      return;
+    }
     const hash = window.location.hash.replace("#", "") as Tab;
     if (hash && iconForTab(hash) !== "folder") {
       this.tab = hash;

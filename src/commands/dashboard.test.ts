@@ -7,6 +7,8 @@ const mocks = vi.hoisted(() => ({
   resolveGatewayPort: vi.fn(),
   resolveControlUiLinks: vi.fn(),
   copyToClipboard: vi.fn(),
+  issueDeviceBootstrapToken: vi.fn(),
+  openUrlPrivately: vi.fn(),
 }));
 
 vi.mock("../config/config.js", () => ({
@@ -16,13 +18,20 @@ vi.mock("../config/config.js", () => ({
 
 vi.mock("./onboard-helpers.js", () => ({
   resolveControlUiLinks: mocks.resolveControlUiLinks,
-  detectBrowserOpenSupport: vi.fn(),
-  openUrl: vi.fn(),
+  detectBrowserOpenSupport: vi.fn(async () => ({ ok: true })),
   formatControlUiSshHint: vi.fn(() => "ssh hint"),
 }));
 
 vi.mock("../infra/clipboard.js", () => ({
   copyToClipboard: mocks.copyToClipboard,
+}));
+
+vi.mock("../infra/device-bootstrap.js", () => ({
+  issueDeviceBootstrapToken: mocks.issueDeviceBootstrapToken,
+}));
+
+vi.mock("../infra/browser-handoff.js", () => ({
+  openUrlPrivately: mocks.openUrlPrivately,
 }));
 
 const runtime = {
@@ -59,14 +68,24 @@ function mockSnapshot(params?: {
     wsUrl: "ws://127.0.0.1:19496",
   });
   mocks.copyToClipboard.mockResolvedValue(true);
+  mocks.issueDeviceBootstrapToken.mockResolvedValue({
+    token: "boot-test-123",
+    expiresAtMs: Date.now() + 600_000,
+  });
+  mocks.openUrlPrivately.mockResolvedValue({
+    opened: true,
+    handoffFilePath: "/tmp/coreblow-browser-handoff/handoff.html",
+  });
 }
 
-describe("dashboardCommand bind selection", () => {
+describe("dashboardCommand bind selection and bootstrap handoff", () => {
   beforeEach(() => {
     mocks.readConfigFileSnapshot.mockClear();
     mocks.resolveGatewayPort.mockClear();
     mocks.resolveControlUiLinks.mockClear();
     mocks.copyToClipboard.mockClear();
+    mocks.issueDeviceBootstrapToken.mockClear();
+    mocks.openUrlPrivately.mockClear();
     runtime.log.mockClear();
     runtime.error.mockClear();
     runtime.exit.mockClear();
@@ -86,6 +105,13 @@ describe("dashboardCommand bind selection", () => {
       customBindHost: undefined,
       basePath: undefined,
     });
+    expect(mocks.issueDeviceBootstrapToken).toHaveBeenCalledWith({
+      roles: ["operator"],
+      scopes: ["operator.admin"],
+    });
+    expect(mocks.copyToClipboard).toHaveBeenCalledWith(
+      "http://127.0.0.1:19496/#bootstrapToken=boot-test-123&gatewayUrl=ws%3A%2F%2F127.0.0.1%3A19496",
+    );
   });
 
   it("preserves custom bind mode", async () => {
@@ -112,5 +138,18 @@ describe("dashboardCommand bind selection", () => {
       customBindHost: undefined,
       basePath: undefined,
     });
+  });
+
+  it("opens browser via private handoff.html wrapper", async () => {
+    mockSnapshot();
+
+    await dashboardCommand(runtime);
+
+    expect(mocks.openUrlPrivately).toHaveBeenCalledWith(
+      "http://127.0.0.1:19496/#bootstrapToken=boot-test-123&gatewayUrl=ws%3A%2F%2F127.0.0.1%3A19496",
+    );
+    expect(runtime.log).toHaveBeenCalledWith(
+      "Opened in your browser. Keep that tab to control CoreBlow.",
+    );
   });
 });

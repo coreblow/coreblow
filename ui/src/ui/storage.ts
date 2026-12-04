@@ -2,6 +2,7 @@ import type { ThemeMode, ThemeName } from "./theme.ts";
 import { isSupportedLocale } from "../i18n/index.ts";
 
 const STORAGE_KEY = "coreblow.control.settings.v1";
+const DEVICE_AUTH_STORAGE_KEY = "coreblow.control.deviceTokens.v1";
 
 export interface UiSettings {
   gatewayUrl: string;
@@ -24,6 +25,13 @@ export interface UiSettings {
   sshTunnelIdentityFile?: string;
 }
 
+export type StoredDeviceAuthEntry = {
+  token: string;
+  role: string;
+  scopes?: string[];
+  updatedAtMs: number;
+};
+
 function normalizeGatewayUrl(raw?: string | null): string | null {
   const trimmed = raw?.trim();
   if (!trimmed) return null;
@@ -38,15 +46,27 @@ function normalizeGatewayUrl(raw?: string | null): string | null {
   }
 }
 
-export function resolveQueryGatewayUrl(): string | null {
+function resolveHashOrQueryParam(key: string): string | null {
   try {
     const search = globalThis.location?.search;
-    if (!search) return null;
-    const params = new URLSearchParams(search);
-    return normalizeGatewayUrl(params.get("gatewayUrl"));
+    if (search) {
+      const value = new URLSearchParams(search).get(key)?.trim();
+      if (value) return value;
+    }
+    const hash = globalThis.location?.hash;
+    if (hash && hash.includes(`${key}=`)) {
+      const hashBody = hash.startsWith("#") ? hash.slice(1) : hash;
+      const value = new URLSearchParams(hashBody).get(key)?.trim();
+      if (value) return value;
+    }
+    return null;
   } catch {
     return null;
   }
+}
+
+export function resolveQueryGatewayUrl(): string | null {
+  return normalizeGatewayUrl(resolveHashOrQueryParam("gatewayUrl"));
 }
 
 export function resolveDefaultGatewayUrl(): string {
@@ -84,23 +104,14 @@ const DEFAULT_SETTINGS: UiSettings = {
 };
 
 export function resolveQueryToken(): string | null {
-  try {
-    const search = globalThis.location?.search;
-    if (search) {
-      const token = new URLSearchParams(search).get("token")?.trim();
-      if (token) return token;
-    }
-    const hash = globalThis.location?.hash;
-    if (hash && hash.includes("token=")) {
-      const hashBody = hash.startsWith("#") ? hash.slice(1) : hash;
-      const token = new URLSearchParams(hashBody).get("token")?.trim();
-      if (token) return token;
-    }
-    return null;
-  } catch {
-    return null;
-  }
+  return resolveHashOrQueryParam("token");
 }
+
+export function resolveQueryBootstrapToken(): string | null {
+  return resolveHashOrQueryParam("bootstrapToken");
+}
+
+const SENSITIVE_LOCATION_PARAMS = ["token", "bootstrapToken", "gatewayUrl"] as const;
 
 export function stripQueryTokenFromLocation(): void {
   try {
@@ -109,14 +120,25 @@ export function stripQueryTokenFromLocation(): void {
     if (!loc?.href || typeof history?.replaceState !== "function") return;
     const url = new URL(loc.href);
     let changed = false;
-    if (url.searchParams.has("token")) {
-      url.searchParams.delete("token");
-      changed = true;
+    for (const key of SENSITIVE_LOCATION_PARAMS) {
+      if (url.searchParams.has(key)) {
+        url.searchParams.delete(key);
+        changed = true;
+      }
     }
-    if (url.hash && url.hash.includes("token=")) {
+    if (
+      url.hash &&
+      SENSITIVE_LOCATION_PARAMS.some((key) => url.hash.includes(`${key}=`))
+    ) {
       const hashParams = new URLSearchParams(url.hash.slice(1));
-      if (hashParams.has("token")) {
-        hashParams.delete("token");
+      let hashChanged = false;
+      for (const key of SENSITIVE_LOCATION_PARAMS) {
+        if (hashParams.has(key)) {
+          hashParams.delete(key);
+          hashChanged = true;
+        }
+      }
+      if (hashChanged) {
         const nextHash = hashParams.toString();
         url.hash = nextHash ? `#${nextHash}` : "";
         changed = true;
@@ -130,11 +152,15 @@ export function stripQueryTokenFromLocation(): void {
   }
 }
 
-export function loadSettings(): UiSettings {
+export function loadStartupSettings(): {
+  settings: UiSettings;
+  bootstrapToken: string | null;
+} {
   const defaultGatewayUrl = resolveDefaultGatewayUrl();
   const queryGatewayUrl = resolveQueryGatewayUrl();
   const queryToken = resolveQueryToken();
-  if (queryToken) {
+  const bootstrapToken = resolveQueryBootstrapToken();
+  if (queryToken || bootstrapToken || queryGatewayUrl) {
     stripQueryTokenFromLocation();
   }
   try {
@@ -142,11 +168,11 @@ export function loadSettings(): UiSettings {
     if (!raw) {
       const initial: UiSettings = {
         ...DEFAULT_SETTINGS,
-        gatewayUrl: defaultGatewayUrl,
+        gatewayUrl: queryGatewayUrl ?? defaultGatewayUrl,
         ...(queryToken ? { token: queryToken } : {}),
       };
-      if (queryToken) saveSettings(initial);
-      return initial;
+      if (queryToken || queryGatewayUrl) saveSettings(initial);
+      return { settings: initial, bootstrapToken };
     }
     const parsed = JSON.parse(raw);
     const normalizedTheme = parsed?.theme === "knot" ? "obsidian" : parsed?.theme;
@@ -158,15 +184,22 @@ export function loadSettings(): UiSettings {
       ...(normalizedTheme ? { theme: normalizedTheme } : {}),
       locale: isSupportedLocale(parsed?.locale) ? parsed.locale : undefined,
     };
-    if (queryToken) saveSettings(merged);
-    return merged;
+    if (queryToken || queryGatewayUrl) saveSettings(merged);
+    return { settings: merged, bootstrapToken };
   } catch {
     return {
-      ...DEFAULT_SETTINGS,
-      gatewayUrl: defaultGatewayUrl,
-      ...(queryToken ? { token: queryToken } : {}),
+      settings: {
+        ...DEFAULT_SETTINGS,
+        gatewayUrl: queryGatewayUrl ?? defaultGatewayUrl,
+        ...(queryToken ? { token: queryToken } : {}),
+      },
+      bootstrapToken,
     };
   }
+}
+
+export function loadSettings(): UiSettings {
+  return loadStartupSettings().settings;
 }
 
 export function saveSettings(settings: UiSettings): void {
@@ -175,4 +208,91 @@ export function saveSettings(settings: UiSettings): void {
   } catch {
     // ignore
   }
+}
+
+function buildDeviceAuthEntryKey(params: {
+  deviceId: string;
+  gatewayUrl: string;
+  role?: string;
+}): string {
+  const normalizedUrl =
+    normalizeGatewayUrl(params.gatewayUrl) ?? params.gatewayUrl.trim().replace(/\/$/, "");
+  const role = (params.role ?? "operator").trim() || "operator";
+  return `${normalizedUrl}|${params.deviceId.trim()}|${role}`;
+}
+
+function readDeviceAuthMap(): Record<string, StoredDeviceAuthEntry> {
+  try {
+    const raw = globalThis.localStorage?.getItem(DEVICE_AUTH_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return {};
+    }
+    return parsed as Record<string, StoredDeviceAuthEntry>;
+  } catch {
+    return {};
+  }
+}
+
+function writeDeviceAuthMap(map: Record<string, StoredDeviceAuthEntry>): void {
+  try {
+    globalThis.localStorage?.setItem(DEVICE_AUTH_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadDeviceAuthToken(params: {
+  deviceId: string;
+  gatewayUrl: string;
+  role?: string;
+}): string | null {
+  if (!params.deviceId.trim() || !params.gatewayUrl.trim()) {
+    return null;
+  }
+  const map = readDeviceAuthMap();
+  const key = buildDeviceAuthEntryKey(params);
+  const entry = map[key];
+  const token = entry?.token?.trim();
+  return token ? token : null;
+}
+
+export function saveDeviceAuthToken(params: {
+  deviceId: string;
+  gatewayUrl: string;
+  role?: string;
+  token: string;
+  scopes?: string[];
+}): void {
+  const token = params.token.trim();
+  if (!params.deviceId.trim() || !params.gatewayUrl.trim() || !token) {
+    return;
+  }
+  const map = readDeviceAuthMap();
+  const key = buildDeviceAuthEntryKey(params);
+  map[key] = {
+    token,
+    role: (params.role ?? "operator").trim() || "operator",
+    ...(Array.isArray(params.scopes) ? { scopes: [...params.scopes] } : {}),
+    updatedAtMs: Date.now(),
+  };
+  writeDeviceAuthMap(map);
+}
+
+export function clearDeviceAuthToken(params: {
+  deviceId: string;
+  gatewayUrl: string;
+  role?: string;
+}): void {
+  if (!params.deviceId.trim() || !params.gatewayUrl.trim()) {
+    return;
+  }
+  const map = readDeviceAuthMap();
+  const key = buildDeviceAuthEntryKey(params);
+  if (!(key in map)) {
+    return;
+  }
+  delete map[key];
+  writeDeviceAuthMap(map);
 }

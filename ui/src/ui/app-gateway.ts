@@ -8,14 +8,21 @@ import type { ToolApprovalEntry } from "./views/tool-approval-modal.ts";
 export class GatewayController {
   private client: GatewayBrowserClient | null = null;
 
-  constructor(private app: CoreBlowApp) {}
+  constructor(
+    private app: CoreBlowApp,
+    private pendingBootstrapToken?: string,
+  ) {}
 
   start() {
+     const bootstrapToken = this.pendingBootstrapToken;
+     this.pendingBootstrapToken = undefined;
      this.client = new GatewayBrowserClient({
         url: this.app.settings.gatewayUrl,
         token: this.app.settings.token,
+        ...(bootstrapToken ? { bootstrapToken } : {}),
         onHello: (hello) => {
            this.app.connected = true;
+           this.app.gatewayAuthError = null;
            this.app.gatewayVersion = hello?.server?.version?.trim() || null;
            this.app.addEventLog("Connected to Gateway Server");
            this.requestInitialData();
@@ -27,7 +34,14 @@ export class GatewayController {
         },
         onClose: (info) => {
            this.app.connected = false;
-           this.app.addEventLog(`Disconnected (${info.code})`);
+           if (info.authRequired) {
+             const reason = info.reason || "unauthorized: gateway token missing";
+             this.app.gatewayAuthError = { code: info.code, reason };
+             this.app.addEventLog(`Gateway auth required (${info.code}): ${reason}`);
+           } else {
+             this.app.gatewayAuthError = null;
+             this.app.addEventLog(`Disconnected (${info.code})`);
+           }
         }
      });
 
@@ -40,7 +54,11 @@ export class GatewayController {
      this.app.connected = false;
   }
 
-  reconnect() {
+  reconnect(bootstrapToken?: string) {
+     if (bootstrapToken) {
+       this.pendingBootstrapToken = bootstrapToken;
+     }
+     this.app.gatewayAuthError = null;
      this.stop();
      this.start();
   }
