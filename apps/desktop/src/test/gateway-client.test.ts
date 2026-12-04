@@ -6,7 +6,7 @@ describe("CoreBlowGatewayClient", () => {
   let client: CoreBlowGatewayClient;
 
   beforeEach(() => {
-    client = new CoreBlowGatewayClient("http://127.0.0.1:18789");
+    client = new CoreBlowGatewayClient("http://127.0.0.1:19496");
     vi.restoreAllMocks();
   });
 
@@ -19,7 +19,7 @@ describe("CoreBlowGatewayClient", () => {
     const healthy = await client.checkHealth();
     expect(healthy).toBe(true);
     expect(global.fetch).toHaveBeenCalledWith(
-      "http://127.0.0.1:18789/health",
+      "http://127.0.0.1:19496/health",
       expect.objectContaining({ method: "GET" }),
     );
   });
@@ -55,7 +55,7 @@ describe("CoreBlowGatewayClient", () => {
     expect(working).toBeDefined();
     expect(working?.count).toBe(1);
     expect(global.fetch).toHaveBeenCalledWith(
-      "http://127.0.0.1:18789/api/cory/layers",
+      "http://127.0.0.1:19496/api/cory/layers",
       expect.objectContaining({ method: "GET" }),
     );
   });
@@ -82,7 +82,7 @@ describe("CoreBlowGatewayClient", () => {
     expect(results[0].content).toBe("Cognitive AI Architecture");
     expect(results[0].score).toBe(0.96);
     expect(global.fetch).toHaveBeenCalledWith(
-      "http://127.0.0.1:18789/api/cory/search?q=Cognitive",
+      "http://127.0.0.1:19496/api/cory/search?q=Cognitive",
       expect.objectContaining({ method: "GET" }),
     );
   });
@@ -175,7 +175,7 @@ describe("CoreBlowGatewayClient", () => {
     expect(skills[0].description).toBe("Audits git repo");
     expect(skills[0].version).toBe("2.1.2");
     expect(global.fetch).toHaveBeenCalledWith(
-      "http://127.0.0.1:18789/api/corehub/storefront",
+      "http://127.0.0.1:19496/api/corehub/storefront",
       expect.objectContaining({ method: "GET" }),
     );
   });
@@ -199,7 +199,7 @@ describe("CoreBlowGatewayClient", () => {
     expect(learned[0].description).toBe("Learned procedure");
     expect(learned[0].installed).toBe(true);
     expect(global.fetch).toHaveBeenCalledWith(
-      "http://127.0.0.1:18789/api/corehub/skills/learned",
+      "http://127.0.0.1:19496/api/corehub/skills/learned",
       expect.objectContaining({ method: "GET" }),
     );
   });
@@ -322,14 +322,14 @@ describe("CoreBlowGatewayClient", () => {
     });
     expect(saved).toBe(true);
     expect(global.fetch).toHaveBeenCalledWith(
-      "http://127.0.0.1:18789/api/corehub/sessions",
+      "http://127.0.0.1:19496/api/corehub/sessions",
       expect.objectContaining({ method: "POST" }),
     );
 
     const deleted = await client.deleteSession("sess_save_test");
     expect(deleted).toBe(true);
     expect(global.fetch).toHaveBeenCalledWith(
-      "http://127.0.0.1:18789/api/corehub/sessions/sess_save_test",
+      "http://127.0.0.1:19496/api/corehub/sessions/sess_save_test",
       expect.objectContaining({ method: "DELETE" }),
     );
   });
@@ -409,7 +409,7 @@ describe("CoreBlowGatewayClient", () => {
     const instOk = await client.installStorefrontItem("ext-1");
     expect(instOk).toBe(true);
     expect(global.fetch).toHaveBeenCalledWith(
-      "http://127.0.0.1:18789/api/corehub/storefront/ext-1/install",
+      "http://127.0.0.1:19496/api/corehub/storefront/ext-1/install",
       expect.objectContaining({ method: "POST" }),
     );
 
@@ -466,9 +466,9 @@ describe("CoreBlowGatewayClient", () => {
   });
 
   it("handles target node switching and Bearer auth header injection", async () => {
-    client.setTargetNode("https://vps-frankfurt.coreblow.com:18789", "tok_secret_production_key_12345");
+    client.setTargetNode("https://vps-frankfurt.coreblow.com:19496", "tok_secret_production_key_12345");
     const target = client.getTargetNode();
-    expect(target.baseUrl).toBe("https://vps-frankfurt.coreblow.com:18789");
+    expect(target.baseUrl).toBe("https://vps-frankfurt.coreblow.com:19496");
     expect(target.bearerToken).toBe("tok_secret_production_key_12345");
 
     (global as any).fetch = vi.fn().mockResolvedValue({
@@ -479,7 +479,7 @@ describe("CoreBlowGatewayClient", () => {
     const healthy = await client.checkHealth();
     expect(healthy).toBe(true);
     expect(global.fetch).toHaveBeenCalledWith(
-      "https://vps-frankfurt.coreblow.com:18789/health",
+      "https://vps-frankfurt.coreblow.com:19496/health",
       expect.objectContaining({
         headers: expect.objectContaining({
           Authorization: "Bearer tok_secret_production_key_12345",
@@ -491,8 +491,8 @@ describe("CoreBlowGatewayClient", () => {
   it("handles remote nodes CRUD, probing, session sync, and voice API methods", async () => {
     // 1. listNodes
     const mockNodes = [
-      { id: "local", name: "Local Gateway", url: "http://127.0.0.1:18789", kind: "local", enabled: true },
-      { id: "vps_1", name: "VPS Cloud 24/7", url: "https://vps.cloud:18789", kind: "vps", enabled: true, bearerToken: "tok_...1234" },
+      { id: "local", name: "Local Gateway", url: "http://127.0.0.1:19496", kind: "local", enabled: true },
+      { id: "vps_1", name: "VPS Cloud 24/7", url: "https://vps.cloud:19496", kind: "vps", enabled: true, bearerToken: "tok_...1234" },
     ];
     (global as any).fetch = vi.fn().mockResolvedValueOnce({
       ok: true,
@@ -507,7 +507,7 @@ describe("CoreBlowGatewayClient", () => {
       ok: true,
       json: async () => ({ ok: true, node: mockNodes[1] }),
     } as any);
-    const saveRes = await client.saveRemoteNode({ name: "VPS Cloud 24/7", url: "https://vps.cloud:18789", kind: "vps" });
+    const saveRes = await client.saveRemoteNode({ name: "VPS Cloud 24/7", url: "https://vps.cloud:19496", kind: "vps" });
     expect(saveRes.ok).toBe(true);
     expect(saveRes.node?.id).toBe("vps_1");
 

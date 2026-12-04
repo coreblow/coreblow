@@ -22,9 +22,19 @@ import {
   type WarRoomMember,
   type WarRoomSession,
 } from "../agents/war-room/index.js";
+import { resolveAgentWorkspaceDir, resolveDefaultAgentId } from "../agents/agent-scope.js";
 import { cleanupBrowserSessionsForLifecycleEnd } from "../browser-lifecycle-cleanup.js";
-import { loadConfig, type CoreBlowConfig } from "../config/config.js";
+import { loadConfig, writeConfigFile, type CoreBlowConfig } from "../config/config.js";
 import { resolveStateDir } from "../config/paths.js";
+import { enablePluginInConfig } from "../plugins/enable.js";
+import { clearPluginLoaderCache } from "../plugins/loader.js";
+import {
+  clearPluginManifestRegistryCache,
+  loadPluginManifestRegistry,
+  type PluginManifestRecord,
+} from "../plugins/manifest-registry.js";
+import { buildPluginStatusReport } from "../plugins/status.js";
+import { setPluginEnabledInConfig } from "../plugins/toggle-config.js";
 import {
   deleteMcpServer,
   getMcpCatalog,
@@ -759,6 +769,7 @@ export async function handleCoreHubRoute(
     (pathname.startsWith("/api/cory/files/") && (method === "PUT" || method === "POST")) ||
     (pathname === "/api/cory/files" && (method === "PUT" || method === "POST")) ||
     (pathname.startsWith("/api/corehub/storefront/") && method === "POST") ||
+    (pathname.startsWith("/api/corehub/plugins/") && method === "POST") ||
     (pathname.startsWith("/api/corehub/skills/") && method === "POST") ||
     (pathname.startsWith("/api/corehub/providers/") && (method === "POST" || method === "DELETE")) ||
     (pathname === "/api/corehub/nodes" && method === "POST") ||
@@ -1046,6 +1057,79 @@ export async function handleCoreHubRoute(
     return true;
   }
 
+  // GET /api/corehub/plugins (canonical plugin status backed by coreblow.json & manifest registry)
+  if (method === "GET" && pathname === "/api/corehub/plugins") {
+    const query = (url.searchParams.get("q") ?? url.searchParams.get("query") ?? "").trim().toLowerCase();
+    const kind = (url.searchParams.get("kind") ?? "").trim().toLowerCase();
+    const workspaceDir = resolveAgentWorkspaceDir(cfg, resolveDefaultAgentId(cfg));
+    const report = buildPluginStatusReport({ config: cfg, workspaceDir });
+    const manifestById = new Map<string, PluginManifestRecord>(
+      loadPluginManifestRegistry({ config: cfg, workspaceDir }).plugins.map((r) => [r.id, r]),
+    );
+    const collectEnv = (record?: PluginManifestRecord): string[] => {
+      if (!record) return [];
+      const vars = new Set<string>();
+      for (const list of Object.values(record.providerAuthEnvVars ?? {})) {
+        for (const k of list) if (k.trim()) vars.add(k.trim());
+      }
+      for (const list of Object.values(record.channelEnvVars ?? {})) {
+        for (const k of list) if (k.trim()) vars.add(k.trim());
+      }
+      return [...vars].toSorted();
+    };
+    const plugins = report.plugins
+      .filter((plugin) => {
+        if (!kind || kind === "all" || kind === "plugin") return true;
+        if (kind === "channel") return plugin.channelIds.length > 0;
+        if (kind === "provider") {
+          return (
+            plugin.providerIds.length > 0 ||
+            plugin.speechProviderIds.length > 0 ||
+            plugin.mediaUnderstandingProviderIds.length > 0 ||
+            plugin.imageGenerationProviderIds.length > 0 ||
+            plugin.videoGenerationProviderIds.length > 0 ||
+            (plugin.musicGenerationProviderIds?.length ?? 0) > 0 ||
+            plugin.webSearchProviderIds.length > 0 ||
+            (plugin.cliBackendIds?.length ?? 0) > 0
+          );
+        }
+        return plugin.kind?.toLowerCase() === kind;
+      })
+      .filter((plugin) => {
+        if (!query) return true;
+        const haystacks = [
+          plugin.id,
+          plugin.name,
+          plugin.description ?? "",
+          ...plugin.channelIds,
+          ...plugin.providerIds,
+        ];
+        return haystacks.some((v) => v.toLowerCase().includes(query));
+      })
+      .map((plugin) => ({
+        id: plugin.id,
+        name: plugin.name,
+        description: plugin.description,
+        version: plugin.version,
+        origin: plugin.origin,
+        kind: plugin.kind,
+        status: plugin.status,
+        enabled: plugin.enabled,
+        channels: plugin.channelIds,
+        providers: plugin.providerIds,
+        requiresEnv: collectEnv(manifestById.get(plugin.id)),
+      }));
+
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
+    sendJson(res, 200, {
+      ok: true,
+      total: plugins.length,
+      plugins,
+    });
+    return true;
+  }
+
   // GET /api/corehub/storefront
   if (method === "GET" && pathname === "/api/corehub/storefront") {
     const searchQuery = url.searchParams.get("q") ?? url.searchParams.get("search") ?? undefined;
@@ -1058,12 +1142,58 @@ export async function handleCoreHubRoute(
     const consentLedger = services.appStore.getConsentLedger();
     const tierPolicy = services.tierPolicy;
 
-    const cards = buildStorefrontCatalogView({
+    const rawCards = buildStorefrontCatalogView({
       catalogEntries,
       consentLedger,
       tierPolicy,
       searchQuery,
       tierFilter,
+    });
+
+    // Enrich storefront cards with live canonical plugin state from coreblow.json
+    let livePluginsById = new Map<string, { enabled: boolean; origin?: string; channels: string[]; providers: string[]; requiresEnv: string[] }>();
+    try {
+      const workspaceDir = resolveAgentWorkspaceDir(cfg, resolveDefaultAgentId(cfg));
+      const report = buildPluginStatusReport({ config: cfg, workspaceDir });
+      const manifestById = new Map<string, PluginManifestRecord>(
+        loadPluginManifestRegistry({ config: cfg, workspaceDir }).plugins.map((r) => [r.id, r]),
+      );
+      for (const p of report.plugins) {
+        const rec = manifestById.get(p.id);
+        const envVars = new Set<string>();
+        for (const list of Object.values(rec?.providerAuthEnvVars ?? {})) {
+          for (const k of list) if (k.trim()) envVars.add(k.trim());
+        }
+        for (const list of Object.values(rec?.channelEnvVars ?? {})) {
+          for (const k of list) if (k.trim()) envVars.add(k.trim());
+        }
+        const entry = {
+          enabled: p.enabled,
+          origin: p.origin,
+          channels: p.channelIds,
+          providers: p.providerIds,
+          requiresEnv: [...envVars].toSorted(),
+        };
+        livePluginsById.set(p.id.toLowerCase(), entry);
+        for (const ch of p.channelIds) livePluginsById.set(ch.toLowerCase(), entry);
+      }
+    } catch {
+      // Best-effort enrichment
+    }
+
+    const cards = rawCards.map((card) => {
+      const normalizedId = card.id.trim().toLowerCase().replace(/^corehub:/, "").replace(/^@coreblow\//, "");
+      const live = livePluginsById.get(normalizedId);
+      if (!live) return card;
+      return {
+        ...card,
+        installed: live.enabled || Boolean((card as { installed?: boolean }).installed),
+        enabled: live.enabled,
+        origin: live.origin,
+        channels: live.channels,
+        providers: live.providers,
+        requiresEnv: live.requiresEnv,
+      };
     });
 
     res.setHeader("Access-Control-Allow-Origin", "*");
@@ -2017,6 +2147,8 @@ export async function handleCoreHubRoute(
         saved = JSON.parse(fs.readFileSync(channelsFilePath, "utf8"));
       } catch {}
     }
+    const canonicalChannels = (cfg.channels ?? {}) as Record<string, Record<string, unknown> | undefined>;
+    const canonicalPlugins = (cfg.plugins?.entries ?? {}) as Record<string, { enabled?: boolean } | undefined>;
     const known = [
       { platform: "telegram", name: "Telegram", desc: "Interact with CoreBlow via your private Telegram bot.", tokenLabel: "Bot Token" },
       { platform: "discord", name: "Discord", desc: "Two-way bot and slash commands inside your Discord servers.", tokenLabel: "Bot Token" },
@@ -2027,8 +2159,28 @@ export async function handleCoreHubRoute(
     ];
     const channels = known.map((ch) => {
       const custom = saved[ch.platform] || {};
-      const rawToken = typeof custom.token === "string" ? custom.token : "";
-      const enabled = custom.enabled !== undefined ? Boolean(custom.enabled) : false;
+      const canonical = canonicalChannels[ch.platform] ?? {};
+      const canonicalTokenCandidate =
+        typeof canonical.botToken === "string"
+          ? canonical.botToken
+          : typeof canonical.token === "string"
+            ? canonical.token
+            : typeof canonical.appToken === "string"
+              ? canonical.appToken
+              : typeof canonical.account === "string"
+                ? canonical.account
+                : "";
+      const rawToken =
+        canonicalTokenCandidate.trim() ||
+        (typeof custom.token === "string" ? custom.token.trim() : "");
+      const enabled =
+        typeof canonical.enabled === "boolean"
+          ? canonical.enabled
+          : typeof canonicalPlugins[ch.platform]?.enabled === "boolean"
+            ? Boolean(canonicalPlugins[ch.platform]?.enabled)
+            : custom.enabled !== undefined
+              ? Boolean(custom.enabled)
+              : false;
       const masked = rawToken ? (rawToken.length > 8 ? `${rawToken.slice(0, 3)}...${rawToken.slice(-4)}` : "********") : "";
       const status = rawToken && enabled ? "active" : enabled ? "standby" : rawToken ? "configured" : "unconfigured";
       return {
@@ -2447,6 +2599,30 @@ export async function handleCoreHubRoute(
             // best-effort activation for built-in capability or catalog entries
           }
         }
+        // Sync canonical coreblow.json when pluginId matches a known bundled/installed manifest
+        try {
+          const currentCfg = loadConfig();
+          const workspaceDir = resolveAgentWorkspaceDir(currentCfg, resolveDefaultAgentId(currentCfg));
+          const manifestRecords = loadPluginManifestRegistry({ config: currentCfg, workspaceDir }).plugins;
+          const normalizedId = pluginId.trim().toLowerCase().replace(/^corehub:/, "").replace(/^@coreblow\//, "");
+          const matchedManifest = manifestRecords.find(
+            (r) =>
+              r.id.toLowerCase() === normalizedId ||
+              r.channels.some((ch) => ch.toLowerCase() === normalizedId) ||
+              r.providers.some((p) => p.toLowerCase() === normalizedId),
+          );
+          if (matchedManifest) {
+            let nextCfg = enablePluginInConfig(currentCfg, matchedManifest.id).config;
+            if (matchedManifest.channels.length > 0) {
+              nextCfg = setPluginEnabledInConfig(nextCfg, matchedManifest.id, true);
+            }
+            await writeConfigFile(nextCfg);
+            clearPluginManifestRegistryCache();
+            clearPluginLoaderCache();
+          }
+        } catch {
+          // Best-effort sync to canonical config
+        }
         sendJson(res, 200, { ok: true, pluginId, installed: true });
         return true;
       } catch (err) {
@@ -2465,7 +2641,83 @@ export async function handleCoreHubRoute(
         try {
           services.appStore.disableApp(pluginId);
         } catch {}
+        // Sync canonical coreblow.json when pluginId matches a known bundled/installed manifest
+        try {
+          const currentCfg = loadConfig();
+          const workspaceDir = resolveAgentWorkspaceDir(currentCfg, resolveDefaultAgentId(currentCfg));
+          const manifestRecords = loadPluginManifestRegistry({ config: currentCfg, workspaceDir }).plugins;
+          const normalizedId = pluginId.trim().toLowerCase().replace(/^corehub:/, "").replace(/^@coreblow\//, "");
+          const matchedManifest = manifestRecords.find(
+            (r) =>
+              r.id.toLowerCase() === normalizedId ||
+              r.channels.some((ch) => ch.toLowerCase() === normalizedId) ||
+              r.providers.some((p) => p.toLowerCase() === normalizedId),
+          );
+          if (matchedManifest) {
+            const nextCfg = setPluginEnabledInConfig(currentCfg, matchedManifest.id, false);
+            await writeConfigFile(nextCfg);
+            clearPluginManifestRegistryCache();
+            clearPluginLoaderCache();
+          }
+        } catch {
+          // Best-effort sync to canonical config
+        }
         sendJson(res, 200, { ok: true, pluginId, uninstalled: true });
+        return true;
+      } catch (err) {
+        sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        return true;
+      }
+    }
+
+    // POST /api/corehub/plugins/:id/toggle (canonical plugins.setEnabled HTTP mirror)
+    const pluginToggleMatch = /^\/api\/corehub\/plugins\/([^/]+)\/toggle$/.exec(pathname);
+    if (method === "POST" && pluginToggleMatch) {
+      const rawPluginId = decodeURIComponent(pluginToggleMatch[1]);
+      try {
+        const body = (await parseJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
+        if (typeof body.enabled !== "boolean") {
+          sendJson(res, 400, { ok: false, error: "Missing required boolean 'enabled' field." });
+          return true;
+        }
+        const currentCfg = loadConfig();
+        const workspaceDir = resolveAgentWorkspaceDir(currentCfg, resolveDefaultAgentId(currentCfg));
+        const manifestRecords = loadPluginManifestRegistry({ config: currentCfg, workspaceDir }).plugins;
+        const normalizedId = rawPluginId.trim().toLowerCase().replace(/^corehub:/, "").replace(/^@coreblow\//, "");
+        const matched = manifestRecords.find(
+          (r) =>
+            r.id.toLowerCase() === normalizedId ||
+            r.channels.some((ch) => ch.toLowerCase() === normalizedId) ||
+            r.providers.some((p) => p.toLowerCase() === normalizedId),
+        );
+        const resolvedId = matched?.id ?? rawPluginId.trim();
+        let nextCfg = body.enabled
+          ? enablePluginInConfig(currentCfg, resolvedId).config
+          : setPluginEnabledInConfig(currentCfg, resolvedId, false);
+        if (body.enabled && (matched?.channels.length ?? 0) > 0) {
+          nextCfg = setPluginEnabledInConfig(nextCfg, resolvedId, true);
+        }
+        await writeConfigFile(nextCfg);
+        clearPluginManifestRegistryCache();
+        clearPluginLoaderCache();
+        const envVars = new Set<string>();
+        if (body.enabled && matched) {
+          for (const list of Object.values(matched.providerAuthEnvVars ?? {})) {
+            for (const k of list) if (k.trim()) envVars.add(k.trim());
+          }
+          for (const list of Object.values(matched.channelEnvVars ?? {})) {
+            for (const k of list) if (k.trim()) envVars.add(k.trim());
+          }
+        }
+        sendJson(res, 200, {
+          ok: true,
+          pluginId: resolvedId,
+          enabled: body.enabled,
+          channels: matched?.channels ?? [],
+          providers: matched?.providers ?? [],
+          requiresEnv: [...envVars].toSorted(),
+          restartRequired: true,
+        });
         return true;
       } catch (err) {
         sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
@@ -3556,6 +3808,42 @@ export async function handleCoreHubRoute(
         saved[platform] = { ...existing, token, enabled };
         fs.writeFileSync(channelsFilePath, JSON.stringify(saved, null, 2), "utf8");
 
+        // Sync canonical ~/.coreblow/coreblow.json (channels.* & plugins.entries.*)
+        try {
+          const currentCfg = loadConfig();
+          let nextCfg = setPluginEnabledInConfig(currentCfg, platform, enabled);
+          const existingChannelSection =
+            ((nextCfg.channels as Record<string, Record<string, unknown> | undefined> | undefined)?.[
+              platform
+            ] ?? {}) as Record<string, unknown>;
+          const credentialPatch: Record<string, unknown> = {};
+          if (typeof token === "string" && token.length > 0) {
+            if (platform === "telegram" || platform === "slack") {
+              credentialPatch.botToken = token;
+            } else if (platform === "discord") {
+              credentialPatch.token = token;
+            } else if (platform === "signal") {
+              credentialPatch.account = token;
+            }
+          }
+          nextCfg = {
+            ...nextCfg,
+            channels: {
+              ...(nextCfg.channels ?? {}),
+              [platform]: {
+                ...existingChannelSection,
+                ...credentialPatch,
+                enabled,
+              },
+            },
+          };
+          await writeConfigFile(nextCfg);
+          clearPluginManifestRegistryCache();
+          clearPluginLoaderCache();
+        } catch {
+          // Best-effort sync to canonical config
+        }
+
         const masked = token ? (token.length > 8 ? `${token.slice(0, 3)}...${token.slice(-4)}` : "********") : "";
         sendJson(res, 200, {
           ok: true,
@@ -3581,8 +3869,19 @@ export async function handleCoreHubRoute(
             saved = JSON.parse(fs.readFileSync(channelsFilePath, "utf8"));
           } catch {}
         }
-        const cfg = saved[platform] || {};
-        const token = String(body.token ?? cfg.token ?? "").trim();
+        const savedChannelCfg = saved[platform] || {};
+        const canonicalChannel = ((cfg.channels ?? {}) as Record<string, Record<string, unknown> | undefined>)[platform] ?? {};
+        const canonicalToken =
+          typeof canonicalChannel.botToken === "string"
+            ? canonicalChannel.botToken
+            : typeof canonicalChannel.token === "string"
+              ? canonicalChannel.token
+              : typeof canonicalChannel.appToken === "string"
+                ? canonicalChannel.appToken
+                : typeof canonicalChannel.account === "string"
+                  ? canonicalChannel.account
+                  : "";
+        const token = String(body.token ?? canonicalToken ?? savedChannelCfg.token ?? "").trim();
         if (!token) {
           sendJson(res, 400, { ok: false, platform, status: "error", error: `No credentials configured for channel '${platform}'.` });
           return true;
@@ -3597,7 +3896,7 @@ export async function handleCoreHubRoute(
         }
 
         // Update lastTestedAtMs
-        saved[platform] = { ...cfg, lastTestedAtMs: Date.now() };
+        saved[platform] = { ...savedChannelCfg, lastTestedAtMs: Date.now() };
         try {
           fs.writeFileSync(channelsFilePath, JSON.stringify(saved, null, 2), "utf8");
         } catch {}

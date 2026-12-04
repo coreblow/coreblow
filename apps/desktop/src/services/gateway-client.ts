@@ -10,6 +10,7 @@ import type {
   CuratedMemoryFile,
   CuratedMemoryFileId,
   DialecticTrait,
+  GatewayPluginItem,
   MaskedPooledCredential,
   MemoryProposal,
   ModelTier,
@@ -122,9 +123,24 @@ export function parseStepString(str: string): {
   };
 }
 
+function isLoopbackGatewayUrl(urlStr: string): boolean {
+  try {
+    const parsed = new URL(urlStr);
+    return (
+      parsed.hostname === "127.0.0.1" ||
+      parsed.hostname === "localhost" ||
+      parsed.hostname === "::1"
+    );
+  } catch {
+    return false;
+  }
+}
+
 export class CoreBlowGatewayClient {
   private baseUrl: string;
   private bearerToken?: string;
+  private localAuthToken?: string;
+  private localAuthHydrationPromise: Promise<string | undefined> | null = null;
 
   constructor(baseUrl: string = GATEWAY_BASE_URL, bearerToken?: string) {
     this.baseUrl = baseUrl.replace(/\/$/, "");
@@ -132,11 +148,46 @@ export class CoreBlowGatewayClient {
   }
 
   /**
+   * Hydrate the local Gateway auth token once via the Electron preload IPC bridge.
+   */
+  async hydrateLocalAuthToken(forceRefresh: boolean = false): Promise<string | undefined> {
+    if (typeof window === "undefined" || !window.coreblowDesktop?.gateway?.getAuthToken) {
+      return this.localAuthToken;
+    }
+    if (!forceRefresh && this.localAuthToken) {
+      if (!this.bearerToken && isLoopbackGatewayUrl(this.baseUrl)) {
+        this.bearerToken = this.localAuthToken;
+      }
+      return this.localAuthToken;
+    }
+    if (!forceRefresh && this.localAuthHydrationPromise) {
+      return this.localAuthHydrationPromise;
+    }
+    this.localAuthHydrationPromise = window.coreblowDesktop.gateway
+      .getAuthToken()
+      .then((raw) => {
+        const token = typeof raw === "string" ? raw.trim() || undefined : undefined;
+        this.localAuthToken = token;
+        if (token && !this.bearerToken && isLoopbackGatewayUrl(this.baseUrl)) {
+          this.bearerToken = token;
+        }
+        return token;
+      })
+      .catch(() => this.localAuthToken)
+      .finally(() => {
+        this.localAuthHydrationPromise = null;
+      });
+    return this.localAuthHydrationPromise;
+  }
+
+  /**
    * Set the active gateway target node (URL and optional Bearer token).
    */
   setTargetNode(baseUrl: string, bearerToken?: string): void {
     this.baseUrl = baseUrl.replace(/\/$/, "");
-    this.bearerToken = bearerToken?.trim() || undefined;
+    const explicit = bearerToken?.trim() || undefined;
+    this.bearerToken =
+      explicit ?? (isLoopbackGatewayUrl(this.baseUrl) ? this.localAuthToken : undefined);
   }
 
   /**
@@ -396,7 +447,7 @@ export class CoreBlowGatewayClient {
     try {
       const res = await fetch(`${this.baseUrl}/api/cory/layers`, {
         method: "GET",
-        headers: { Accept: "application/json" },
+        headers: this.authHeaders({ Accept: "application/json" }),
         signal: AbortSignal.timeout(3000),
       });
       if (!res.ok) return [];
@@ -449,7 +500,7 @@ export class CoreBlowGatewayClient {
     try {
       const res = await fetch(`${this.baseUrl}/api/cory/search?q=${encodeURIComponent(query)}`, {
         method: "GET",
-        headers: { Accept: "application/json" },
+        headers: this.authHeaders({ Accept: "application/json" }),
         signal: AbortSignal.timeout(3000),
       });
       if (!res.ok) return [];
@@ -487,7 +538,7 @@ export class CoreBlowGatewayClient {
     try {
       const res = await fetch(`${this.baseUrl}/api/cory/profile`, {
         method: "GET",
-        headers: { Accept: "application/json" },
+        headers: this.authHeaders({ Accept: "application/json" }),
         signal: AbortSignal.timeout(3000),
       });
       if (!res.ok) return null;
@@ -509,7 +560,7 @@ export class CoreBlowGatewayClient {
     try {
       const res = await fetch(`${this.baseUrl}/api/cory/remember`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: this.authHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ content, layer, tags, workspaceId }),
         signal: AbortSignal.timeout(4000),
       });
@@ -526,6 +577,7 @@ export class CoreBlowGatewayClient {
     try {
       const res = await fetch(`${this.baseUrl}/api/cory/items/${encodeURIComponent(id)}`, {
         method: "DELETE",
+        headers: this.authHeaders(),
         signal: AbortSignal.timeout(4000),
       });
       return res.ok;
@@ -541,7 +593,7 @@ export class CoreBlowGatewayClient {
     try {
       const res = await fetch(`${this.baseUrl}/api/cory/proposals/${encodeURIComponent(id)}/resolve`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: this.authHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ decision }),
         signal: AbortSignal.timeout(4000),
       });
@@ -558,7 +610,7 @@ export class CoreBlowGatewayClient {
     try {
       const res = await fetch(`${this.baseUrl}/api/cory/wiki/compile`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: this.authHeaders({ "Content-Type": "application/json" }),
         signal: AbortSignal.timeout(5000),
       });
       if (!res.ok) return null;
@@ -575,7 +627,7 @@ export class CoreBlowGatewayClient {
     try {
       const res = await fetch(`${this.baseUrl}/api/cory/files`, {
         method: "GET",
-        headers: { Accept: "application/json" },
+        headers: this.authHeaders({ Accept: "application/json" }),
         signal: AbortSignal.timeout(4000),
       });
       if (!res.ok) return [];
@@ -596,7 +648,7 @@ export class CoreBlowGatewayClient {
     try {
       const res = await fetch(`${this.baseUrl}/api/cory/files/${encodeURIComponent(fileId)}`, {
         method: "PUT",
-        headers: { "Content-Type": "application/json" },
+        headers: this.authHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ content }),
         signal: AbortSignal.timeout(5000),
       });
@@ -616,7 +668,7 @@ export class CoreBlowGatewayClient {
     try {
       const res = await fetch(`${this.baseUrl}/api/cory/files/${encodeURIComponent(fileId)}/reset`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: this.authHeaders({ "Content-Type": "application/json" }),
         signal: AbortSignal.timeout(5000),
       });
       const data = await res.json();
@@ -634,7 +686,7 @@ export class CoreBlowGatewayClient {
     try {
       const res = await fetch(`${this.baseUrl}/api/corehub/storefront`, {
         method: "GET",
-        headers: { Accept: "application/json" },
+        headers: this.authHeaders({ Accept: "application/json" }),
         signal: AbortSignal.timeout(3000),
       });
       if (!res.ok) return [];
@@ -660,9 +712,71 @@ export class CoreBlowGatewayClient {
         author: String(card.author || card.publisher || "CoreBlow"),
         version: String(card.version || "2.1.2"),
         installed: Boolean(card.installed || card.enabled),
+        enabled: typeof card.enabled === "boolean" ? card.enabled : undefined,
+        origin: typeof card.origin === "string" ? card.origin : undefined,
+        channels: Array.isArray(card.channels) ? card.channels : undefined,
+        providers: Array.isArray(card.providers) ? card.providers : undefined,
+        requiresEnv: Array.isArray(card.requiresEnv) ? card.requiresEnv : undefined,
       }));
     } catch {
       return [];
+    }
+  }
+
+  /**
+   * List canonical Gateway plugins backed by ~/.coreblow/coreblow.json (GET /api/corehub/plugins)
+   */
+  async listGatewayPlugins(params?: { query?: string; kind?: string }): Promise<GatewayPluginItem[]> {
+    try {
+      const qs = new URLSearchParams();
+      if (params?.query?.trim()) qs.set("q", params.query.trim());
+      if (params?.kind && params.kind !== "all") qs.set("kind", params.kind);
+      const suffix = qs.toString() ? `?${qs.toString()}` : "";
+      const res = await fetch(`${this.baseUrl}/api/corehub/plugins${suffix}`, {
+        method: "GET",
+        headers: this.authHeaders({ Accept: "application/json" }),
+        signal: AbortSignal.timeout(4000),
+      });
+      if (!res.ok) return [];
+      const data = await res.json();
+      return Array.isArray(data?.plugins) ? data.plugins : [];
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * Enable or disable a canonical Gateway plugin in ~/.coreblow/coreblow.json (POST /api/corehub/plugins/:id/toggle)
+   */
+  async toggleGatewayPlugin(
+    id: string,
+    enabled: boolean,
+  ): Promise<{
+    ok: boolean;
+    pluginId?: string;
+    enabled?: boolean;
+    requiresEnv?: string[];
+    restartRequired?: boolean;
+    error?: string;
+  }> {
+    try {
+      const res = await fetch(`${this.baseUrl}/api/corehub/plugins/${encodeURIComponent(id)}/toggle`, {
+        method: "POST",
+        headers: this.authHeaders({ "Content-Type": "application/json", Accept: "application/json" }),
+        body: JSON.stringify({ enabled }),
+        signal: AbortSignal.timeout(5000),
+      });
+      const data = await res.json().catch(() => ({}));
+      return {
+        ok: res.ok && Boolean(data?.ok),
+        pluginId: data?.pluginId,
+        enabled: data?.enabled,
+        requiresEnv: Array.isArray(data?.requiresEnv) ? data.requiresEnv : undefined,
+        restartRequired: Boolean(data?.restartRequired),
+        error: data?.error,
+      };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
   }
 
@@ -674,7 +788,7 @@ export class CoreBlowGatewayClient {
     try {
       const res = await fetch(`${this.baseUrl}/api/corehub/skills/learned`, {
         method: "GET",
-        headers: { Accept: "application/json" },
+        headers: this.authHeaders({ Accept: "application/json" }),
         signal: AbortSignal.timeout(3000),
       });
       if (!res.ok) return [];
@@ -708,7 +822,7 @@ export class CoreBlowGatewayClient {
     try {
       const res = await fetch(`${this.baseUrl}/api/corehub/storefront/${encodeURIComponent(id)}/install`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: this.authHeaders({ "Content-Type": "application/json" }),
         signal: AbortSignal.timeout(5000),
       });
       return res.ok;
@@ -724,7 +838,7 @@ export class CoreBlowGatewayClient {
     try {
       const res = await fetch(`${this.baseUrl}/api/corehub/storefront/${encodeURIComponent(id)}/uninstall`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: this.authHeaders({ "Content-Type": "application/json" }),
         signal: AbortSignal.timeout(5000),
       });
       return res.ok;
@@ -740,7 +854,7 @@ export class CoreBlowGatewayClient {
     try {
       const res = await fetch(`${this.baseUrl}/api/corehub/skills/${encodeURIComponent(id)}/toggle`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: this.authHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ enabled }),
         signal: AbortSignal.timeout(4000),
       });
@@ -765,7 +879,7 @@ export class CoreBlowGatewayClient {
     try {
       const res = await fetch(`${this.baseUrl}/api/corehub/skills/${encodeURIComponent(id)}/patch`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: this.authHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify(updates),
         signal: AbortSignal.timeout(4000),
       });
@@ -782,7 +896,7 @@ export class CoreBlowGatewayClient {
     try {
       const res = await fetch(`${this.baseUrl}/api/corehub/providers/pools`, {
         method: "GET",
-        headers: { Accept: "application/json" },
+        headers: this.authHeaders({ Accept: "application/json" }),
         signal: AbortSignal.timeout(3000),
       });
       if (!res.ok) return null;
@@ -804,7 +918,7 @@ export class CoreBlowGatewayClient {
     try {
       const res = await fetch(`${this.baseUrl}/api/corehub/providers/pools/keys`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: this.authHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify(params),
         signal: AbortSignal.timeout(4000),
       });
@@ -821,6 +935,7 @@ export class CoreBlowGatewayClient {
     try {
       const res = await fetch(`${this.baseUrl}/api/corehub/providers/pools/keys/${encodeURIComponent(keyId)}`, {
         method: "DELETE",
+        headers: this.authHeaders(),
         signal: AbortSignal.timeout(4000),
       });
       return res.ok;
@@ -836,7 +951,7 @@ export class CoreBlowGatewayClient {
     try {
       const res = await fetch(`${this.baseUrl}/api/corehub/providers/fallback-chain`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: this.authHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ chain }),
         signal: AbortSignal.timeout(4000),
       });
@@ -854,7 +969,7 @@ export class CoreBlowGatewayClient {
       const q = query ? `?query=${encodeURIComponent(query)}&limit=${limit ?? 30}` : `?limit=${limit ?? 30}`;
       const res = await fetch(`${this.baseUrl}/api/corehub/sessions${q}`, {
         method: "GET",
-        headers: { Accept: "application/json" },
+        headers: this.authHeaders({ Accept: "application/json" }),
         signal: AbortSignal.timeout(3000),
       });
       if (!res.ok) return [];
@@ -906,7 +1021,7 @@ export class CoreBlowGatewayClient {
     try {
       const res = await fetch(`${this.baseUrl}/api/corehub/sessions/${encodeURIComponent(id)}`, {
         method: "GET",
-        headers: { Accept: "application/json" },
+        headers: this.authHeaders({ Accept: "application/json" }),
         signal: AbortSignal.timeout(3000),
       });
       if (!res.ok) return null;
@@ -941,7 +1056,7 @@ export class CoreBlowGatewayClient {
     try {
       const res = await fetch(`${this.baseUrl}/api/corehub/sessions`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: this.authHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({
           id: thread.id,
           title: thread.title,
@@ -979,6 +1094,7 @@ export class CoreBlowGatewayClient {
     try {
       const res = await fetch(`${this.baseUrl}/api/corehub/sessions/${encodeURIComponent(id)}`, {
         method: "DELETE",
+        headers: this.authHeaders(),
         signal: AbortSignal.timeout(3000),
       });
       return res.ok;
@@ -993,6 +1109,7 @@ export class CoreBlowGatewayClient {
   async listWarRooms(): Promise<Array<{ roomId: string; title: string; purpose: string }>> {
     try {
       const res = await fetch(`${this.baseUrl}/api/corehub/warroom/rooms`, {
+        headers: this.authHeaders({ Accept: "application/json" }),
         signal: AbortSignal.timeout(3000),
       });
       if (!res.ok) return [];
@@ -1009,6 +1126,7 @@ export class CoreBlowGatewayClient {
   async getWarRoomState(roomId: string = "coreblow-squad"): Promise<WarRoomState | null> {
     try {
       const res = await fetch(`${this.baseUrl}/api/corehub/warroom/${encodeURIComponent(roomId)}/messages`, {
+        headers: this.authHeaders({ Accept: "application/json" }),
         signal: AbortSignal.timeout(4000),
       });
       if (!res.ok) return null;
@@ -1040,7 +1158,7 @@ export class CoreBlowGatewayClient {
     try {
       const res = await fetch(`${this.baseUrl}/api/corehub/warroom/${encodeURIComponent(roomId)}/messages`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: this.authHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ content, cwd }),
       });
       if (!res.ok) return null;
@@ -1063,7 +1181,7 @@ export class CoreBlowGatewayClient {
         `${this.baseUrl}/api/corehub/warroom/${encodeURIComponent(roomId)}/approvals/${encodeURIComponent(approvalId)}`,
         {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: this.authHeaders({ "Content-Type": "application/json" }),
           body: JSON.stringify({ decision }),
           signal: AbortSignal.timeout(4000),
         },

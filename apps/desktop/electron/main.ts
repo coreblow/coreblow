@@ -85,6 +85,35 @@ const GATEWAY_BASE_URL = GATEWAY_TARGET.baseUrl;
 const GATEWAY_HEALTH_URL = GATEWAY_TARGET.healthUrl;
 
 /**
+ * Resolve the local Gateway shared auth token from environment or ~/.coreblow/coreblow.json
+ * so the Desktop renderer can authenticate to 127.0.0.1 without manual token entry.
+ */
+function resolveLocalGatewayAuthToken(): string | null {
+  const envToken = process.env.COREBLOW_GATEWAY_TOKEN?.trim();
+  if (envToken) {
+    return envToken;
+  }
+  const stateDir = process.env.COREBLOW_STATE_DIR?.trim() || path.join(os.homedir(), ".coreblow");
+  const configPath = process.env.COREBLOW_CONFIG_PATH?.trim() || path.join(stateDir, "coreblow.json");
+  try {
+    if (!fs.existsSync(configPath)) {
+      return null;
+    }
+    const raw = fs.readFileSync(configPath, "utf8");
+    const parsed = JSON.parse(raw) as {
+      gateway?: { auth?: { token?: unknown } };
+    };
+    const token = parsed?.gateway?.auth?.token;
+    if (typeof token === "string" && token.trim().length > 0) {
+      return token.trim();
+    }
+  } catch {
+    // Ignore unreadable or non-JSON config files
+  }
+  return null;
+}
+
+/**
  * Probe whether the CoreBlow Gateway is responding on the configured gateway URL.
  */
 function probeGatewayHealth(): Promise<boolean> {
@@ -389,6 +418,10 @@ ipcMain.handle("coreblow:gateway:health", async () => {
 
 ipcMain.handle("coreblow:gateway:getUrl", () => {
   return GATEWAY_BASE_URL;
+});
+
+ipcMain.handle("coreblow:gateway:getAuthToken", () => {
+  return resolveLocalGatewayAuthToken();
 });
 
 ipcMain.handle("coreblow:gateway:ensure", async () => {
