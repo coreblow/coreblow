@@ -492,4 +492,79 @@ describe("SettingsModal Component", () => {
       expect(result.error).toBeDefined();
     });
   });
+
+  describe("Prioritas 3A & 3B: Gateway Channels & Runtime Config Sync", () => {
+    it("loads channels from Gateway and syncs toggle via configureChannel", async () => {
+      const listChannelsSpy = vi.spyOn(gatewayClient, "listChannels").mockResolvedValue({
+        ok: true,
+        channels: [
+          {
+            platform: "telegram",
+            name: "Telegram",
+            desc: "Telegram bot",
+            tokenLabel: "Bot Token",
+            enabled: false,
+            token: "",
+            status: "unconfigured",
+          },
+        ],
+      });
+      const listPairingSpy = vi
+        .spyOn(gatewayClient, "listPairingState")
+        .mockResolvedValue({ ok: true, pending: [], approved: [] });
+      const configureSpy = vi
+        .spyOn(gatewayClient, "configureChannel")
+        .mockResolvedValue({ ok: true, channel: { platform: "telegram", enabled: true } });
+
+      await act(async () => {
+        root.render(<SettingsModal {...createProps({ initialSection: "channels" })} />);
+      });
+
+      expect(listChannelsSpy).toHaveBeenCalled();
+      expect(listPairingSpy).toHaveBeenCalled();
+      expect(container.textContent).toContain("MESSAGING CHANNELS (SYNCED WITH COREBLOW.JSON)");
+
+      const toggleBtn = container.querySelector<HTMLButtonElement>(
+        'button[aria-label="Toggle Telegram channel"]',
+      );
+      expect(toggleBtn).not.toBeNull();
+
+      await act(async () => {
+        toggleBtn?.click();
+      });
+
+      expect(configureSpy).toHaveBeenCalledWith("telegram", { enabled: true });
+    });
+
+    it("hydrates Gateway config baseHash and patches runtime memory backend", async () => {
+      const getCfgSpy = vi.spyOn(gatewayClient, "getGatewayConfig").mockResolvedValue({
+        ok: true,
+        hash: "hash-v1",
+        config: { memory: { backend: "builtin" } },
+      });
+      const patchCfgSpy = vi.spyOn(gatewayClient, "patchGatewayConfig").mockResolvedValue({
+        ok: true,
+        hash: "hash-v2",
+        config: { memory: { backend: "qmd" } },
+      });
+      vi.spyOn(gatewayClient, "getMemoryFiles").mockResolvedValue([]);
+
+      await act(async () => {
+        root.render(<SettingsModal {...createProps({ initialSection: "memory" })} />);
+      });
+
+      expect(getCfgSpy).toHaveBeenCalled();
+
+      const memorySelect = container.querySelector<HTMLSelectElement>("select");
+      expect(memorySelect).not.toBeNull();
+
+      await act(async () => {
+        if (memorySelect) {
+          setSelectValue(memorySelect, "qmd");
+        }
+      });
+
+      expect(patchCfgSpy).toHaveBeenCalledWith({ memory: { backend: "qmd" } }, "hash-v1");
+    });
+  });
 });

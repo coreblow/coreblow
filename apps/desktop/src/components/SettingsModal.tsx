@@ -462,34 +462,35 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [learnedSkills, setLearnedSkills] = useState<CoreHubSkill[]>([]);
   const [loadingSkills, setLoadingSkills] = useState(false);
 
-  // Channels state
-  const [channelsConfig, setChannelsConfig] = useState<
-    Record<string, { enabled: boolean; token?: string; webhook?: string }>
-  >(() => {
-    try {
-      const saved = localStorage.getItem("coreblow_channels_config");
-      return saved
-        ? JSON.parse(saved)
-        : {
-            Telegram: { enabled: false },
-            Discord: { enabled: false },
-            Slack: { enabled: false },
-            "WhatsApp (Web)": { enabled: false },
-            Signal: { enabled: false },
-            iMessage: { enabled: false },
-          };
-    } catch {
-      return {
-        Telegram: { enabled: false },
-        Discord: { enabled: false },
-        Slack: { enabled: false },
-        "WhatsApp (Web)": { enabled: false },
-        Signal: { enabled: false },
-        iMessage: { enabled: false },
-      };
-    }
-  });
+  // Canonical Gateway Channels state (synced with ~/.coreblow/coreblow.json via /api/corehub/channels)
+  const DEFAULT_CHANNELS_LIST = [
+    { platform: "telegram", name: "Telegram", desc: "Interact with CoreBlow via your private Telegram bot.", tokenLabel: "Bot Token", enabled: false, token: "", status: "unconfigured" },
+    { platform: "discord", name: "Discord", desc: "Two-way bot and slash commands inside your Discord servers.", tokenLabel: "Bot Token", enabled: false, token: "", status: "unconfigured" },
+    { platform: "slack", name: "Slack", desc: "Workspace bot with threads and channel mentions.", tokenLabel: "App Token / Signing Secret", enabled: false, token: "", status: "unconfigured" },
+    { platform: "whatsapp", name: "WhatsApp (Web)", desc: "Direct pairing via Web multi-device session.", tokenLabel: "Pairing Auth Key", enabled: false, token: "", status: "unconfigured" },
+    { platform: "signal", name: "Signal", desc: "End-to-end encrypted messaging via local Signal CLI daemon.", tokenLabel: "Account Number / ID", enabled: false, token: "", status: "unconfigured" },
+    { platform: "imessage", name: "iMessage", desc: "macOS local iMessage CLI bridge with auto-reply dispatch.", tokenLabel: "Service Target", enabled: false, token: "", status: "unconfigured" },
+  ];
+  const [channelsList, setChannelsList] = useState<
+    Array<{
+      platform: string;
+      name: string;
+      desc?: string;
+      tokenLabel?: string;
+      enabled: boolean;
+      token?: string;
+      status?: string;
+    }>
+  >(DEFAULT_CHANNELS_LIST);
+  const [channelTokenDrafts, setChannelTokenDrafts] = useState<Record<string, string>>({});
+  const [channelSavingId, setChannelSavingId] = useState<string | null>(null);
+  const [channelSyncStatus, setChannelSyncStatus] = useState<string | null>(null);
   const [expandedChannel, setExpandedChannel] = useState<string | null>(null);
+
+  // Canonical Gateway Config state (baseHash + redaction-safe sync with ~/.coreblow/coreblow.json)
+  const [gatewayConfigHash, setGatewayConfigHash] = useState<string | undefined>(undefined);
+  const [gatewayConfig, setGatewayConfig] = useState<Record<string, any> | null>(null);
+  const [runtimeSyncStatus, setRuntimeSyncStatus] = useState<string | null>(null);
 
   // Credential Pool & Fallback state
   const [poolData, setPoolData] = useState<CredentialPoolPayload | null>(null);
@@ -742,9 +743,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           })
           .finally(() => setLoadingSkills(false));
       }
-      if (activeSection === "channels") fetchPairingData();
-      if (activeSection.startsWith("models")) fetchPools();
-      if (activeSection === "memory") fetchMemoryFiles();
+      if (activeSection === "channels") {
+        fetchChannelsData();
+        fetchPairingData();
+      }
+      if (activeSection.startsWith("models")) {
+        fetchPools();
+        fetchGatewayConfig();
+      }
+      if (activeSection === "memory") {
+        fetchMemoryFiles();
+        fetchGatewayConfig();
+      }
+      if (activeSection === "permissions" || activeSection === "workspace") {
+        fetchGatewayConfig();
+      }
     }
   }, [open, activeSection]);
 
@@ -816,38 +829,96 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     e.target.value = "";
   };
 
+  const fetchChannelsData = async () => {
+    const res = await gatewayClient.listChannels();
+    if (res.ok && Array.isArray(res.channels) && res.channels.length > 0) {
+      setChannelsList(res.channels);
+    }
+  };
+
+  const fetchGatewayConfig = async () => {
+    const res = await gatewayClient.getGatewayConfig();
+    if (res.ok && res.config) {
+      setGatewayConfigHash(res.hash);
+      setGatewayConfig(res.config);
+    }
+  };
+
+  const syncRuntimeConfigPatch = async (patch: Record<string, unknown>, label?: string) => {
+    setRuntimeSyncStatus(label ? `Syncing ${label} to coreblow.json...` : "Syncing to coreblow.json...");
+    let res = await gatewayClient.patchGatewayConfig(patch, gatewayConfigHash);
+    if (res.conflict && res.hash) {
+      setGatewayConfigHash(res.hash);
+      res = await gatewayClient.patchGatewayConfig(patch, res.hash);
+    }
+    if (res.ok) {
+      if (res.hash) setGatewayConfigHash(res.hash);
+      if (res.config) setGatewayConfig(res.config);
+      setRuntimeSyncStatus(label ? `Synced ${label} to coreblow.json` : "Synced to coreblow.json");
+      setTimeout(() => setRuntimeSyncStatus(null), 3000);
+    } else {
+      setRuntimeSyncStatus(res.error ? `Sync skipped: ${res.error}` : null);
+    }
+  };
+
   const handleReloadConfig = async () => {
-    await Promise.all([fetchPools(), fetchNodes(), fetchMcpData(), fetchPairingData()]);
+    await Promise.all([
+      fetchPools(),
+      fetchNodes(),
+      fetchMcpData(),
+      fetchPairingData(),
+      fetchChannelsData(),
+      fetchGatewayConfig(),
+    ]);
     showUtilityMessage("Config reloaded!");
   };
 
-  const handleToggleChannel = (name: string) => {
-    setChannelsConfig((prev) => {
-      const current = prev[name] || { enabled: false };
-      const updated = {
-        ...prev,
-        [name]: { ...current, enabled: !current.enabled },
-      };
-      try {
-        localStorage.setItem("coreblow_channels_config", JSON.stringify(updated));
-      } catch {}
-      return updated;
-    });
+  const handleToggleChannel = async (platform: string, nextEnabled: boolean) => {
+    setChannelSavingId(platform);
+    setChannelSyncStatus(null);
+    setChannelsList((prev) =>
+      prev.map((ch) => (ch.platform === platform ? { ...ch, enabled: nextEnabled } : ch)),
+    );
+    try {
+      const res = await gatewayClient.configureChannel(platform, { enabled: nextEnabled });
+      if (res.ok) {
+        setChannelSyncStatus(
+          `${platform} ${nextEnabled ? "enabled" : "disabled"} in coreblow.json.`,
+        );
+        await fetchChannelsData();
+      } else if (res.error) {
+        setChannelSyncStatus(`Failed: ${res.error}`);
+        await fetchChannelsData();
+      }
+    } finally {
+      setChannelSavingId(null);
+    }
   };
 
-  const handleSaveChannel = (name: string, data: { token?: string; webhook?: string }) => {
-    setChannelsConfig((prev) => {
-      const current = prev[name] || { enabled: false };
-      const updated = {
-        ...prev,
-        [name]: { ...current, ...data, enabled: true },
-      };
-      try {
-        localStorage.setItem("coreblow_channels_config", JSON.stringify(updated));
-      } catch {}
-      return updated;
-    });
-    setExpandedChannel(null);
+  const handleSaveChannel = async (platform: string) => {
+    const token = (channelTokenDrafts[platform] ?? "").trim();
+    setChannelSavingId(platform);
+    setChannelSyncStatus(null);
+    try {
+      const res = await gatewayClient.configureChannel(platform, {
+        ...(token ? { token } : {}),
+        enabled: true,
+      });
+      if (res.ok) {
+        setChannelTokenDrafts((prev) => {
+          const next = { ...prev };
+          delete next[platform];
+          return next;
+        });
+        setChannelSyncStatus(`${platform} credentials saved to coreblow.json.`);
+        setExpandedChannel(null);
+        await fetchChannelsData();
+      } else if (res.error) {
+        setChannelSyncStatus(`Failed to save ${platform}: ${res.error}`);
+      }
+    } finally {
+      setChannelSavingId(null);
+    }
   };
 
   const handleAddPoolKey = async (e: React.FormEvent) => {
@@ -1967,9 +2038,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     >
                       <select
                         value={preferences.defaultReasoningEffort || "Medium"}
-                        onChange={(e) =>
-                          onUpdatePreferences({ defaultReasoningEffort: e.target.value as any })
-                        }
+                        onChange={(e) => {
+                          const value = e.target.value as any;
+                          onUpdatePreferences({ defaultReasoningEffort: value });
+                          const thinkingMap: Record<string, string> = {
+                            Low: "low",
+                            Medium: "medium",
+                            High: "high",
+                            Max: "high",
+                          };
+                          void syncRuntimeConfigPatch(
+                            { agents: { defaults: { thinkingDefault: thinkingMap[value] ?? "medium" } } },
+                            "reasoning effort",
+                          );
+                        }}
                         style={{
                           padding: "5px 10px",
                           borderRadius: "6px",
@@ -2461,7 +2543,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 >
                   <select
                     value={preferences.memoryBackend || "builtin"}
-                    onChange={(e) => onUpdatePreferences({ memoryBackend: e.target.value as any })}
+                    onChange={(e) => {
+                      const backend = e.target.value as any;
+                      onUpdatePreferences({ memoryBackend: backend });
+                      void syncRuntimeConfigPatch({ memory: { backend } }, "memory backend");
+                    }}
                     style={{
                       padding: "5px 10px",
                       borderRadius: "6px",
@@ -3010,7 +3096,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 >
                   <ToggleSwitch
                     checked={preferences.secretRedactionEnabled ?? true}
-                    onChange={(checked) => onUpdatePreferences({ secretRedactionEnabled: checked })}
+                    onChange={(checked) => {
+                      onUpdatePreferences({ secretRedactionEnabled: checked });
+                      void syncRuntimeConfigPatch(
+                        { logging: { redactSensitive: checked ? "tools" : "off" } },
+                        "secret redaction",
+                      );
+                    }}
                     ariaLabel="Toggle secret redaction"
                   />
                 </SettingRow>
@@ -3088,11 +3180,37 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {/* 6. CHANNELS CATEGORY */}
           {activeSection === "channels" && (
             <div>
-              <SettingGroup title="MESSAGING CHANNELS">
+              <SettingGroup title="MESSAGING CHANNELS (SYNCED WITH COREBLOW.JSON)">
+                {channelSyncStatus && (
+                  <div
+                    style={{
+                      fontSize: "11px",
+                      color: channelSyncStatus.startsWith("Failed")
+                        ? "#EF4444"
+                        : "var(--accent-teal)",
+                      marginBottom: "8px",
+                    }}
+                  >
+                    {channelSyncStatus}
+                  </div>
+                )}
                 <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
-                  {Object.entries(channelsConfig).map(([name, conf]) => (
+                  {channelsList.map((ch) => {
+                    const isSaving = channelSavingId === ch.platform;
+                    const draftToken = channelTokenDrafts[ch.platform] ?? "";
+                    const statusLabel =
+                      ch.status === "active"
+                        ? "Connected / Active"
+                        : ch.status === "standby"
+                          ? "Enabled (Token needed)"
+                          : ch.status === "configured"
+                            ? "Configured (Disabled)"
+                            : ch.enabled
+                              ? "Connected / Active"
+                              : "Disconnected";
+                    return (
                     <div
-                      key={name}
+                      key={ch.platform}
                       style={{
                         padding: "12px 14px",
                         background: "var(--bg-input)",
@@ -3115,22 +3233,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               color: "var(--ink-primary)",
                             }}
                           >
-                            {name}
+                            {ch.name}
                           </div>
                           <div
                             style={{
                               fontSize: "11px",
-                              color: conf.enabled ? "var(--accent-teal)" : "var(--ink-muted)",
+                              color: ch.enabled ? "var(--accent-teal)" : "var(--ink-muted)",
                             }}
                           >
-                            {conf.enabled ? "Connected / Active" : "Disconnected"}
+                            {statusLabel}
+                            {ch.token ? ` · ${ch.token}` : ""}
                           </div>
                         </div>
                         <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                           <button
                             type="button"
                             onClick={() =>
-                              setExpandedChannel(expandedChannel === name ? null : name)
+                              setExpandedChannel(expandedChannel === ch.platform ? null : ch.platform)
                             }
                             style={{
                               padding: "4px 8px",
@@ -3145,14 +3264,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             Configure
                           </button>
                           <ToggleSwitch
-                            checked={conf.enabled}
-                            onChange={() => handleToggleChannel(name)}
-                            ariaLabel={`Toggle ${name} channel`}
+                            checked={ch.enabled}
+                            onChange={(checked) => void handleToggleChannel(ch.platform, checked)}
+                            ariaLabel={`Toggle ${ch.name} channel`}
                           />
                         </div>
                       </div>
 
-                      {expandedChannel === name && (
+                      {expandedChannel === ch.platform && (
                         <div
                           style={{
                             marginTop: "12px",
@@ -3165,9 +3284,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         >
                           <input
                             type="password"
-                            placeholder="Channel Access Token..."
-                            defaultValue={conf.token || ""}
-                            id={`token-${name}`}
+                            placeholder={
+                              ch.token
+                                ? `Saved (${ch.token}) — enter new ${ch.tokenLabel || "token"} to replace`
+                                : `${ch.tokenLabel || "Channel Access Token"}...`
+                            }
+                            value={draftToken}
+                            onChange={(e) =>
+                              setChannelTokenDrafts((prev) => ({
+                                ...prev,
+                                [ch.platform]: e.target.value,
+                              }))
+                            }
                             style={{
                               padding: "5px 10px",
                               borderRadius: "6px",
@@ -3180,12 +3308,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           <div style={{ display: "flex", gap: "8px" }}>
                             <button
                               type="button"
-                              onClick={() => {
-                                const input = document.getElementById(
-                                  `token-${name}`,
-                                ) as HTMLInputElement;
-                                handleSaveChannel(name, { token: input?.value });
-                              }}
+                              disabled={isSaving}
+                              onClick={() => void handleSaveChannel(ch.platform)}
                               style={{
                                 padding: "5px 12px",
                                 borderRadius: "6px",
@@ -3194,19 +3318,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                 color: "#000000",
                                 fontSize: "11px",
                                 fontWeight: 600,
-                                cursor: "pointer",
+                                cursor: isSaving ? "wait" : "pointer",
                               }}
                             >
-                              Save Token
+                              {isSaving ? "Saving..." : "Save Token"}
                             </button>
                             <button
                               type="button"
-                              onClick={() => {
-                                const input = document.getElementById(
-                                  `token-${name}`,
-                                ) as HTMLInputElement;
-                                handleTestChannel(name.toLowerCase(), input?.value);
-                              }}
+                              onClick={() =>
+                                void handleTestChannel(ch.platform, draftToken || undefined)
+                              }
                               style={{
                                 padding: "5px 12px",
                                 borderRadius: "6px",
@@ -3220,25 +3341,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               Test Connection
                             </button>
                           </div>
-                          {channelTestStatus[name.toLowerCase()] && (
+                          {channelTestStatus[ch.platform] && (
                             <div
                               style={{
                                 fontSize: "11px",
-                                color: channelTestStatus[name.toLowerCase()].error
+                                color: channelTestStatus[ch.platform].error
                                   ? "#EF4444"
                                   : "var(--accent-teal)",
                               }}
                             >
-                              {channelTestStatus[name.toLowerCase()].testing
+                              {channelTestStatus[ch.platform].testing
                                 ? "Testing..."
-                                : channelTestStatus[name.toLowerCase()].message ||
-                                  channelTestStatus[name.toLowerCase()].error}
+                                : channelTestStatus[ch.platform].message ||
+                                  channelTestStatus[ch.platform].error}
                             </div>
                           )}
                         </div>
                       )}
                     </div>
-                  ))}
+                  );})}
                 </div>
               </SettingGroup>
 

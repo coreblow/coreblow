@@ -1620,6 +1620,69 @@ export class CoreBlowGatewayClient {
   }
 
   /**
+   * Read redacted canonical Gateway config + baseHash via GET /api/corehub/config
+   */
+  async getGatewayConfig(): Promise<{
+    ok: boolean;
+    hash?: string;
+    config?: Record<string, any>;
+    error?: string;
+  }> {
+    try {
+      const res = await fetch(`${this.baseUrl}/api/corehub/config`, {
+        method: "GET",
+        headers: this.authHeaders({ Accept: "application/json" }),
+        signal: AbortSignal.timeout(5000),
+      });
+      const data = await res.json().catch(() => ({}));
+      return {
+        ok: res.ok && Boolean(data?.ok),
+        hash: typeof data?.hash === "string" ? data.hash : undefined,
+        config: data?.config && typeof data.config === "object" ? data.config : undefined,
+        error: data?.error,
+      };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  /**
+   * Patch canonical Gateway config (~/.coreblow/coreblow.json) with optional baseHash via PATCH /api/corehub/config
+   */
+  async patchGatewayConfig(
+    patch: Record<string, unknown>,
+    baseHash?: string,
+  ): Promise<{
+    ok: boolean;
+    conflict?: boolean;
+    hash?: string;
+    config?: Record<string, any>;
+    error?: string;
+  }> {
+    try {
+      const res = await fetch(`${this.baseUrl}/api/corehub/config`, {
+        method: "PATCH",
+        headers: this.authHeaders({
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        }),
+        body: JSON.stringify({ patch, ...(baseHash ? { baseHash } : {}) }),
+        signal: AbortSignal.timeout(6000),
+      });
+      const data = await res.json().catch(() => ({}));
+      return {
+        ok: res.ok && Boolean(data?.ok),
+        conflict: res.status === 409 || Boolean(data?.conflict),
+        hash: typeof data?.hash === "string" ? data.hash : undefined,
+        config: data?.config && typeof data.config === "object" ? data.config : undefined,
+        error: data?.error,
+      };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  /**
    * Audit a skill statically using AST & regex security guard via POST /api/corehub/skills/audit
    */
   async auditSkill(content: string, sourceName?: string): Promise<{ ok: boolean; audit?: any; error?: string }> {
