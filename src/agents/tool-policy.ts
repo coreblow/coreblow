@@ -33,6 +33,7 @@ const OWNER_ONLY_TOOL_NAME_FALLBACKS = new Set<string>([
   "cron",
   "gateway",
   "nodes",
+  "plugins",
 ]);
 
 export function isOwnerOnlyToolName(name: string) {

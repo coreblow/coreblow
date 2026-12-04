@@ -11,7 +11,14 @@ import {
   type GatewayMethodScope,
 } from "./descriptor.js";
 
-const CONTROL_PLANE_WRITE_METHODS = new Set(["config.apply", "config.patch", "update.run"]);
+const CONTROL_PLANE_WRITE_METHODS = new Set([
+  "config.apply",
+  "config.patch",
+  "plugins.install",
+  "plugins.setEnabled",
+  "plugins.uninstall",
+  "update.run",
+]);
 
 export const STARTUP_UNAVAILABLE_GATEWAY_METHODS = [
   "models.list",
