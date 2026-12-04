@@ -103,7 +103,7 @@ coreblow mcp serve
 
 ## Architecture
 
-CoreBlow runs as a **12-service Hybrid OOP/DOP microkernel** inside a single local Gateway. Stateful services (registries, SQLite WAL, plugin sandboxes, War Room orchestration) stay isolated behind explicit OOP boundaries, while hot paths (prompt assembly, SSE streaming, model routing, skill distillation) run as pure data transforms.
+CoreBlow runs as a **12-service isolated microkernel** inside a single local Gateway. Stateful services (registries, SQLite WAL, plugin sandboxes, War Room orchestration) stay behind explicit service boundaries, while hot paths (prompt assembly, SSE streaming, model routing, skill distillation) run as deterministic data pipelines.
 
 ```mermaid
 flowchart TD
@@ -118,7 +118,7 @@ flowchart TD
         GW["WebSocket / HTTP Control Plane"]
     end
 
-    subgraph Microkernel["12-Service Hybrid Microkernel"]
+    subgraph Microkernel["12-Service Isolated Microkernel"]
         LOOP["Agent Turn Loop<br/>Cognitive Coordinator &amp; War Room"]
         COG["Cory Memory (SQLite WAL + FTS5)<br/>EvoLoop &amp; Knowledge Scribes"]
         ROUTE["8-Backend Adaptive Router<br/>(Daybreak Failover)"]
@@ -143,7 +143,7 @@ flowchart TD
 | :--- | :--- | :--- |
 | `src/gateway/` | Gateway server, WebSocket/HTTP control plane, and 12-service DI registry. | Kernel Host |
 | `src/memory/` | Cory 4-layer memory, SQLite WAL + FTS5/BM25 index, Knowledge Scribes, and compaction. | Cognitive |
-| `src/learning/` | EvoLoop skill synthesizer, DOP trajectory distiller, Wilson scoring, and skill locks. | Cognitive |
+| `src/learning/` | EvoLoop skill synthesizer, deterministic trajectory distiller, Wilson scoring, and skill locks. | Cognitive |
 | `src/providers/` | 8-backend adaptive router, Daybreak quota failover, credential pool, and SSE streaming. | Routing |
 | `src/agents/` | Single-brain Cognitive Coordinator, War Room Kanban DAG, and 5-gate PR workflow engine. | Orchestration |
 | `src/mcp/` | Live Model Context Protocol bridge exposing 75 native tools over stdio and JSON-RPC. | Protocol |
