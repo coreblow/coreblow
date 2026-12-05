@@ -49,6 +49,7 @@ describe("WelcomeHero component", () => {
     expect(plain).toContain("Available Skills");
     expect(plain).toContain("workspace: my-local");
     expect(plain).toContain("20 tools · 3 skills · /help for commands");
+    expect(plain).toContain("(and 6 more toolsets...)");
     expect(plain).toContain("───");
     expect(plain).not.toContain("╭");
   });

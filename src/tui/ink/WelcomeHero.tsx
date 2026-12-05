@@ -35,8 +35,12 @@ const COREBLOW_TOOLSETS: ReadonlyArray<{ group: string; tools: string }> = [
   { group: "memory", tools: "memory_search, memory_get" },
   { group: "web", tools: "web_search, web_fetch" },
 ];
-const COREBLOW_TOOL_COUNT = 20;
-const EXTRA_TOOLSETS_COUNT = 3;
+const TOTAL_DOMAIN_TOOLSETS = 12;
+const SHOWN_TOOL_COUNT = COREBLOW_TOOLSETS.reduce(
+  (total, entry) => total + entry.tools.split(",").filter((tool) => tool.trim().length > 0).length,
+  0,
+);
+const EXTRA_TOOLSETS_COUNT = TOTAL_DOMAIN_TOOLSETS - COREBLOW_TOOLSETS.length;
 
 export interface WelcomeHeroProps {
   model: string;
@@ -354,7 +358,7 @@ export const WelcomeHero: React.FC<WelcomeHeroProps> = ({
 
                 <Box marginTop={1}>
                   <Text dimColor>
-                    {COREBLOW_TOOL_COUNT} tools · {skills.length} skills ·{" "}
+                    {SHOWN_TOOL_COUNT} tools · {skills.length} skills ·{" "}
                   </Text>
                   <Text bold color={CORE_ORANGE}>
                     /
@@ -392,7 +396,7 @@ export const WelcomeHero: React.FC<WelcomeHeroProps> = ({
 
       <Box>
         <Text dimColor>
-          {displayCwd} · {COREBLOW_TOOL_COUNT} tools · {skills.length} skills
+          {displayCwd} · {SHOWN_TOOL_COUNT} tools · {skills.length} skills
         </Text>
       </Box>
 
