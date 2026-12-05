@@ -51,6 +51,14 @@ export function isHeartbeatContentEffectivelyEmpty(content: string | undefined |
     if (/^[-*+]\s*(\[[\sXx]?\]\s*)?$/.test(trimmed)) {
       continue;
     }
+    // Skip markdown fence markers that carry no actionable task semantics
+    if (/^```[A-Za-z0-9_-]*$/.test(trimmed)) {
+      continue;
+    }
+    // Skip literal HEARTBEAT_OK sentinel lines (e.g. if a prior turn wrote HEARTBEAT_OK into the file)
+    if (trimmed === HEARTBEAT_TOKEN || /^HEARTBEAT_OK[.!]*$/i.test(trimmed)) {
+      continue;
+    }
     // Found a non-empty, non-comment line - there's actionable content
     return false;
   }

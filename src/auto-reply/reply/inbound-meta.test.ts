@@ -123,6 +123,20 @@ describe("buildInboundUserContextPrefix", () => {
     expect(text).toBe("");
   });
 
+  it("omits Sender (untrusted metadata) for authenticated local TUI/Control UI direct chats", () => {
+    const text = buildInboundUserContextPrefix({
+      ChatType: "direct",
+      Provider: "webchat",
+      Surface: "webchat",
+      CommandAuthorized: true,
+      SenderId: "coreblow-tui",
+      SenderName: "coreblow-tui",
+      SenderUsername: "coreblow-tui",
+    } as TemplateContext);
+
+    expect(text).toBe("");
+  });
+
   it("includes message identifiers for direct external-channel chats", () => {
     const text = buildInboundUserContextPrefix({
       ChatType: "direct",
