@@ -4,6 +4,30 @@ import { t } from "../../i18n/index.ts";
 import type { CoreBlowApp } from "../app.ts";
 import { renderIcon } from "../icons.ts";
 
+type GatewayCronSchedule =
+  | string
+  | { kind: "at"; at?: string }
+  | { kind: "every"; everyMs?: number; anchorMs?: number }
+  | { kind: "cron"; expr?: string; tz?: string };
+
+type GatewayCronJob = {
+  id: string;
+  name?: string;
+  schedule?: GatewayCronSchedule;
+  enabled?: boolean;
+  lastRun?: number;
+  nextRun?: number;
+  runCount?: number;
+  status?: "idle" | "running" | "error";
+  state?: {
+    nextRunAtMs?: number;
+    runningAtMs?: number;
+    lastRunAtMs?: number;
+    lastRunStatus?: "ok" | "error" | "skipped";
+    lastStatus?: "ok" | "error" | "skipped";
+  };
+};
+
 type CronJob = {
    id: string;
    name: string;
@@ -14,6 +38,47 @@ type CronJob = {
    runCount: number;
    status: "idle" | "running" | "error";
 };
+
+export function formatCronSchedule(schedule?: GatewayCronSchedule): string {
+   if (!schedule) return "—";
+   if (typeof schedule === "string") return schedule;
+   if (schedule.kind === "cron") {
+      const expr = schedule.expr || "* * * * *";
+      return schedule.tz ? `${expr} (${schedule.tz})` : expr;
+   }
+   if (schedule.kind === "every") {
+      const ms = Number(schedule.everyMs ?? 0);
+      if (ms >= 3_600_000 && ms % 3_600_000 === 0) return `every ${ms / 3_600_000}h`;
+      if (ms >= 60_000 && ms % 60_000 === 0) return `every ${ms / 60_000}m`;
+      if (ms >= 1_000 && ms % 1_000 === 0) return `every ${ms / 1_000}s`;
+      return `every ${ms}ms`;
+   }
+   if (schedule.kind === "at") {
+      return schedule.at ? `at ${schedule.at}` : "one-shot";
+   }
+   return "—";
+}
+
+export function normalizeCronJob(raw: GatewayCronJob): CronJob {
+   const lastStatus = raw.state?.lastRunStatus ?? raw.state?.lastStatus;
+   const status: CronJob["status"] = raw.status
+      ? raw.status
+      : raw.state?.runningAtMs
+        ? "running"
+        : lastStatus === "error"
+          ? "error"
+          : "idle";
+   return {
+      id: String(raw.id ?? ""),
+      name: String(raw.name ?? raw.id ?? "unnamed"),
+      schedule: formatCronSchedule(raw.schedule),
+      enabled: raw.enabled !== false,
+      lastRun: typeof raw.lastRun === "number" ? raw.lastRun : raw.state?.lastRunAtMs,
+      nextRun: typeof raw.nextRun === "number" ? raw.nextRun : raw.state?.nextRunAtMs,
+      runCount: typeof raw.runCount === "number" ? raw.runCount : 0,
+      status,
+   };
+}
 
 @customElement("coreblow-cron-view")
 export class CronView extends LitElement {
@@ -33,8 +98,10 @@ export class CronView extends LitElement {
       if (!client?.connected) return;
       this.loading = true;
       try {
-         const res = await client.request<{ jobs: CronJob[] }>("cron.list", {}).catch(() => null);
-         this.jobs = res?.jobs ?? [];
+         const res = await client
+            .request<{ jobs?: GatewayCronJob[] }>("cron.list", { includeDisabled: true })
+            .catch(() => null);
+         this.jobs = Array.isArray(res?.jobs) ? res.jobs.map(normalizeCronJob) : [];
       } catch { this.jobs = []; }
       this.loading = false;
   }
@@ -42,14 +109,14 @@ export class CronView extends LitElement {
   private async toggleJob(id: string, enabled: boolean) {
       const client = this.app.gateway.getClient();
       if (!client?.connected) return;
-      await client.request("cron.patch", { id, enabled }).catch(() => {});
+      await client.request("cron.update", { id, patch: { enabled } }).catch(() => {});
       this.loadJobs();
   }
 
   private async triggerJob(id: string) {
       const client = this.app.gateway.getClient();
       if (!client?.connected) return;
-      await client.request("cron.trigger", { id }).catch(() => {});
+      await client.request("cron.run", { id, mode: "force" }).catch(() => {});
       this.app.addEventLog(`[CRON] Triggered job ${id}`);
       this.loadJobs();
   }

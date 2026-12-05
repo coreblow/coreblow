@@ -94,9 +94,17 @@ export class CommandPalette extends LitElement {
       } else if (item.action === "act:new-session") {
          const client = this.app.gateway.getClient();
          if (client?.connected) {
-            client.request("sessions.create", {}).then((res: any) => {
-               if (res?.id) { this.app.chat.sessionKey = res.id; this.app.setTab("chat" as any); }
-            }).catch(() => {});
+            client
+              .request<{ key?: string; sessionId?: string; id?: string }>("sessions.create", {})
+              .then((res) => {
+                const nextKey = res?.key ?? res?.id ?? res?.sessionId;
+                if (nextKey) {
+                  this.app.chat.sessionKey = nextKey;
+                  this.app.applySettings({ ...this.app.settings, sessionKey: nextKey });
+                  this.app.setTab("chat" as any);
+                }
+              })
+              .catch(() => {});
          }
       } else if (item.action.startsWith("rpc:")) {
          const method = item.action.replace("rpc:", "");

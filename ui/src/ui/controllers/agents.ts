@@ -9,8 +9,8 @@ export class AgentsController {
       const client = this.app.gateway.getClient();
       if (!client || !client.connected) return;
       try {
-         const res = await client.request<any>("agent.search", { query: "" });
-         this.agents = res?.agents || [];
+         const res = await client.request<any>("agents.list", {});
+         this.agents = Array.isArray(res) ? res : (res?.agents || []);
          this.app.requestUpdate();
       } catch (err: any) {
          console.warn("Failed to fetch agents", err.message);

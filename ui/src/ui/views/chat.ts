@@ -29,6 +29,20 @@ const ALLOWED_IMAGE_MIME_TYPES = new Set([
 ]);
 const MAX_IMAGE_ATTACHMENT_BYTES = 5 * 1024 * 1024;
 
+export type GatewayApprovalDecision = "allow-once" | "allow-always" | "deny";
+
+export function normalizeApprovalDecision(
+  decision: ApprovalDecision | "allow" | GatewayApprovalDecision,
+): GatewayApprovalDecision {
+  if (decision === "approve" || decision === "allow" || decision === "allow-once") {
+    return "allow-once";
+  }
+  if (decision === "allow-always") {
+    return "allow-always";
+  }
+  return "deny";
+}
+
 @customElement("coreblow-chat-view")
 export class ChatView extends LitElement {
   @property({ attribute: false }) app!: CoreBlowApp;
@@ -393,7 +407,10 @@ export class ChatView extends LitElement {
     this.app.approvalQueue = this.app.approvalQueue.filter((e) => e.id !== id);
     const client = this.app.gateway.getClient();
     if (client?.connected) {
-      client.request("tools.approve", { id, decision }).catch(() => {});
+      const normalizedDecision = normalizeApprovalDecision(decision);
+      client
+        .request("exec.approval.resolve", { id, decision: normalizedDecision })
+        .catch(() => {});
     }
   }
 

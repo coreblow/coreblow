@@ -120,7 +120,7 @@ export class DebugView extends LitElement {
   private renderQuickRpc() {
      const methods = [
         "health", "system-presence", "sessions.list", "models.list",
-        "config.get", "agents.list", "tools.list",
+        "config.get", "agents.list", "tools.catalog", "skills.status",
      ];
      return html`
         <div class="card">

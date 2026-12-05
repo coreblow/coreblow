@@ -9,7 +9,7 @@ export class SessionsController {
       const client = this.app.gateway.getClient();
       if (!client || !client.connected) return;
       try {
-         const res = await client.request<any>("session.list", { limit: 50 });
+         const res = await client.request<any>("sessions.list", { limit: 50 });
          this.sessions = res?.sessions || [];
          this.app.requestUpdate();
       } catch (err: any) {
