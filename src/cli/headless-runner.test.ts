@@ -221,5 +221,38 @@ describe("headless-runner", () => {
       expect(res.ok).toBe(true);
       expect(stdoutBuffer.trim()).toBe("Plain text response");
     });
+
+    it("does not block on non-TTY process.stdin when explicit prompt is provided", async () => {
+      const origIsTTY = Object.getOwnPropertyDescriptor(process.stdin, "isTTY");
+      Object.defineProperty(process.stdin, "isTTY", { value: false, configurable: true });
+      const stdinOnSpy = vi.spyOn(process.stdin, "on");
+
+      try {
+        const mockPayload = {
+          choices: [{ message: { role: "assistant", content: "4" } }],
+          usage: { prompt_tokens: 3, completion_tokens: 1 },
+        };
+        const mockFetch = vi.fn().mockResolvedValue({
+          ok: true,
+          text: async () => JSON.stringify(mockPayload),
+          json: async () => mockPayload,
+        });
+
+        const res = await runHeadlessExecution({
+          prompt: "2+2",
+          outputFormat: "text",
+          fetchFn: mockFetch as unknown as typeof fetch,
+        });
+
+        expect(res.ok).toBe(true);
+        expect(stdoutBuffer.trim()).toBe("4");
+        expect(stdinOnSpy).not.toHaveBeenCalledWith("data", expect.any(Function));
+      } finally {
+        stdinOnSpy.mockRestore();
+        if (origIsTTY) {
+          Object.defineProperty(process.stdin, "isTTY", origIsTTY);
+        }
+      }
+    });
   });
 });

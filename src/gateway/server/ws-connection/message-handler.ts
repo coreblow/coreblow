@@ -930,15 +930,24 @@ export function attachGatewayWsMessageHandler(params: GatewayWsMessageHandlerPar
                 ...(recoveryRequestId ? { requestId: recoveryRequestId } : {}),
                 reason,
               });
+              const pairingMessage =
+                reason === "scope-upgrade"
+                  ? "pairing required: device is asking for more scopes than currently approved"
+                  : reason === "role-upgrade"
+                    ? "pairing required: device is asking for a role that is not currently approved"
+                    : reason === "metadata-upgrade"
+                      ? "pairing required: device metadata changed since approval"
+                      : "pairing required: device is not approved yet";
               send({
                 type: "res",
                 id: frame.id,
                 ok: false,
-                error: errorShape(ErrorCodes.NOT_PAIRED, "pairing required", {
+                error: errorShape(ErrorCodes.NOT_PAIRED, pairingMessage, {
                   details: {
                     code: ConnectErrorDetailCodes.PAIRING_REQUIRED,
                     ...(recoveryRequestId ? { requestId: recoveryRequestId } : {}),
                     reason,
+                    hint: "Run `coreblow devices list` and `coreblow devices approve --latest` on the gateway host.",
                   },
                 }),
               });

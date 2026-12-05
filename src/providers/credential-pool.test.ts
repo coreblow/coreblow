@@ -140,4 +140,52 @@ describe("CredentialPoolManager (src/providers/credential-pool.ts)", () => {
       expect(masked.telemetry.lifetime.estimatedCostUsd).toBeCloseTo(0.06, 4);
     });
   });
+
+  describe("4. Fail-Closed Provider Isolation & HTTP 402 Billing Cooldown", () => {
+    it("never hijacks unconfigured or custom providers to unrelated pools like deepseek", () => {
+      const manager = new CredentialPoolManager(tempDir);
+      manager.addCredential({
+        providerId: "deepseek",
+        apiKey: "sk-deepseek-empty-balance-1234",
+        label: "DeepSeek Empty",
+      });
+
+      expect(manager.selectCredential("custom")).toBeNull();
+      expect(manager.selectCredential("openrouter")).toBeNull();
+      expect(manager.selectCredential("openrouter", { allowCrossProviderFallback: false })).toBeNull();
+    });
+
+    it("places credentials into exponential billing cooldown (10m..24h) on HTTP 402", () => {
+      const manager = new CredentialPoolManager(tempDir);
+      const cred = manager.addCredential({
+        providerId: "deepseek",
+        apiKey: "sk-deepseek-zero-balance-5678",
+        label: "DeepSeek Key",
+      });
+
+      const report1 = manager.reportCredentialOutcome(cred.id, {
+        ok: false,
+        statusCode: 402,
+        errorMessage: "Insufficient Balance",
+      });
+      expect(report1.placedInCooldown).toBe(true);
+      expect(report1.disabledReason).toBe("billing");
+      expect(report1.cooldownMs).toBe(10 * 60 * 1000);
+
+      // Credential must not be selected while billing-disabled
+      expect(manager.selectCredential("deepseek")).toBeNull();
+
+      // Second billing error doubles backoff to 20 minutes
+      const report2 = manager.reportCredentialOutcome(cred.id, {
+        ok: false,
+        statusCode: 402,
+        errorMessage: "Insufficient Balance",
+      });
+      expect(report2.cooldownMs).toBe(20 * 60 * 1000);
+
+      const masked = manager.getMaskedPools().pools.deepseek[0];
+      expect(masked.disabledReason).toBe("billing");
+      expect(masked.disabledUntilMs).toBeGreaterThan(Date.now());
+    });
+  });
 });
