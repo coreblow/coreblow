@@ -152,4 +152,43 @@ describe("tool-call-events", () => {
     });
     expect(startTimes.size).toBe(0);
   });
+
+  it("marks Approval required tool results as pending_approval instead of false success", () => {
+    const startTimes = new Map<string, number>();
+    let messages = upsertToolCallMessage<ToolMessageLike>(
+      [],
+      {
+        stream: "tool",
+        data: {
+          phase: "start",
+          name: "exec",
+          toolCallId: "call-approval",
+          args: { command: "coreblow --help" },
+        },
+      },
+      startTimes,
+      1_000,
+    );
+    messages = upsertToolCallMessage(
+      messages,
+      {
+        stream: "tool",
+        data: {
+          phase: "result",
+          name: "exec",
+          toolCallId: "call-approval",
+          isError: false,
+          result: "Approval required (id 014094c6, full 014094c6-f3bb-4412-91c3-66a1f3f206c6).",
+        },
+      },
+      startTimes,
+      1_300,
+    );
+
+    expect(messages[0]?.toolCall).toMatchObject({
+      name: "exec",
+      status: "pending_approval",
+      durationMs: 300,
+    });
+  });
 });

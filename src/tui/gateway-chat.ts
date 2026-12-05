@@ -358,6 +358,13 @@ export class GatewayChatClient {
       contract: import("./tui-backend.js").GoalContractSummary | null;
     }>("goals.cancel", opts);
   }
+
+  async resolveExecApproval(opts: {
+    id: string;
+    decision: "allow-once" | "allow-always" | "deny";
+  }) {
+    return await this.client.request("exec.approval.resolve", opts);
+  }
 }
 
 export async function resolveGatewayConnection(

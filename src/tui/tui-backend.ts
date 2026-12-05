@@ -161,6 +161,10 @@ export type TuiBackend = {
     sessionId: string;
     id?: string;
   }) => Promise<{ contract: GoalContractSummary | null }>;
+  resolveExecApproval?: (opts: {
+    id: string;
+    decision: "allow-once" | "allow-always" | "deny";
+  }) => Promise<unknown>;
 };
 
 export type GatewayProbeResult = {
