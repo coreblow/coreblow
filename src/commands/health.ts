@@ -648,6 +648,7 @@ export async function healthCommand(
         params: opts.verbose ? { probe: true } : undefined,
         timeoutMs: opts.timeoutMs,
         config: cfg,
+        requireLocalBackendSharedAuth: true,
       }),
   );
   // Gateway reachability defines success; channel issues are reported but not fatal here.

@@ -295,11 +295,48 @@ function suggestKnownNodeCommands(unknown: string, known: Set<string>): string[]
     .map((r) => r.cmd);
 }
 
+function resolveProviderToolPolicies(params: {
+  byProvider?: Record<string, { allow?: string[]; alsoAllow?: string[]; deny?: string[] }>;
+  modelId?: string;
+}): SandboxToolPolicy[] {
+  if (!params.byProvider || !params.modelId) {
+    return [];
+  }
+  const rawModel = params.modelId.trim().toLowerCase();
+  if (!rawModel) {
+    return [];
+  }
+  const slashIdx = rawModel.indexOf("/");
+  const providerPrefix = slashIdx > 0 ? rawModel.slice(0, slashIdx) : undefined;
+  const strippedModel = slashIdx > 0 ? rawModel.slice(slashIdx + 1) : undefined;
+  const candidates = new Set<string>([rawModel]);
+  if (providerPrefix) {
+    candidates.add(providerPrefix);
+  }
+  if (strippedModel) {
+    candidates.add(strippedModel);
+  }
+
+  const matched: SandboxToolPolicy[] = [];
+  for (const [key, policyCfg] of Object.entries(params.byProvider)) {
+    const normKey = key.trim().toLowerCase();
+    if (!normKey || !candidates.has(normKey)) {
+      continue;
+    }
+    const picked = pickSandboxToolPolicy(policyCfg);
+    if (picked) {
+      matched.push(picked);
+    }
+  }
+  return matched;
+}
+
 function resolveToolPolicies(params: {
   cfg: CoreBlowConfig;
   agentTools?: AgentToolsConfig;
   sandboxMode?: "off" | "non-main" | "all";
   agentId?: string | null;
+  modelId?: string;
 }): SandboxToolPolicy[] {
   const policies: SandboxToolPolicy[] = [];
   const profile = params.agentTools?.profile ?? params.cfg.tools?.profile;
@@ -317,6 +354,19 @@ function resolveToolPolicies(params: {
   if (agentPolicy) {
     policies.push(agentPolicy);
   }
+
+  policies.push(
+    ...resolveProviderToolPolicies({
+      byProvider: params.cfg.tools?.byProvider,
+      modelId: params.modelId,
+    }),
+  );
+  policies.push(
+    ...resolveProviderToolPolicies({
+      byProvider: params.agentTools?.byProvider,
+      modelId: params.modelId,
+    }),
+  );
 
   if (params.sandboxMode === "all") {
     const sandboxPolicy = resolveSandboxToolPolicyForAgent(params.cfg, params.agentId ?? undefined);
@@ -1234,6 +1284,7 @@ export function collectSmallModelRiskFindings(params: {
       agentTools,
       sandboxMode,
       agentId,
+      modelId: entry.id,
     });
     const exposed: string[] = [];
     if (isWebSearchEnabled(params.cfg, params.env)) {
@@ -1256,7 +1307,7 @@ export function collectSmallModelRiskFindings(params: {
     }
     const sandboxLabel = sandboxMode === "all" ? "sandbox=all" : `sandbox=${sandboxMode}`;
     const exposureLabel = exposed.length > 0 ? ` web=[${exposed.join(", ")}]` : " web=[off]";
-    const safe = sandboxMode === "all" && exposed.length === 0;
+    const safe = exposed.length === 0;
     if (!safe) {
       hasUnsafe = true;
     }
@@ -1284,7 +1335,7 @@ export function collectSmallModelRiskFindings(params: {
       `\n` +
       "Small models are not recommended for untrusted inputs.",
     remediation:
-      'If you must use small models, enable sandboxing for all sessions (agents.defaults.sandbox.mode="all") and disable web_search/web_fetch/browser (tools.deny=["group:web","browser"]).',
+      'If you must use small models, disable web_search/web_fetch/browser globally or per model with tools.byProvider["provider/model"].deny=["group:web","browser"]; use agents.defaults.sandbox.mode="all" for defense in depth.',
   });
 
   return findings;

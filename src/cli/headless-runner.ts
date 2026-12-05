@@ -1,15 +1,6 @@
 import process from "node:process";
 import { getFlagValue, hasFlag } from "./argv.js";
-import { loadConfig } from "../config/config.js";
-import { resolveAgentModelPrimaryValue } from "../config/model-input.js";
-import { runCoreBlowReActLoop } from "../agents/coreblow-react-engine.js";
-import { estimateCostUsd } from "../tui/ink/context-telemetry.js";
-import { splitModelRef } from "../tui/ink/model-picker-utils.js";
-import {
-  executeCommandOnBackend,
-  type ExecutionBackendConfig,
-  type ExecutionBackendType,
-} from "../execution/execution-backend.js";
+import type { ExecutionBackendType } from "../execution/execution-backend.js";
 
 const MAX_STDIN_BYTES = 10 * 1024 * 1024; // 10 MB
 
@@ -180,6 +171,21 @@ export async function runHeadlessExecution(
     };
   }
 
+  // Lazy-load heavy runtime, config, and telemetry modules only after prompt validation succeeds.
+  const [
+    { loadConfig },
+    { resolveAgentModelPrimaryValue },
+    { runCoreBlowReActLoop },
+    { estimateCostUsd },
+    { splitModelRef },
+  ] = await Promise.all([
+    import("../config/config.js"),
+    import("../config/model-input.js"),
+    import("../agents/coreblow-react-engine.js"),
+    import("../tui/ink/context-telemetry.js"),
+    import("../tui/ink/model-picker-utils.js"),
+  ]);
+
   const cfg = loadConfig();
   const selectedModel =
     options.model || resolveAgentModelPrimaryValue(cfg.agents?.defaults?.model) || "coreblow/native";
@@ -206,6 +212,7 @@ export async function runHeadlessExecution(
         args: string[],
         runOpts: { cwd?: string; env?: Record<string, string>; timeout?: number },
       ) => {
+        const { executeCommandOnBackend } = await import("../execution/execution-backend.js");
         const fullCmd = [command, ...args].join(" ");
         const res = await executeCommandOnBackend(
           fullCmd,

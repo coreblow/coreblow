@@ -61,6 +61,11 @@ type CallGatewayBaseOptions = {
   maxProtocol?: number;
   requiredMethods?: string[];
   /**
+   * When true on a loopback gateway connection with configured shared auth (token/password),
+   * uses the trusted local backend shared-secret lane instead of paired CLI device scopes.
+   */
+  requireLocalBackendSharedAuth?: boolean;
+  /**
    * Overrides the config path shown in connection error details.
    * Does not affect config loading; callers still control auth via opts.token/password/env/config.
    */
@@ -818,20 +823,36 @@ async function executeGatewayRequestWithScopes<T>(params: {
       }
     };
 
+    const isLoopbackUrl = (() => {
+      try {
+        const parsed = new URL(url);
+        const host = parsed.hostname.toLowerCase();
+        return host === "127.0.0.1" || host === "localhost" || host === "::1" || host === "[::1]";
+      } catch {
+        return false;
+      }
+    })();
+    const useLocalBackendSharedAuth =
+      opts.requireLocalBackendSharedAuth === true && isLoopbackUrl && Boolean(token || password);
+
     const client = gatewayCallDeps.createGatewayClient({
       url,
       token,
       password,
       tlsFingerprint,
       instanceId: opts.instanceId ?? randomUUID(),
-      clientName: opts.clientName ?? GATEWAY_CLIENT_NAMES.CLI,
+      clientName: useLocalBackendSharedAuth
+        ? GATEWAY_CLIENT_NAMES.GATEWAY_CLIENT
+        : (opts.clientName ?? GATEWAY_CLIENT_NAMES.CLI),
       clientDisplayName: opts.clientDisplayName,
       clientVersion: opts.clientVersion ?? VERSION,
       platform: opts.platform,
-      mode: opts.mode ?? GATEWAY_CLIENT_MODES.CLI,
+      mode: useLocalBackendSharedAuth
+        ? GATEWAY_CLIENT_MODES.BACKEND
+        : (opts.mode ?? GATEWAY_CLIENT_MODES.CLI),
       role: "operator",
       scopes,
-      deviceIdentity: resolveDeviceIdentityForGatewayCall(),
+      deviceIdentity: useLocalBackendSharedAuth ? null : resolveDeviceIdentityForGatewayCall(),
       minProtocol: opts.minProtocol ?? PROTOCOL_VERSION,
       maxProtocol: opts.maxProtocol ?? PROTOCOL_VERSION,
       onHelloOk: async (hello) => {

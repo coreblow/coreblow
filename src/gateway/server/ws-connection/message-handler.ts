@@ -579,12 +579,19 @@ export function attachGatewayWsMessageHandler(params: GatewayWsMessageHandlerPar
             resolvedAuth.mode === "none" &&
             connectParams.client.id === GATEWAY_CLIENT_NAMES.GATEWAY_CLIENT &&
             connectParams.client.mode === GATEWAY_CLIENT_MODES.BACKEND;
+          const isLocalBackendSharedAuthClient =
+            isLocalClient &&
+            role === "operator" &&
+            !device &&
+            sharedAuthOk &&
+            connectParams.client.id === GATEWAY_CLIENT_NAMES.GATEWAY_CLIENT &&
+            connectParams.client.mode === GATEWAY_CLIENT_MODES.BACKEND;
           const preserveInsecureLocalControlUiScopes =
             isControlUi &&
             controlUiAuthPolicy.allowInsecureAuthConfigured &&
             isLocalClient &&
             (authMethod === "token" || authMethod === "password");
-          if (isLocalBackendSelfPairingClient) {
+          if (isLocalBackendSelfPairingClient || isLocalBackendSharedAuthClient) {
             return true;
           }
           const decision = evaluateMissingDeviceIdentity({
