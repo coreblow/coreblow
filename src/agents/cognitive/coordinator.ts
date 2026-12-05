@@ -500,7 +500,10 @@ export class CognitiveCoordinator {
     // Spawn bounded background task
     this.enqueueTask(async () => {
       // 1. EvoLoop Trajectory Ingestion & Auto-Distill / Auto-Patch
-      if (microkernel.skillSynthesizer) {
+      const isInternalHeartbeatTurn =
+        /^read\s+heartbeat\.md\b/i.test(params.userGoal.trim()) ||
+        params.userGoal.includes("HEARTBEAT_OK");
+      if (microkernel.skillSynthesizer && !isInternalHeartbeatTurn) {
         try {
           const ingestResult = await microkernel.skillSynthesizer.ingestTrajectory(trajectory, {
             syncConstraints: true,
