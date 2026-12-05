@@ -577,6 +577,8 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
         case "/rewind":
           setModal("rewind");
           break;
+        case "/auth":
+        case "/keys":
         case "/pool":
           setModal("pool");
           break;
@@ -1786,7 +1788,13 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
 
       {modal === "pool" && (
         <Box marginY={1}>
-          <PoolModal onClose={() => setModal("none")} />
+          <PoolModal
+            onClose={() => setModal("none")}
+            onAddKey={() => {
+              setSetupInitialProvider(undefined);
+              setModal("setup");
+            }}
+          />
         </Box>
       )}
 

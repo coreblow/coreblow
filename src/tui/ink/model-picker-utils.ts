@@ -29,11 +29,9 @@ export function normalizeModelId(provider: string, modelId: string): string {
     return m;
   }
 
-  if (p === "custom") {
-    return `custom/${m}`;
-  }
-
-  if (p && !m.includes("/")) {
+  // Always preserve explicit provider prefix for multi-segment model ids
+  // (e.g. openrouter/nvidia/nemotron:free, custom-localhost-20128/ag/gemini-4).
+  if (p) {
     return `${p}/${m}`;
   }
 

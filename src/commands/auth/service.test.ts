@@ -28,8 +28,12 @@ function createTestRuntime() {
   const logs: string[] = [];
   const errors: string[] = [];
   const runtime: RuntimeEnv = {
-    log: (msg: string) => logs.push(msg),
-    error: (msg: string) => errors.push(msg),
+    log: (...args: unknown[]) => {
+      logs.push(args.map(String).join(" "));
+    },
+    error: (...args: unknown[]) => {
+      errors.push(args.map(String).join(" "));
+    },
     exit: ((code?: number) => {
       throw new Error(`exit(${code ?? 0})`);
     }) as RuntimeEnv["exit"],

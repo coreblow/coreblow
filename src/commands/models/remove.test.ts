@@ -9,8 +9,12 @@ import { listRemovableModelItems, modelsRemoveCommand } from "./remove.js";
 function createTestRuntime() {
   const logs: string[] = [];
   const runtime: RuntimeEnv = {
-    log: (msg: string) => logs.push(msg),
-    error: (msg: string) => logs.push(msg),
+    log: (...args: unknown[]) => {
+      logs.push(args.map(String).join(" "));
+    },
+    error: (...args: unknown[]) => {
+      logs.push(args.map(String).join(" "));
+    },
     exit: ((code?: number) => {
       throw new Error(`exit(${code ?? 0})`);
     }) as RuntimeEnv["exit"],
