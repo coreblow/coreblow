@@ -114,9 +114,12 @@ export class SessionsView extends LitElement {
   private async createNewSession() {
       const client = this.app.gateway.getClient();
       if (!client?.connected) return;
-      const res = await client.request<{ id: string }>("sessions.create", {}).catch(() => null);
-      if (res?.id) {
-         this.switchToSession(res.id);
+      const res = await client
+        .request<{ key?: string; sessionId?: string; id?: string }>("sessions.create", {})
+        .catch(() => null);
+      const nextKey = res?.key ?? res?.id ?? res?.sessionId;
+      if (nextKey) {
+         this.switchToSession(nextKey);
       }
       this.loadSessions();
   }

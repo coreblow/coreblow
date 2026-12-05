@@ -34,8 +34,16 @@ export class SkillsView extends LitElement {
       if (!client?.connected) return;
       this.loading = true;
       try {
-         const res = await client.request<{ skills: SkillEntry[] }>("skills.list", {}).catch(() => null);
-         this.skills = res?.skills ?? [];
+         const res = await client.request<{ skills?: Array<Record<string, unknown>> }>("skills.status", {}).catch(() => null);
+         this.skills = (res?.skills ?? []).map((s) => ({
+            key: String(s.skillKey ?? s.key ?? s.name ?? ""),
+            name: String(s.name ?? s.skillKey ?? s.key ?? "unnamed"),
+            description: typeof s.description === "string" ? s.description : undefined,
+            category: typeof s.category === "string" ? s.category : undefined,
+            enabled: typeof s.enabled === "boolean" ? s.enabled : s.disabled !== true,
+            eligible: s.eligible !== false,
+            source: typeof s.source === "string" ? s.source : undefined,
+         }));
       } catch { this.skills = []; }
       this.loading = false;
   }

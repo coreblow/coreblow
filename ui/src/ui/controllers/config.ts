@@ -9,7 +9,7 @@ export class ConfigController {
       const client = this.app.gateway.getClient();
       if (!client || !client.connected) return;
       try {
-         const res = await client.request<any>("sys.config", {});
+         const res = await client.request<any>("config.get", {});
          this.config = res?.config || {};
          this.app.requestUpdate();
       } catch (err: any) {

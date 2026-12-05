@@ -11,7 +11,22 @@ type AgentRow = {
    state: string;
    turnCount: number;
    totalTokens: number;
+   identity?: { name?: string };
 };
+
+export function buildAgentsCreatePayload(input: {
+   name?: string;
+   workspace?: string;
+}): { name: string; workspace: string } {
+   const name = input.name?.trim() || `Agent ${Date.now()}`;
+   const slug =
+      name
+         .toLowerCase()
+         .replace(/[^a-z0-9-]+/g, "-")
+         .replace(/^-+|-+$/g, "") || "agent";
+   const workspace = input.workspace?.trim() || `~/.coreblow/workspace-${slug}`;
+   return { name, workspace };
+}
 
 @customElement("coreblow-agents-view")
 export class AgentsView extends LitElement {
@@ -20,8 +35,10 @@ export class AgentsView extends LitElement {
   @state() loading = false;
   @state() tools: { name: string; description?: string; category?: string }[] = [];
   @state() showCreateForm = false;
+  @state() newName = "";
+  @state() newWorkspace = "";
   @state() newModel = "";
-  @state() newPrompt = "";
+  @state() createError: string | null = null;
 
   createRenderRoot() { return this; }
 
@@ -36,11 +53,36 @@ export class AgentsView extends LitElement {
       this.loading = true;
       try {
          const [agentsRes, toolsRes] = await Promise.all([
-            client.request<AgentRow[]>("agents.list", {}),
-            client.request<{ tools: { name: string; description?: string; category?: string }[] }>("tools.list", {}).catch(() => ({ tools: [] })),
+            client.request<{ agents?: Partial<AgentRow>[] } | Partial<AgentRow>[]>("agents.list", {}),
+            client.request<{
+               groups?: Array<{
+                  id?: string;
+                  label?: string;
+                  tools?: Array<{ id?: string; label?: string; name?: string; description?: string }>;
+               }>;
+               tools?: { name: string; description?: string; category?: string }[];
+            }>("tools.catalog", {}).catch(() => ({ groups: [], tools: [] })),
          ]);
-         this.agents = Array.isArray(agentsRes) ? agentsRes : [];
-         this.tools = toolsRes?.tools ?? [];
+         const rawAgents = Array.isArray(agentsRes) ? agentsRes : (agentsRes?.agents ?? []);
+         this.agents = rawAgents.map((a) => ({
+            id: String(a.id ?? ""),
+            name: String(a.name ?? a.identity?.name ?? a.id ?? "Agent"),
+            model: a.model ?? "",
+            state: a.state ?? "idle",
+            turnCount: Number.isFinite(Number(a.turnCount)) ? Number(a.turnCount) : 0,
+            totalTokens: Number.isFinite(Number(a.totalTokens)) ? Number(a.totalTokens) : 0,
+         }));
+         if (Array.isArray(toolsRes?.groups) && toolsRes.groups.length > 0) {
+            this.tools = toolsRes.groups.flatMap((group) =>
+               (group.tools ?? []).map((tool) => ({
+                  name: tool.id ?? tool.name ?? tool.label ?? "unknown",
+                  description: tool.description,
+                  category: group.label ?? group.id ?? "general",
+               })),
+            );
+         } else {
+            this.tools = toolsRes?.tools ?? [];
+         }
       } catch { this.agents = []; this.tools = []; }
       this.loading = false;
   }
@@ -48,15 +90,25 @@ export class AgentsView extends LitElement {
   private async createAgent() {
       const client = this.app.gateway.getClient();
       if (!client?.connected) return;
-      await client.request("agents.create", {
-         name: `Agent ${Date.now()}`,
-         model: this.newModel || undefined,
-         systemPrompt: this.newPrompt || undefined,
-      }).catch(() => {});
-      this.showCreateForm = false;
-      this.newModel = "";
-      this.newPrompt = "";
-      this.loadData();
+      this.createError = null;
+      try {
+         const payload = buildAgentsCreatePayload({
+            name: this.newName,
+            workspace: this.newWorkspace,
+         });
+         const created = await client.request<{ agentId?: string }>("agents.create", payload);
+         const model = this.newModel.trim();
+         if (model && created?.agentId) {
+            await client.request("agents.update", { agentId: created.agentId, model });
+         }
+         this.showCreateForm = false;
+         this.newName = "";
+         this.newWorkspace = "";
+         this.newModel = "";
+         await this.loadData();
+      } catch (err) {
+         this.createError = err instanceof Error ? err.message : String(err);
+      }
   }
 
   private async deleteAgent(id: string) {
@@ -75,7 +127,7 @@ export class AgentsView extends LitElement {
                   ${renderIcon("bot", "18px")}
                </div>
                <div style="flex: 1;">
-                  <div style="font-weight: 700; font-size: 14px;">${t("agents.agentLabel")}</div>
+                  <div style="font-weight: 700; font-size: 14px;">${a.name || t("agents.agentLabel")}</div>
                   <div style="font-size: 11px; font-family: var(--mono); color: var(--muted);">${a.id.length > 24 ? a.id.slice(0, 24) + "…" : a.id}</div>
                </div>
                <span style="width: 8px; height: 8px; border-radius: 50%; background: ${stateColor};"></span>
@@ -179,19 +231,27 @@ export class AgentsView extends LitElement {
                <div style="margin-top: 16px; padding: 16px; background: var(--bg-elevated); border-radius: var(--radius-sm); border: 1px solid var(--border);">
                   <div style="font-weight: 600; font-size: 13px; margin-bottom: 10px;">${t("agents.createAgent")}</div>
                   <div style="display: grid; gap: 8px;">
+                     <input aria-label="Agent name"
+                            style="background: var(--bg-surface, #1a1a2e); border: 1px solid var(--border); padding: 8px 10px; border-radius: var(--radius-sm); color: var(--foreground); font-size: 12px;"
+                            placeholder="Agent name (optional)"
+                            .value=${this.newName}
+                            @input=${(e: Event) => this.newName = (e.target as HTMLInputElement).value} />
+                     <input aria-label="Agent workspace path"
+                            style="background: var(--bg-surface, #1a1a2e); border: 1px solid var(--border); padding: 8px 10px; border-radius: var(--radius-sm); color: var(--foreground); font-family: var(--mono); font-size: 12px;"
+                            placeholder="Workspace path (optional, e.g. ~/.coreblow/workspace-agent)"
+                            .value=${this.newWorkspace}
+                            @input=${(e: Event) => this.newWorkspace = (e.target as HTMLInputElement).value} />
                      <input aria-label=${t("agents.modelPlaceholder")}
                             style="background: var(--bg-surface, #1a1a2e); border: 1px solid var(--border); padding: 8px 10px; border-radius: var(--radius-sm); color: var(--foreground); font-family: var(--mono); font-size: 12px;"
                             placeholder=${t("agents.modelPlaceholder")}
                             .value=${this.newModel}
                             @input=${(e: Event) => this.newModel = (e.target as HTMLInputElement).value} />
-                     <textarea aria-label=${t("agents.systemPromptPlaceholder")}
-                               style="background: var(--bg-surface, #1a1a2e); border: 1px solid var(--border); padding: 8px 10px; border-radius: var(--radius-sm); color: var(--foreground); font-size: 12px; resize: vertical; min-height: 60px;"
-                               placeholder=${t("agents.systemPromptPlaceholder")}
-                               .value=${this.newPrompt}
-                               @input=${(e: Event) => this.newPrompt = (e.target as HTMLTextAreaElement).value}></textarea>
+                     ${this.createError ? html`
+                        <div style="font-size: 12px; color: var(--destructive, #ef4444);">${this.createError}</div>
+                     ` : ""}
                      <div style="display: flex; gap: 8px; justify-content: flex-end;">
                         <button style="background: none; border: 1px solid var(--border); padding: 6px 14px; border-radius: var(--radius-sm); cursor: pointer; color: var(--muted); font-size: 12px;"
-                         @click=${() => this.showCreateForm = false}>${t("agents.cancel")}</button>
+                         @click=${() => { this.showCreateForm = false; this.createError = null; }}>${t("agents.cancel")}</button>
                         <button style="background: var(--accent); color: white; border: none; padding: 6px 14px; border-radius: var(--radius-sm); cursor: pointer; font-weight: 600; font-size: 12px;"
                          @click=${this.createAgent}>${t("agents.create")}</button>
                      </div>
