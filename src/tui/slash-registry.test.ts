@@ -36,6 +36,7 @@ describe("slash-registry", () => {
     expect(resolveCanonicalSlashCommand("/reset")?.cmd).toBe("/new");
     expect(resolveCanonicalSlashCommand("/sessions")?.cmd).toBe("/resume");
     expect(resolveCanonicalSlashCommand("/models")?.cmd).toBe("/model");
+    expect(resolveCanonicalSlashCommand("/keys")?.cmd).toBe("/auth");
     expect(resolveCanonicalSlashCommand("/reasoning")?.cmd).toBe("/effort");
     expect(resolveCanonicalSlashCommand("/cost")?.cmd).toBe("/usage");
     expect(resolveCanonicalSlashCommand("/schedule")?.cmd).toBe("/cron");

@@ -190,6 +190,14 @@ export const COREBLOW_SLASH_COMMANDS: readonly SlashCommandEntry[] = [
     immediate: true,
   },
   {
+    cmd: "/auth",
+    aliases: ["/keys"],
+    category: "model",
+    surfaces: ["tui"],
+    desc: "View, add, remove, or reset API keys across all providers",
+    immediate: true,
+  },
+  {
     cmd: "/pool",
     category: "model",
     surfaces: ["tui"],

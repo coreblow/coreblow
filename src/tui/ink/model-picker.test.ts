@@ -32,6 +32,15 @@ describe("model-picker-utils", () => {
       expect(normalizeModelId("custom", "custom/ag/gemini-4-hydrogen-medium")).toBe(
         "custom/ag/gemini-4-hydrogen-medium",
       );
+      expect(normalizeModelId("openrouter", "nvidia/nemotron-3-ultra-550b-a55b:free")).toBe(
+        "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+      );
+      expect(normalizeModelId("openrouter", "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free")).toBe(
+        "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+      );
+      expect(normalizeModelId("custom-localhost-20128", "ag/gemini-4-hydrogen-medium")).toBe(
+        "custom-localhost-20128/ag/gemini-4-hydrogen-medium",
+      );
     });
 
     it("handles empty or default inputs gracefully", () => {

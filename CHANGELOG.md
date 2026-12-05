@@ -6,9 +6,14 @@ Changelog covers user-facing changes only; internal/meta notes are omitted.
 
 ## [2.6.1-beta.2] - 2026-12-02
 
+### Changes
+
+- **Unified `coreblow auth` CLI & TUI `/auth` Modal:** Consolidated API key management into `coreblow auth` (interactive menu when run bare, `list`/`status`, `add`/`set` with follow-up model picker prompt, `remove`/`rm`/`logout` across `auth-profiles.json`, custom providers, credential pools, and env vars, plus `reset` for cooldowns), added interactive `coreblow models remove` picker for saved models, fallbacks, and aliases, and exposed `/auth` (alias `/keys`) inside the TUI to manage all credentials in one view.
+
 ### Fixes
 
 - **Config Schema Version Sync:** Synchronized `src/config/schema.base.generated.ts` version metadata with the prerelease runtime version via `pnpm build:config-schema` so Gateway config schema checks align cleanly with the CLI and Desktop release builds.
+- **Auth Config Schema, Pool Live Reload & Model Picker Prefixes:** Stopped `coreblow auth set` from writing invalid root `provider`/`providers` keys to `coreblow.json`, added automatic `coreblow doctor` migration for legacy root provider keys, added disk `mtime` auto-reload and `COREBLOW_STATE_DIR` support to `CredentialPoolManager`, and fixed `normalizeModelId` so multi-segment model IDs (such as `openrouter/nvidia/...` and `custom-.../...`) preserve their provider prefix when selected in `/model`.
 
 ## [2.6.1-beta.1] - 2026-12-02
 
