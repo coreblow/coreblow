@@ -103,6 +103,22 @@ export function extractToolOutputPreview(raw: unknown): string | undefined {
   return String(raw).slice(0, 300);
 }
 
+export function isPendingApprovalToolResult(raw: unknown, preview?: string): boolean {
+  if (raw && typeof raw === "object") {
+    const rec = raw as { status?: unknown; details?: { status?: unknown } };
+    if (rec.status === "approval-pending" || rec.details?.status === "approval-pending") {
+      return true;
+    }
+  }
+  if (typeof preview === "string") {
+    const trimmed = preview.trim();
+    if (/^(?:Approval required|Exec approval is required)\b/i.test(trimmed)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Inserts or updates a tool row keyed by `toolCallId` across start -> update -> result phases
  * so the TUI shows one live status row per tool invocation instead of duplicate running spinners.
@@ -154,8 +170,13 @@ export function upsertToolCallMessage<T extends ToolMessageLike>(
     const startedAt = startTimes.get(effectiveId);
     startTimes.delete(effectiveId);
     const durationMs = startedAt !== undefined ? Math.max(0, nowMs - startedAt) : undefined;
-    const status: ToolCallItem["status"] = data.isError ? "error" : "success";
-    const preview = extractToolOutputPreview(data.result ?? data.output);
+    const rawResult = data.result ?? data.output;
+    const preview = extractToolOutputPreview(rawResult);
+    const status: ToolCallItem["status"] = data.isError
+      ? "error"
+      : isPendingApprovalToolResult(rawResult, preview)
+        ? "pending_approval"
+        : "success";
 
     if (existingIndex >= 0) {
       const existing = prev[existingIndex]!;

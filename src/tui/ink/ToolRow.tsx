@@ -6,7 +6,7 @@ export interface ToolCallItem {
   id: string;
   name: string;
   target?: string;
-  status: "running" | "success" | "error";
+  status: "running" | "pending_approval" | "success" | "error";
   durationMs?: number;
   linesAdded?: number;
   linesRemoved?: number;
@@ -28,16 +28,20 @@ export const ToolRow: React.FC<ToolRowProps> = ({ tool, expanded = false }) => {
   const icon =
     tool.status === "running"
       ? "⠹"
-      : tool.status === "success"
-        ? "✓"
-        : "✗";
+      : tool.status === "pending_approval"
+        ? "!"
+        : tool.status === "success"
+          ? "✓"
+          : "✗";
 
   const iconColor =
     tool.status === "running"
       ? inkPalette.accent
-      : tool.status === "success"
-        ? inkPalette.success
-        : inkPalette.error;
+      : tool.status === "pending_approval"
+        ? inkPalette.accentSoft
+        : tool.status === "success"
+          ? inkPalette.success
+          : inkPalette.error;
 
   const durationStr = formatDuration(tool.durationMs);
   const diffBadge =
@@ -48,23 +52,40 @@ export const ToolRow: React.FC<ToolRowProps> = ({ tool, expanded = false }) => {
 
   return (
     <Box flexDirection="column" marginY={0}>
-      <Box justifyContent="space-between">
-        <Box>
-          <Text bold color={iconColor}>
-            {icon}{" "}
-          </Text>
-          <Text bold color={inkPalette.text}>
-            {tool.name}
-          </Text>
+      <Box justifyContent="space-between" gap={1}>
+        <Box flexGrow={1} flexShrink={1}>
+          <Box flexShrink={0}>
+            <Text bold color={iconColor}>
+              {icon}{" "}
+            </Text>
+          </Box>
+          <Box flexShrink={0}>
+            <Text bold color={inkPalette.text}>
+              {tool.name}
+            </Text>
+          </Box>
           {tool.target && (
-            <Text color={inkPalette.dim}> {tool.target}</Text>
+            <Box flexGrow={1} flexShrink={1} marginLeft={1}>
+              <Text color={inkPalette.dim} wrap="truncate-end">
+                {tool.target}
+              </Text>
+            </Box>
+          )}
+          {tool.status === "pending_approval" && (
+            <Box flexShrink={0} marginLeft={1}>
+              <Text color={inkPalette.accentSoft}>[approval required]</Text>
+            </Box>
           )}
           {diffBadge && (
-            <Text color={inkPalette.link}>{diffBadge}</Text>
+            <Box flexShrink={0}>
+              <Text color={inkPalette.link}>{diffBadge}</Text>
+            </Box>
           )}
         </Box>
         {durationStr && (
-          <Text color={inkPalette.dim}>· {durationStr}</Text>
+          <Box flexShrink={0}>
+            <Text color={inkPalette.dim}>· {durationStr}</Text>
+          </Box>
         )}
       </Box>
 

@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import process from "node:process";
 import { promisify } from "node:util";
 import { Box, Text, useInput, useApp } from "ink";
@@ -116,6 +117,31 @@ function shortenCwd(cwd: string = process.cwd()): string {
   return cwd;
 }
 
+/**
+ * Resolves the initial TUI session key.
+ * Launches start in a clean, isolated TUI session by default so interactive chats
+ * never inherit stale background history; pass `--session` or use `Ctrl+P` to resume.
+ */
+export function resolveInitialTuiSessionKey(requestedSession?: string): string {
+  const trimmed = requestedSession?.trim();
+  if (trimmed) {
+    return trimmed;
+  }
+  return `agent:main:tui:${randomUUID().slice(0, 8)}`;
+}
+
+export function mapTuiApprovalDecisionForGateway(
+  decision: ApprovalDecision,
+): "allow-once" | "allow-always" | "deny" {
+  if (decision === "allow_always") {
+    return "allow-always";
+  }
+  if (decision === "allow_once" || decision === "allow_session") {
+    return "allow-once";
+  }
+  return "deny";
+}
+
 export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSetup = false }) => {
   const { exit } = useApp();
   const cfg = loadConfig();
@@ -182,6 +208,7 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
   const [diffString, setDiffString] = useState("");
   const [terminalColumns, setTerminalColumns] = useState(process.stdout.columns || 80);
   const [pendingApproval, setPendingApproval] = useState<{
+    approvalId?: string;
     tool: string;
     target: string;
     description?: string;
@@ -251,7 +278,7 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
   // Stashed drafts and pasted chips
   const draftStackRef = useRef(new DraftStashStack());
   const pastedChipsRef = useRef(new Map<string, string>());
-  const sessionKeyRef = useRef(opts.session || "agent:main:main");
+  const sessionKeyRef = useRef(resolveInitialTuiSessionKey(opts.session));
   const [draftCount, setDraftCount] = useState(0);
 
   // Determine backend badge
@@ -437,6 +464,37 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
         const payload = evt.payload as { stream?: unknown; data?: Record<string, unknown> };
         if (payload?.stream === "tool") {
           setMessages((prev) => upsertToolCallMessage(prev, payload, toolStartTimesRef.current));
+        }
+      } else if (evt.event === "exec.approval.requested") {
+        const payload = evt.payload as {
+          id?: unknown;
+          request?: {
+            command?: unknown;
+            cwd?: unknown;
+            host?: unknown;
+            sessionKey?: unknown;
+          };
+        };
+        const approvalId = typeof payload?.id === "string" ? payload.id.trim() : "";
+        const reqSessionKey =
+          typeof payload?.request?.sessionKey === "string"
+            ? payload.request.sessionKey
+            : undefined;
+        if (
+          approvalId &&
+          (!reqSessionKey || isMatchingChatSessionKey(reqSessionKey, sessionKeyRef.current))
+        ) {
+          const command =
+            typeof payload.request?.command === "string" ? payload.request.command : approvalId;
+          const cwd =
+            typeof payload.request?.cwd === "string" ? payload.request.cwd : undefined;
+          setPendingApproval({
+            approvalId,
+            tool: "exec",
+            target: command,
+            description: cwd ? `Working directory: ${cwd}` : "Gateway exec approval request",
+          });
+          setModal("approval");
         }
       }
     };
@@ -1837,10 +1895,17 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
             description={pendingApproval.description}
             onDecision={(decision: ApprovalDecision, comment?: string) => {
               const pendingResolve = approvalResolveRef.current;
+              const gatewayApprovalId = pendingApproval.approvalId;
               approvalResolveRef.current = null;
               setModal("none");
               setPendingApproval(null);
               pendingResolve?.(decision);
+              if (gatewayApprovalId && backend.resolveExecApproval) {
+                const gatewayDecision = mapTuiApprovalDecisionForGateway(decision);
+                void backend
+                  .resolveExecApproval({ id: gatewayApprovalId, decision: gatewayDecision })
+                  .catch(() => {});
+              }
               setMessages((prev) => [
                 ...prev,
                 {
