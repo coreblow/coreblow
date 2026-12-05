@@ -3902,7 +3902,7 @@ export async function handleCoreHubRoute(
           nextCfg = {
             ...nextCfg,
             channels: {
-              ...(nextCfg.channels ?? {}),
+              ...nextCfg.channels,
               [platform]: {
                 ...existingChannelSection,
                 ...credentialPatch,

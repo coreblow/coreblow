@@ -566,5 +566,47 @@ describe("SettingsModal Component", () => {
 
       expect(patchCfgSpy).toHaveBeenCalledWith({ memory: { backend: "qmd" } }, "hash-v1");
     });
+
+    it("fetches latest baseHash before patching when unhydrated and retries once on 409 conflict", async () => {
+      const getCfgSpy = vi
+        .spyOn(gatewayClient, "getGatewayConfig")
+        .mockResolvedValueOnce({ ok: false, error: "warming up" })
+        .mockResolvedValueOnce({
+          ok: true,
+          hash: "hash-hydrated",
+          config: { memory: { backend: "builtin" } },
+        });
+      const patchCfgSpy = vi
+        .spyOn(gatewayClient, "patchGatewayConfig")
+        .mockResolvedValueOnce({
+          ok: false,
+          conflict: true,
+          hash: "hash-latest",
+          error: "config changed since last load; reload and retry",
+        })
+        .mockResolvedValueOnce({
+          ok: true,
+          hash: "hash-final",
+          config: { memory: { backend: "qmd" } },
+        });
+      vi.spyOn(gatewayClient, "getMemoryFiles").mockResolvedValue([]);
+
+      await act(async () => {
+        root.render(<SettingsModal {...createProps({ initialSection: "memory" })} />);
+      });
+
+      const memorySelect = container.querySelector<HTMLSelectElement>("select");
+      expect(memorySelect).not.toBeNull();
+
+      await act(async () => {
+        if (memorySelect) {
+          setSelectValue(memorySelect, "qmd");
+        }
+      });
+
+      expect(getCfgSpy).toHaveBeenCalledTimes(2);
+      expect(patchCfgSpy).toHaveBeenNthCalledWith(1, { memory: { backend: "qmd" } }, "hash-hydrated");
+      expect(patchCfgSpy).toHaveBeenNthCalledWith(2, { memory: { backend: "qmd" } }, "hash-latest");
+    });
   });
 });

@@ -846,7 +846,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const syncRuntimeConfigPatch = async (patch: Record<string, unknown>, label?: string) => {
     setRuntimeSyncStatus(label ? `Syncing ${label} to coreblow.json...` : "Syncing to coreblow.json...");
-    let res = await gatewayClient.patchGatewayConfig(patch, gatewayConfigHash);
+    let effectiveHash = gatewayConfigHash;
+    if (!effectiveHash) {
+      const snapshot = await gatewayClient.getGatewayConfig();
+      if (snapshot.ok && snapshot.hash) {
+        effectiveHash = snapshot.hash;
+        setGatewayConfigHash(snapshot.hash);
+        if (snapshot.config) setGatewayConfig(snapshot.config);
+      }
+    }
+    let res = await gatewayClient.patchGatewayConfig(patch, effectiveHash);
     if (res.conflict && res.hash) {
       setGatewayConfigHash(res.hash);
       res = await gatewayClient.patchGatewayConfig(patch, res.hash);
