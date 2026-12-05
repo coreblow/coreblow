@@ -1436,6 +1436,30 @@ description: test skill
         expectedSeverity: "info",
         detailIncludes: ["mistral-8b", "sandbox=all"],
       },
+      {
+        name: "small model scoped safely via tools.byProvider deny",
+        cfg: {
+          agents: {
+            defaults: {
+              model: {
+                primary: "openrouter/nvidia/nemotron-3.5-lightning:free",
+                fallbacks: ["openrouter/google/gemma-4-31b-it:free"],
+              },
+            },
+          },
+          tools: {
+            web: { search: { enabled: true }, fetch: { enabled: true } },
+            byProvider: {
+              "openrouter/google/gemma-4-31b-it:free": {
+                deny: ["group:web", "browser"],
+              },
+            },
+          },
+          browser: { enabled: true },
+        },
+        expectedSeverity: "info",
+        detailIncludes: ["gemma-4-31b-it", "web=[off]"],
+      },
     ];
     await runConfigAuditCases(cases, (res, testCase) => {
       const finding = res.findings.find((f) => f.checkId === "models.small_params");
