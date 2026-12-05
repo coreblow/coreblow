@@ -129,6 +129,13 @@ export function buildInboundUserContextPrefix(
     );
   }
 
+  const isInternalDirectOperator =
+    isDirect &&
+    ctx.CommandAuthorized === true &&
+    (directChannelValue === "webchat" ||
+      safeTrim(ctx.Provider) === "webchat" ||
+      safeTrim(ctx.Surface) === "webchat");
+
   const senderInfo = {
     label: resolveSenderLabel({
       name: safeTrim(ctx.SenderName),
@@ -143,7 +150,7 @@ export function buildInboundUserContextPrefix(
     tag: safeTrim(ctx.SenderTag),
     e164: safeTrim(ctx.SenderE164),
   };
-  if (senderInfo?.label) {
+  if (senderInfo?.label && !isInternalDirectOperator) {
     blocks.push(
       ["Sender (untrusted metadata):", "```json", JSON.stringify(senderInfo, null, 2), "```"].join(
         "\n",

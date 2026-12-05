@@ -236,4 +236,10 @@ Check the server logs
 `;
     expect(isHeartbeatContentEffectivelyEmpty(content)).toBe(true);
   });
+
+  it("treats literal HEARTBEAT_OK and code fences as effectively empty", () => {
+    expect(isHeartbeatContentEffectivelyEmpty("HEARTBEAT_OK")).toBe(true);
+    expect(isHeartbeatContentEffectivelyEmpty("# CoreBlow Heartbeat\n\nHEARTBEAT_OK\n")).toBe(true);
+    expect(isHeartbeatContentEffectivelyEmpty("```markdown\n# comment\n```")).toBe(true);
+  });
 });

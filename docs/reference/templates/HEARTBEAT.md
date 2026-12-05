@@ -1,3 +1,3 @@
-# CoreBlow Heartbeat
+# Keep this file empty (or with only comments) to skip periodic heartbeat runs.
 
-- Periodic background check-ins and monitoring rules for this workspace can be configured here.
+# Add explicit monitoring tasks below when you want CoreBlow to check something periodically.
