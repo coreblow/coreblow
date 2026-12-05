@@ -41,6 +41,11 @@ import {
   restoreRedactedValues,
 } from "../config/redact-snapshot.js";
 import { buildConfigSchema } from "../config/schema.js";
+import {
+  applyTestPluginDefaults,
+  normalizePluginsConfig,
+  resolveEffectiveEnableState,
+} from "../plugins/config-state.js";
 import { enablePluginInConfig } from "../plugins/enable.js";
 import { clearPluginLoaderCache } from "../plugins/loader.js";
 import {
@@ -48,7 +53,6 @@ import {
   loadPluginManifestRegistry,
   type PluginManifestRecord,
 } from "../plugins/manifest-registry.js";
-import { buildPluginStatusReport } from "../plugins/status.js";
 import { setPluginEnabledInConfig } from "../plugins/toggle-config.js";
 import {
   deleteMcpServer,
@@ -1082,10 +1086,9 @@ export async function handleCoreHubRoute(
     const query = (url.searchParams.get("q") ?? url.searchParams.get("query") ?? "").trim().toLowerCase();
     const kind = (url.searchParams.get("kind") ?? "").trim().toLowerCase();
     const workspaceDir = resolveAgentWorkspaceDir(cfg, resolveDefaultAgentId(cfg));
-    const report = buildPluginStatusReport({ config: cfg, workspaceDir });
-    const manifestById = new Map<string, PluginManifestRecord>(
-      loadPluginManifestRegistry({ config: cfg, workspaceDir }).plugins.map((r) => [r.id, r]),
-    );
+    const effectiveCfg = applyTestPluginDefaults(cfg);
+    const normalizedPlugins = normalizePluginsConfig(effectiveCfg.plugins);
+    const manifestRecords = loadPluginManifestRegistry({ config: effectiveCfg, workspaceDir }).plugins;
     const collectEnv = (record?: PluginManifestRecord): string[] => {
       if (!record) return [];
       const vars = new Set<string>();
@@ -1097,21 +1100,35 @@ export async function handleCoreHubRoute(
       }
       return [...vars].toSorted();
     };
-    const plugins = report.plugins
+    const plugins = manifestRecords
+      .map((rec) => {
+        const enableState = resolveEffectiveEnableState({
+          id: rec.id,
+          origin: rec.origin,
+          config: normalizedPlugins,
+          rootConfig: effectiveCfg,
+          enabledByDefault: rec.enabledByDefault,
+        });
+        return {
+          id: rec.id,
+          name: rec.name ?? rec.id,
+          description: rec.description,
+          version: rec.version,
+          origin: rec.origin,
+          kind: rec.kind,
+          status: enableState.enabled ? "loaded" : "disabled",
+          enabled: enableState.enabled,
+          channels: rec.channels,
+          providers: rec.providers,
+          cliBackends: rec.cliBackends,
+          requiresEnv: collectEnv(rec),
+        };
+      })
       .filter((plugin) => {
         if (!kind || kind === "all" || kind === "plugin") return true;
-        if (kind === "channel") return plugin.channelIds.length > 0;
+        if (kind === "channel") return plugin.channels.length > 0;
         if (kind === "provider") {
-          return (
-            plugin.providerIds.length > 0 ||
-            plugin.speechProviderIds.length > 0 ||
-            plugin.mediaUnderstandingProviderIds.length > 0 ||
-            plugin.imageGenerationProviderIds.length > 0 ||
-            plugin.videoGenerationProviderIds.length > 0 ||
-            (plugin.musicGenerationProviderIds?.length ?? 0) > 0 ||
-            plugin.webSearchProviderIds.length > 0 ||
-            (plugin.cliBackendIds?.length ?? 0) > 0
-          );
+          return plugin.providers.length > 0 || plugin.cliBackends.length > 0;
         }
         return plugin.kind?.toLowerCase() === kind;
       })
@@ -1121,24 +1138,12 @@ export async function handleCoreHubRoute(
           plugin.id,
           plugin.name,
           plugin.description ?? "",
-          ...plugin.channelIds,
-          ...plugin.providerIds,
+          ...plugin.channels,
+          ...plugin.providers,
         ];
         return haystacks.some((v) => v.toLowerCase().includes(query));
       })
-      .map((plugin) => ({
-        id: plugin.id,
-        name: plugin.name,
-        description: plugin.description,
-        version: plugin.version,
-        origin: plugin.origin,
-        kind: plugin.kind,
-        status: plugin.status,
-        enabled: plugin.enabled,
-        channels: plugin.channelIds,
-        providers: plugin.providerIds,
-        requiresEnv: collectEnv(manifestById.get(plugin.id)),
-      }));
+      .map(({ cliBackends: _cliBackends, ...plugin }) => plugin);
 
     res.setHeader("Access-Control-Allow-Origin", "*");
     res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
@@ -1170,32 +1175,38 @@ export async function handleCoreHubRoute(
       tierFilter,
     });
 
-    // Enrich storefront cards with live canonical plugin state from coreblow.json
+    // Enrich storefront cards with live canonical plugin state from coreblow.json & JSON manifests
+    // without triggering full jiti module compilation of all bundled plugins.
     let livePluginsById = new Map<string, { enabled: boolean; origin?: string; channels: string[]; providers: string[]; requiresEnv: string[] }>();
     try {
       const workspaceDir = resolveAgentWorkspaceDir(cfg, resolveDefaultAgentId(cfg));
-      const report = buildPluginStatusReport({ config: cfg, workspaceDir });
-      const manifestById = new Map<string, PluginManifestRecord>(
-        loadPluginManifestRegistry({ config: cfg, workspaceDir }).plugins.map((r) => [r.id, r]),
-      );
-      for (const p of report.plugins) {
-        const rec = manifestById.get(p.id);
+      const effectiveCfg = applyTestPluginDefaults(cfg);
+      const normalizedPlugins = normalizePluginsConfig(effectiveCfg.plugins);
+      const manifestRecords = loadPluginManifestRegistry({ config: effectiveCfg, workspaceDir }).plugins;
+      for (const rec of manifestRecords) {
+        const enableState = resolveEffectiveEnableState({
+          id: rec.id,
+          origin: rec.origin,
+          config: normalizedPlugins,
+          rootConfig: effectiveCfg,
+          enabledByDefault: rec.enabledByDefault,
+        });
         const envVars = new Set<string>();
-        for (const list of Object.values(rec?.providerAuthEnvVars ?? {})) {
+        for (const list of Object.values(rec.providerAuthEnvVars ?? {})) {
           for (const k of list) if (k.trim()) envVars.add(k.trim());
         }
-        for (const list of Object.values(rec?.channelEnvVars ?? {})) {
+        for (const list of Object.values(rec.channelEnvVars ?? {})) {
           for (const k of list) if (k.trim()) envVars.add(k.trim());
         }
         const entry = {
-          enabled: p.enabled,
-          origin: p.origin,
-          channels: p.channelIds,
-          providers: p.providerIds,
+          enabled: enableState.enabled,
+          origin: rec.origin,
+          channels: rec.channels,
+          providers: rec.providers,
           requiresEnv: [...envVars].toSorted(),
         };
-        livePluginsById.set(p.id.toLowerCase(), entry);
-        for (const ch of p.channelIds) livePluginsById.set(ch.toLowerCase(), entry);
+        livePluginsById.set(rec.id.toLowerCase(), entry);
+        for (const ch of rec.channels) livePluginsById.set(ch.toLowerCase(), entry);
       }
     } catch {
       // Best-effort enrichment
