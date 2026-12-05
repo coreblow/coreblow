@@ -190,6 +190,88 @@ export function applyAuthProfileConfig(
   };
 }
 
+export function configReferencesAuthProfile(cfg: CoreBlowConfig, profileId: string): boolean {
+  if (cfg.auth?.profiles?.[profileId]) {
+    return true;
+  }
+  for (const entries of Object.values(cfg.auth?.order ?? {})) {
+    if (Array.isArray(entries) && entries.includes(profileId)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function removeAuthProfileConfig(
+  cfg: CoreBlowConfig,
+  profileIds: readonly string[],
+): CoreBlowConfig {
+  const targetSet = new Set(profileIds.map((id) => id.trim()).filter(Boolean));
+  if (targetSet.size === 0 || !cfg.auth) {
+    return cfg;
+  }
+
+  let changed = false;
+  let nextProfiles = cfg.auth.profiles;
+  if (cfg.auth.profiles) {
+    const filtered = Object.fromEntries(
+      Object.entries(cfg.auth.profiles).filter(([id]) => {
+        if (targetSet.has(id)) {
+          changed = true;
+          return false;
+        }
+        return true;
+      }),
+    );
+    nextProfiles = Object.keys(filtered).length > 0 ? filtered : undefined;
+  }
+
+  let nextOrder = cfg.auth.order;
+  if (cfg.auth.order) {
+    const filteredOrder: Record<string, string[]> = {};
+    for (const [provider, entries] of Object.entries(cfg.auth.order)) {
+      if (!Array.isArray(entries)) {
+        continue;
+      }
+      const remaining = entries.filter((id) => !targetSet.has(id));
+      if (remaining.length !== entries.length) {
+        changed = true;
+      }
+      if (remaining.length > 0) {
+        filteredOrder[provider] = remaining;
+      }
+    }
+    nextOrder = Object.keys(filteredOrder).length > 0 ? filteredOrder : undefined;
+  }
+
+  if (!changed) {
+    return cfg;
+  }
+
+  const nextAuth: NonNullable<CoreBlowConfig["auth"]> = {
+    ...cfg.auth,
+  };
+  if (nextProfiles) {
+    nextAuth.profiles = nextProfiles;
+  } else {
+    delete nextAuth.profiles;
+  }
+  if (nextOrder) {
+    nextAuth.order = nextOrder;
+  } else {
+    delete nextAuth.order;
+  }
+
+  if (Object.keys(nextAuth).length === 0) {
+    const { auth: _removedAuth, ...rest } = cfg;
+    return rest;
+  }
+  return {
+    ...cfg,
+    auth: nextAuth,
+  };
+}
+
 /** Resolve real path, returning null if the target doesn't exist. */
 function safeRealpathSync(dir: string): string | null {
   try {

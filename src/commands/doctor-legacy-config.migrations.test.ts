@@ -722,4 +722,35 @@ describe("normalizeCompatibilityConfigValues", () => {
       "Normalized models.providers.mistral.models[1].maxTokens (128000 → 40000) to avoid Mistral context-window rejects.",
     ]);
   });
+
+  it("migrates legacy root provider/providers keys so strict schema validation passes", () => {
+    const res = normalizeCompatibilityConfigValues({
+      provider: "openai",
+      providers: {
+        openai: { apiKey: "sk-legacy-openai-1234" },
+        custom: { apiKey: "sk-legacy-custom-5678" },
+      },
+      models: {
+        providers: {
+          custom: {
+            baseUrl: "https://api.example.com/v1",
+            models: [],
+          },
+        },
+      },
+    } as Record<string, unknown>);
+
+    expect((res.config as Record<string, unknown>).provider).toBeUndefined();
+    expect((res.config as Record<string, unknown>).providers).toBeUndefined();
+    expect(res.config.env?.vars?.OPENAI_API_KEY).toBe("sk-legacy-openai-1234");
+    expect(res.config.models?.providers?.custom?.apiKey).toBe("sk-legacy-custom-5678");
+    expect(res.changes).toEqual(
+      expect.arrayContaining([
+        "Moved legacy root providers.openai.apiKey → env.vars.OPENAI_API_KEY.",
+        "Moved legacy root providers.custom.apiKey → models.providers.custom.apiKey.",
+        "Removed invalid root providers key from config.",
+        "Removed invalid root provider key from config.",
+      ]),
+    );
+  });
 });

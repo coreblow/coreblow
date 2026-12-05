@@ -146,20 +146,62 @@ export function maskApiKey(apiKey: string): string {
 export class CredentialPoolManager {
   private readonly stateDir: string;
   private readonly storePath: string;
+  private readonly fallbackStorePath: string | null;
   private store: CredentialPoolStoreFile;
+  private storeMtimeMs: number | null = null;
   private roundRobinCursors = new Map<string, number>();
 
   constructor(baseDir?: string) {
     this.stateDir = baseDir ? resolveHomeStateDir(baseDir) : resolveHomeStateDir();
     const providersDir = path.join(this.stateDir, "providers");
     this.storePath = path.join(providersDir, "credential-pools.json");
+    this.fallbackStorePath =
+      path.basename(this.stateDir) === "memory"
+        ? path.join(path.dirname(this.stateDir), "providers", "credential-pools.json")
+        : null;
     this.store = this.loadStore();
+    this.storeMtimeMs = this.getDiskMtimeMs();
+  }
+
+  public getStorePath(): string {
+    return this.storePath;
+  }
+
+  private resolveActiveReadPath(): string {
+    if (fs.existsSync(this.storePath)) {
+      return this.storePath;
+    }
+    if (this.fallbackStorePath && fs.existsSync(this.fallbackStorePath)) {
+      return this.fallbackStorePath;
+    }
+    return this.storePath;
+  }
+
+  private getDiskMtimeMs(): number | null {
+    try {
+      const readPath = this.resolveActiveReadPath();
+      if (!fs.existsSync(readPath)) {
+        return null;
+      }
+      return fs.statSync(readPath).mtimeMs;
+    } catch {
+      return null;
+    }
+  }
+
+  private reloadIfChangedOnDisk(): void {
+    const diskMtime = this.getDiskMtimeMs();
+    if (diskMtime !== this.storeMtimeMs) {
+      this.store = this.loadStore();
+      this.storeMtimeMs = diskMtime;
+    }
   }
 
   private loadStore(): CredentialPoolStoreFile {
     try {
-      if (fs.existsSync(this.storePath)) {
-        const raw = fs.readFileSync(this.storePath, "utf8");
+      const readPath = this.resolveActiveReadPath();
+      if (fs.existsSync(readPath)) {
+        const raw = fs.readFileSync(readPath, "utf8");
         const parsed = JSON.parse(raw);
         if (parsed && typeof parsed === "object" && parsed.version === 1) {
           return parsed as CredentialPoolStoreFile;
@@ -191,6 +233,7 @@ export class CredentialPoolManager {
       const tmpPath = `${this.storePath}.tmp.${Date.now()}.${Math.random().toString(36).slice(2, 6)}`;
       fs.writeFileSync(tmpPath, JSON.stringify(this.store, null, 2), "utf8");
       fs.renameSync(tmpPath, this.storePath);
+      this.storeMtimeMs = this.getDiskMtimeMs();
     } catch {}
   }
 
@@ -202,6 +245,7 @@ export class CredentialPoolManager {
     label?: string;
     priority?: number;
   }): PooledCredential {
+    this.reloadIfChangedOnDisk();
     const provider = params.providerId.toLowerCase().trim();
     const key = params.apiKey.trim();
     if (!key) {
@@ -246,6 +290,7 @@ export class CredentialPoolManager {
   }
 
   public removeCredential(keyId: string): boolean {
+    this.reloadIfChangedOnDisk();
     for (const [provider, pool] of Object.entries(this.store.pools)) {
       const idx = pool.findIndex((k) => k.id === keyId);
       if (idx !== -1) {
@@ -262,7 +307,21 @@ export class CredentialPoolManager {
     return false;
   }
 
+  public removeProviderCredentials(providerId: string): number {
+    this.reloadIfChangedOnDisk();
+    const target = providerId.toLowerCase().trim();
+    const existing = this.store.pools[target];
+    if (!existing || existing.length === 0) {
+      return 0;
+    }
+    const count = existing.length;
+    delete this.store.pools[target];
+    this.saveStoreAtomic();
+    return count;
+  }
+
   public setCredentialEnabled(keyId: string, enabled: boolean): boolean {
+    this.reloadIfChangedOnDisk();
     for (const pool of Object.values(this.store.pools)) {
       const cred = pool.find((k) => k.id === keyId);
       if (cred) {
@@ -275,6 +334,7 @@ export class CredentialPoolManager {
   }
 
   public resetCooldown(keyId?: string): void {
+    this.reloadIfChangedOnDisk();
     for (const pool of Object.values(this.store.pools)) {
       for (const cred of pool) {
         if (!keyId || cred.id === keyId) {
@@ -289,11 +349,33 @@ export class CredentialPoolManager {
     this.saveStoreAtomic();
   }
 
+  public resetProviderCooldown(providerId: string): number {
+    this.reloadIfChangedOnDisk();
+    const target = providerId.toLowerCase().trim();
+    const pool = this.store.pools[target];
+    if (!pool || pool.length === 0) {
+      return 0;
+    }
+    let resetCount = 0;
+    for (const cred of pool) {
+      cred.cooldownUntilMs = undefined;
+      cred.disabledUntilMs = undefined;
+      cred.disabledReason = undefined;
+      cred.billingErrorCount = 0;
+      cred.errorCount = 0;
+      resetCount += 1;
+    }
+    this.saveStoreAtomic();
+    return resetCount;
+  }
+
   public getFallbackChain(): string[] {
+    this.reloadIfChangedOnDisk();
     return [...this.store.fallbackChain];
   }
 
   public setFallbackChain(chain: string[]): string[] {
+    this.reloadIfChangedOnDisk();
     this.store.fallbackChain = chain
       .map((p) => p.toLowerCase().trim())
       .filter((p, i, arr) => p.length > 0 && arr.indexOf(p) === i);
@@ -306,6 +388,7 @@ export class CredentialPoolManager {
     pools: Record<string, MaskedPooledCredential[]>;
     telemetry: CredentialPoolStoreFile["telemetry"];
   } {
+    this.reloadIfChangedOnDisk();
     const masked: Record<string, MaskedPooledCredential[]> = {};
     for (const [prov, keys] of Object.entries(this.store.pools)) {
       masked[prov] = keys.map((k) => ({
@@ -331,6 +414,7 @@ export class CredentialPoolManager {
     targetProviderId: string,
     options?: { allowCrossProviderFallback?: boolean },
   ): CredentialSelectionResult | null {
+    this.reloadIfChangedOnDisk();
     const primary = targetProviderId.toLowerCase().trim();
     const now = Date.now();
 
@@ -430,6 +514,7 @@ export class CredentialPoolManager {
     disabledReason?: "billing" | "auth_permanent";
     estimatedCostUsd?: number;
   } {
+    this.reloadIfChangedOnDisk();
     let targetCred: PooledCredential | undefined;
     for (const pool of Object.values(this.store.pools)) {
       targetCred = pool.find((k) => k.id === keyId);
@@ -590,8 +675,13 @@ export class CredentialPoolManager {
 let globalCredentialPoolManager: CredentialPoolManager | null = null;
 
 export function getGlobalCredentialPoolManager(baseDir?: string): CredentialPoolManager {
-  if (!globalCredentialPoolManager || (baseDir && globalCredentialPoolManager["stateDir"] !== baseDir)) {
-    globalCredentialPoolManager = new CredentialPoolManager(baseDir);
+  const targetDir = resolveHomeStateDir(baseDir);
+  if (!globalCredentialPoolManager || globalCredentialPoolManager["stateDir"] !== targetDir) {
+    globalCredentialPoolManager = new CredentialPoolManager(targetDir);
   }
   return globalCredentialPoolManager;
+}
+
+export function resetGlobalCredentialPoolManagerForTest(): void {
+  globalCredentialPoolManager = null;
 }
