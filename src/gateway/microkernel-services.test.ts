@@ -644,7 +644,9 @@ describe("Microkernel Services Registry & Storefront Endpoints", () => {
       expect(optResult.statusCode).toBe(204);
       expect(optResult.headers["access-control-allow-origin"]).toBe("http://localhost:3000");
       expect(optResult.headers["vary"]).toBe("Origin");
-      expect(optResult.headers["access-control-allow-methods"]).toBe("POST, OPTIONS");
+      expect(optResult.headers["access-control-allow-methods"]).toBe(
+        "POST, PATCH, PUT, DELETE, OPTIONS",
+      );
 
       // 2. Public read-only storefront (intentionally public wildcard CORS for dashboard discovery)
       const {
@@ -2704,6 +2706,140 @@ describe("Microkernel Services Registry & Storefront Endpoints", () => {
         expect(storefrontBlockRes.data.ok).toBe(false);
         expect(storefrontBlockRes.data.riskLevel).toBe("critical");
       } finally {
+        await microkernel.registry.stopAll();
+      }
+    });
+
+    it("enforces strict baseHash concurrency and redaction on GET and PATCH /api/corehub/config", async () => {
+      const microkernel = createMicrokernelServiceRegistry({
+        stateDir: testDir,
+        coryDir,
+      });
+      await microkernel.registry.startAll();
+
+      const isolatedConfigPath = path.join(testDir, "coreblow.json");
+      const prevConfigPath = process.env.COREBLOW_CONFIG_PATH;
+      process.env.COREBLOW_CONFIG_PATH = isolatedConfigPath;
+
+      try {
+        const readHeaders = {
+          authorization: "Bearer test-admin-secret-token",
+          "x-coreblow-scopes": "operator.read",
+        };
+        const adminHeaders = {
+          authorization: "Bearer test-admin-secret-token",
+          "x-coreblow-scopes": "operator.admin",
+        };
+
+        // 1. Unauthenticated GET is rejected (401)
+        const unauthGet = createMockReqRes({ method: "GET", url: "/api/corehub/config" });
+        expect(await handleCoreHubRoute(unauthGet.req, unauthGet.res, microkernel, { auth: testAuth })).toBe(true);
+        expect((await unauthGet.getResult()).statusCode).toBe(401);
+
+        // 2. Initial GET when config does not exist yet
+        const initialGet = createMockReqRes({
+          method: "GET",
+          url: "/api/corehub/config",
+          headers: readHeaders,
+        });
+        expect(await handleCoreHubRoute(initialGet.req, initialGet.res, microkernel, { auth: testAuth })).toBe(true);
+        const initialGetRes = await initialGet.getResult();
+        expect(initialGetRes.statusCode).toBe(200);
+        expect(initialGetRes.data.ok).toBe(true);
+        expect(initialGetRes.data.exists).toBe(false);
+
+        // 3. Initial PATCH without baseHash succeeds when config does not exist yet
+        const initPatch = createMockReqRes({
+          method: "PATCH",
+          url: "/api/corehub/config",
+          headers: adminHeaders,
+          body: {
+            patch: {
+              gateway: { auth: { token: "super-secret-token-value" } },
+              memory: { backend: "builtin" },
+            },
+          },
+        });
+        expect(await handleCoreHubRoute(initPatch.req, initPatch.res, microkernel, { auth: testAuth })).toBe(true);
+        const initPatchRes = await initPatch.getResult();
+        expect(initPatchRes.statusCode).toBe(200);
+        expect(initPatchRes.data.ok).toBe(true);
+        expect(typeof initPatchRes.data.hash).toBe("string");
+        expect(initPatchRes.data.hash.length).toBeGreaterThan(0);
+
+        // 4. Subsequent GET returns exists=true, hash, and redacts sensitive token
+        const loadedGet = createMockReqRes({
+          method: "GET",
+          url: "/api/corehub/config",
+          headers: readHeaders,
+        });
+        expect(await handleCoreHubRoute(loadedGet.req, loadedGet.res, microkernel, { auth: testAuth })).toBe(true);
+        const loadedGetRes = await loadedGet.getResult();
+        expect(loadedGetRes.statusCode).toBe(200);
+        expect(loadedGetRes.data.exists).toBe(true);
+        expect(loadedGetRes.data.hash).toBe(initPatchRes.data.hash);
+        expect(JSON.stringify(loadedGetRes.data.config)).not.toContain("super-secret-token-value");
+
+        const currentHash = loadedGetRes.data.hash as string;
+
+        // 5. Missing/blank baseHash when config exists fails with 400 (no silent overwrite)
+        const missingHashPatch = createMockReqRes({
+          method: "PATCH",
+          url: "/api/corehub/config",
+          headers: adminHeaders,
+          body: { patch: { memory: { backend: "qmd" } }, baseHash: "   " },
+        });
+        expect(
+          await handleCoreHubRoute(missingHashPatch.req, missingHashPatch.res, microkernel, { auth: testAuth }),
+        ).toBe(true);
+        const missingHashRes = await missingHashPatch.getResult();
+        expect(missingHashRes.statusCode).toBe(400);
+        expect(missingHashRes.data.ok).toBe(false);
+        expect(missingHashRes.data.error).toContain("base hash required");
+
+        // 6. Stale/mismatched baseHash returns 409 conflict with latest hash
+        const staleHashPatch = createMockReqRes({
+          method: "PATCH",
+          url: "/api/corehub/config",
+          headers: adminHeaders,
+          body: { patch: { memory: { backend: "qmd" } }, baseHash: "stale-hash-value" },
+        });
+        expect(
+          await handleCoreHubRoute(staleHashPatch.req, staleHashPatch.res, microkernel, { auth: testAuth }),
+        ).toBe(true);
+        const staleHashRes = await staleHashPatch.getResult();
+        expect(staleHashRes.statusCode).toBe(409);
+        expect(staleHashRes.data.ok).toBe(false);
+        expect(staleHashRes.data.conflict).toBe(true);
+        expect(staleHashRes.data.hash).toBe(currentHash);
+
+        // Verify disk config remained unchanged after 400 and 409
+        const diskBeforeValid = JSON.parse(fs.readFileSync(isolatedConfigPath, "utf8"));
+        expect(diskBeforeValid.memory.backend).toBe("builtin");
+
+        // 7. Matching baseHash succeeds with 200, updates patch, rotates hash, and preserves secret on disk
+        const validPatch = createMockReqRes({
+          method: "PATCH",
+          url: "/api/corehub/config",
+          headers: adminHeaders,
+          body: { patch: { memory: { backend: "qmd" } }, baseHash: currentHash },
+        });
+        expect(await handleCoreHubRoute(validPatch.req, validPatch.res, microkernel, { auth: testAuth })).toBe(true);
+        const validPatchRes = await validPatch.getResult();
+        expect(validPatchRes.statusCode).toBe(200);
+        expect(validPatchRes.data.ok).toBe(true);
+        expect(validPatchRes.data.hash).not.toBe(currentHash);
+        expect(validPatchRes.data.config.memory.backend).toBe("qmd");
+
+        const diskAfterValid = JSON.parse(fs.readFileSync(isolatedConfigPath, "utf8"));
+        expect(diskAfterValid.memory.backend).toBe("qmd");
+        expect(diskAfterValid.gateway.auth.token).toBe("super-secret-token-value");
+      } finally {
+        if (prevConfigPath === undefined) {
+          delete process.env.COREBLOW_CONFIG_PATH;
+        } else {
+          process.env.COREBLOW_CONFIG_PATH = prevConfigPath;
+        }
         await microkernel.registry.stopAll();
       }
     });

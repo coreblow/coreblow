@@ -137,6 +137,7 @@ import { ToolRegistry } from "../tools/tool-registry.js";
 import { TtsEngine } from "../tts/engine.js";
 import type { AuthRateLimiter } from "./auth-rate-limit.js";
 import { isLocalDirectRequest, resolveGatewayAuth, type ResolvedGatewayAuth } from "./auth.js";
+import { resolveBaseHashParam } from "./server-methods/base-hash.js";
 import {
   authorizeScopedGatewayHttpRequestOrReply,
   resolveTrustedHttpOperatorScopes,
@@ -4000,16 +4001,32 @@ export async function handleCoreHubRoute(
           return true;
         }
         const { snapshot, writeOptions } = await readConfigFileSnapshotForWrite();
-        const snapshotHash = resolveConfigSnapshotHash(snapshot);
-        const baseHash = typeof body.baseHash === "string" ? body.baseHash.trim() : undefined;
-        if (snapshot.exists && baseHash && snapshotHash && baseHash !== snapshotHash) {
-          sendJson(res, 409, {
-            ok: false,
-            conflict: true,
-            error: "config changed since last load; reload and retry",
-            hash: snapshotHash,
-          });
-          return true;
+        if (snapshot.exists) {
+          const snapshotHash = resolveConfigSnapshotHash(snapshot);
+          if (!snapshotHash) {
+            sendJson(res, 400, {
+              ok: false,
+              error: "config base hash unavailable; re-run GET /api/corehub/config and retry",
+            });
+            return true;
+          }
+          const baseHash = resolveBaseHashParam(body);
+          if (!baseHash) {
+            sendJson(res, 400, {
+              ok: false,
+              error: "config base hash required; re-run GET /api/corehub/config and retry",
+            });
+            return true;
+          }
+          if (baseHash !== snapshotHash) {
+            sendJson(res, 409, {
+              ok: false,
+              conflict: true,
+              error: "config changed since last load; reload and retry",
+              hash: snapshotHash,
+            });
+            return true;
+          }
         }
         const merged = applyMergePatch(snapshot.config, patch, {
           mergeObjectArraysById: true,
