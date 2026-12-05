@@ -5,6 +5,7 @@
  * transformations with zero stateful side effects.
  */
 
+import { createHash } from "node:crypto";
 import YAML from "yaml";
 
 // ---------------------------------------------------------------------------
@@ -149,12 +150,21 @@ export type DistillTrajectoryResult =
 /**
  * Deterministically normalizes a string into a lower-case kebab slug.
  */
-export function normalizeHyphenSlug(input: string): string {
-  return input
+const MAX_SKILL_SLUG_LENGTH = 64;
+
+export function normalizeHyphenSlug(input: string, maxLength = MAX_SKILL_SLUG_LENGTH): string {
+  const normalized = input
     .toLowerCase()
     .trim()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "");
+  if (normalized.length <= maxLength) {
+    return normalized;
+  }
+  const hashSuffix = createHash("sha256").update(normalized).digest("hex").slice(0, 8);
+  const prefixBudget = Math.max(8, maxLength - hashSuffix.length - 1);
+  const prefix = normalized.slice(0, prefixBudget).replace(/-+$/g, "");
+  return `${prefix}-${hashSuffix}`;
 }
 
 /**
