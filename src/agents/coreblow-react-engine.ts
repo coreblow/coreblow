@@ -27,7 +27,7 @@ import {
   appendTurnToUnifiedSession,
   upsertUnifiedSession,
 } from "../sessions/unified-session-store.js";
-import { getGlobalCredentialPoolManager } from "../providers/credential-pool.js";
+import { getGlobalCredentialPoolManager, maskApiKey } from "../providers/credential-pool.js";
 import { redactSecrets } from "../security/secret-redactor.js";
 import { getCheckpointManager } from "../security/checkpoint-manager.js";
 import { getEmergencyStopController } from "../security/emergency-stop.js";
@@ -78,6 +78,7 @@ export interface CoreBlowReActOptions {
   openAiApiKey?: string;
   geminiApiKey?: string;
   groqApiKey?: string;
+  openRouterApiKey?: string;
   localOllamaUrl?: string;
   maxTurns?: number;
   maxContextTokens?: number;
@@ -3113,6 +3114,8 @@ export interface AutoDiscoverEndpointOptions {
   openAiApiKey?: string;
   geminiApiKey?: string;
   groqApiKey?: string;
+  openRouterApiKey?: string;
+  requestedModel?: string;
   localOllamaUrl?: string;
   apiKey?: string;
 }
@@ -3122,6 +3125,70 @@ function extractApiKeyString(key: unknown): string | undefined {
     return key.trim();
   }
   return undefined;
+}
+
+function readAuthProfileProviderKey(providerId: string): string | undefined {
+  try {
+    const home = process.env.HOME ?? os.homedir();
+    if (!home) return undefined;
+    const stateDir = process.env.COREBLOW_STATE_DIR || path.join(home, ".coreblow");
+    const authPath = path.join(stateDir, "agents", "main", "agent", "auth-profiles.json");
+    if (!fs.existsSync(authPath)) return undefined;
+    const parsed = JSON.parse(fs.readFileSync(authPath, "utf8")) as {
+      profiles?: Record<string, { provider?: string; key?: string; apiKey?: string }>;
+    };
+    const profiles = parsed?.profiles ?? {};
+    const exact = profiles[`${providerId}:default`];
+    const exactKey = extractApiKeyString(exact?.key ?? exact?.apiKey);
+    if (exactKey) return exactKey;
+    for (const profile of Object.values(profiles)) {
+      if (profile?.provider?.toLowerCase() === providerId.toLowerCase()) {
+        const key = extractApiKeyString(profile.key ?? profile.apiKey);
+        if (key) return key;
+      }
+    }
+  } catch {
+    // ignore unreadable auth-profiles.json
+  }
+  return undefined;
+}
+
+function normalizeOpenRouterModelId(modelId: string | undefined): string | undefined {
+  if (!modelId) return modelId;
+  return modelId.toLowerCase().startsWith("openrouter/")
+    ? modelId.slice("openrouter/".length)
+    : modelId;
+}
+
+function writeRedactedRequestDebugDump(params: {
+  endpoint: string;
+  model?: string;
+  statusCode: number;
+  apiKey?: string;
+  errorText: string;
+}): void {
+  try {
+    const home = process.env.HOME ?? os.homedir();
+    if (!home) return;
+    const stateDir = process.env.COREBLOW_STATE_DIR || path.join(home, ".coreblow");
+    const dumpDir = path.join(stateDir, "logs", "debug");
+    fs.mkdirSync(dumpDir, { recursive: true, mode: 0o700 });
+    const filename = `request-dump-${Date.now()}.json`;
+    const payload = {
+      timestamp: new Date().toISOString(),
+      endpoint: params.endpoint,
+      model: params.model ?? null,
+      statusCode: params.statusCode,
+      authorization: params.apiKey ? `Bearer ${maskApiKey(params.apiKey)}` : null,
+      errorPreview: redactSecrets(params.errorText.slice(0, 2000)).redacted,
+    };
+    fs.writeFileSync(path.join(dumpDir, filename), JSON.stringify(payload, null, 2), {
+      encoding: "utf8",
+      mode: 0o600,
+    });
+  } catch {
+    // Best-effort debug dump only
+  }
 }
 
 /**
@@ -3140,6 +3207,24 @@ export async function autoDiscoverRuntimeEndpoints(
     cfg = loadConfig();
   } catch {
     // ignore
+  }
+
+  const openRouterKey =
+    opts.openRouterApiKey ||
+    process.env.OPENROUTER_API_KEY ||
+    extractApiKeyString(cfg?.models?.providers?.openrouter?.apiKey) ||
+    extractApiKeyString((cfg as Record<string, any> | undefined)?.providers?.openrouter?.apiKey) ||
+    getGlobalCredentialPoolManager().selectCredential("openrouter", { allowCrossProviderFallback: false })?.credential.apiKey ||
+    readAuthProfileProviderKey("openrouter");
+
+  // If the caller explicitly requested an openrouter/* model, route directly to OpenRouter first.
+  if (opts.requestedModel?.toLowerCase().startsWith("openrouter/") && openRouterKey) {
+    return {
+      providerUrl: "https://openrouter.ai/api/v1",
+      model: normalizeOpenRouterModelId(opts.requestedModel) || "openrouter/auto",
+      apiKey: openRouterKey,
+      source: opts.openRouterApiKey ? "Studio Settings (OpenRouter)" : "OpenRouter",
+    };
   }
 
   const anthropicKey =
@@ -3192,6 +3277,15 @@ export async function autoDiscoverRuntimeEndpoints(
       model: "llama-3.3-70b-versatile",
       apiKey: groqKey,
       source: opts.groqApiKey ? "Studio Settings (Groq)" : "Environment (GROQ_API_KEY)",
+    };
+  }
+
+  if (openRouterKey) {
+    return {
+      providerUrl: "https://openrouter.ai/api/v1",
+      model: normalizeOpenRouterModelId(opts.requestedModel) || "openrouter/auto",
+      apiKey: openRouterKey,
+      source: opts.openRouterApiKey ? "Studio Settings (OpenRouter)" : "Environment/Config (OPENROUTER_API_KEY)",
     };
   }
 
@@ -3422,12 +3516,17 @@ export async function runCoreBlowReActLoop(options: CoreBlowReActOptions): Promi
       openAiApiKey: options.openAiApiKey,
       geminiApiKey: options.geminiApiKey,
       groqApiKey: options.groqApiKey,
+      openRouterApiKey: options.openRouterApiKey,
+      requestedModel: model,
       localOllamaUrl: options.localOllamaUrl,
       apiKey: !isSelfLoop ? options.apiKey : undefined,
     });
     if (discovered) {
       providerUrl = discovered.providerUrl;
       model = (!model || model === "coding" || model === "deep") ? discovered.model : model;
+      if (providerUrl.includes("openrouter.ai")) {
+        model = normalizeOpenRouterModelId(model);
+      }
       apiKey = apiKey ?? discovered.apiKey;
     } else {
       // Upstream fallback: use local proxy, NEVER gateway port 19496
@@ -3529,10 +3628,13 @@ export async function runCoreBlowReActLoop(options: CoreBlowReActOptions): Promi
     );
     applyPromptCacheControl(conversation as ContextMessage[], isAnthropic);
 
-    // Up to 2 automatic failover hops per turn on 429 / transient server errors
+    // Up to 2 automatic failover hops per turn on 402 billing / 429 / transient server errors
     for (let hop = 0; hop <= 2; hop++) {
       const providerId = detectProviderIdFromTarget(effectiveEndpoint, effectiveModel);
-      const selectedCred = poolManager.selectCredential(providerId);
+      // Fail-closed on hop 0 and for custom endpoints: never silently hijack to an unrelated provider.
+      const selectedCred = poolManager.selectCredential(providerId, {
+        allowCrossProviderFallback: hop > 0 && providerId !== "custom",
+      });
 
       if (selectedCred && (!effectiveApiKey || hop > 0)) {
         currentKeyId = selectedCred.credential.id;
@@ -3541,6 +3643,10 @@ export async function runCoreBlowReActLoop(options: CoreBlowReActOptions): Promi
           effectiveEndpoint = getFallbackDefaultEndpoint(selectedCred.providerId, effectiveEndpoint);
           effectiveModel = getFallbackDefaultModel(selectedCred.providerId, effectiveModel);
         }
+      }
+
+      if (effectiveEndpoint.includes("openrouter.ai")) {
+        effectiveModel = normalizeOpenRouterModelId(effectiveModel);
       }
 
       const headers: Record<string, string> = {
@@ -3588,6 +3694,16 @@ export async function runCoreBlowReActLoop(options: CoreBlowReActOptions): Promi
       if (!response.ok) {
         lastErrText = await response.text();
 
+        if (response.status >= 400 && response.status < 500) {
+          writeRedactedRequestDebugDump({
+            endpoint: effectiveEndpoint,
+            model: effectiveModel,
+            statusCode: response.status,
+            apiKey: effectiveApiKey,
+            errorText: lastErrText,
+          });
+        }
+
         // Automatic context-overflow recovery: aggressively compress and retry turn
         if (isContextLengthExceededError(response.status, lastErrText)) {
           const aggressive = compressConversationIfNeeded(conversation as ContextMessage[], {
@@ -3601,13 +3717,18 @@ export async function runCoreBlowReActLoop(options: CoreBlowReActOptions): Promi
           }
         }
 
+        const isBillingError =
+          response.status === 402 ||
+          lastErrText.toLowerCase().includes("insufficient balance") ||
+          lastErrText.toLowerCase().includes("insufficient_quota");
+
         const isTransientOrRateLimit =
           response.status === 429 ||
           response.status === 502 ||
           response.status === 503 ||
           response.status === 529;
 
-        if (isTransientOrRateLimit) {
+        if (isBillingError || isTransientOrRateLimit) {
           if (currentKeyId) {
             const retryAfterSec = Number(response.headers.get("retry-after") ?? 0);
             poolManager.reportCredentialOutcome(currentKeyId, {

@@ -34,6 +34,9 @@ export interface PooledCredential {
   priority: number; // lower number = preferred / higher priority (1 before 2)
   enabled: boolean;
   cooldownUntilMs?: number;
+  disabledUntilMs?: number;
+  disabledReason?: "billing" | "auth_permanent";
+  billingErrorCount?: number;
   errorCount: number;
   lastUsedAtMs?: number;
   totalTokens: number;
@@ -106,11 +109,14 @@ export const DEFAULT_FALLBACK_CHAIN: readonly string[] = Object.freeze([
   "openai",
   "gemini",
   "groq",
+  "openrouter",
   "deepseek",
   "ollama",
 ]);
 
 const COOLDOWN_TIERS_MS = [30_000, 60_000, 180_000, 300_000] as const;
+const BILLING_BACKOFF_BASE_MS = 10 * 60 * 1000; // 10 minutes
+const BILLING_BACKOFF_MAX_MS = 24 * 60 * 60 * 1000; // 24 hours
 
 // ─── Key Masking Helper ─────────────────────────────────────────────────────
 
@@ -209,6 +215,9 @@ export class CredentialPoolManager {
       existing.priority = params.priority ?? existing.priority;
       existing.enabled = true;
       existing.cooldownUntilMs = undefined;
+      existing.disabledUntilMs = undefined;
+      existing.disabledReason = undefined;
+      existing.billingErrorCount = 0;
       existing.errorCount = 0;
       this.saveStoreAtomic();
       return existing;
@@ -270,6 +279,9 @@ export class CredentialPoolManager {
       for (const cred of pool) {
         if (!keyId || cred.id === keyId) {
           cred.cooldownUntilMs = undefined;
+          cred.disabledUntilMs = undefined;
+          cred.disabledReason = undefined;
+          cred.billingErrorCount = 0;
           cred.errorCount = 0;
         }
       }
@@ -315,7 +327,10 @@ export class CredentialPoolManager {
    * If all keys for the provider are in cooldown or none exist, executes Daybreak Failover
    * across the fallback chain.
    */
-  public selectCredential(targetProviderId: string): CredentialSelectionResult | null {
+  public selectCredential(
+    targetProviderId: string,
+    options?: { allowCrossProviderFallback?: boolean },
+  ): CredentialSelectionResult | null {
     const primary = targetProviderId.toLowerCase().trim();
     const now = Date.now();
 
@@ -329,6 +344,21 @@ export class CredentialPoolManager {
         providerId: primary,
         fallbackSwitched: false,
       };
+    }
+
+    // Fail-closed guard: never hijack an unconfigured/custom provider to an unrelated provider pool.
+    // Only allow cross-provider Daybreak failover when explicitly enabled (or when the primary
+    // provider has configured pool keys that are all exhausted/in cooldown).
+    const primaryPool = this.store.pools[primary] ?? [];
+    const canCrossProviderFallback =
+      options?.allowCrossProviderFallback === false
+        ? false
+        : options?.allowCrossProviderFallback === true
+          ? primary !== "custom"
+          : primary !== "custom" && primaryPool.length > 0;
+
+    if (!canCrossProviderFallback) {
+      return null;
     }
 
     // 2. Daybreak Fallback Chain
@@ -361,7 +391,10 @@ export class CredentialPoolManager {
   private pickHealthyKeyFromPool(providerId: string, now: number): PooledCredential | null {
     const pool = this.store.pools[providerId] ?? [];
     const healthy = pool.filter(
-      (k) => k.enabled && (!k.cooldownUntilMs || k.cooldownUntilMs <= now),
+      (k) =>
+        k.enabled &&
+        (!k.cooldownUntilMs || k.cooldownUntilMs <= now) &&
+        (!k.disabledUntilMs || k.disabledUntilMs <= now),
     );
 
     if (healthy.length === 0) {
@@ -394,6 +427,7 @@ export class CredentialPoolManager {
   ): {
     placedInCooldown: boolean;
     cooldownMs?: number;
+    disabledReason?: "billing" | "auth_permanent";
     estimatedCostUsd?: number;
   } {
     let targetCred: PooledCredential | undefined;
@@ -407,12 +441,34 @@ export class CredentialPoolManager {
     }
 
     const now = Date.now();
+    const errLower = (outcome.errorMessage ?? "").toLowerCase();
+    const isBillingError =
+      outcome.statusCode === 402 ||
+      errLower.includes("insufficient balance") ||
+      errLower.includes("insufficient_quota") ||
+      errLower.includes("credit balance");
+
+    if (isBillingError) {
+      targetCred.errorCount += 1;
+      targetCred.billingErrorCount = (targetCred.billingErrorCount ?? 0) + 1;
+      const exponent = Math.max(0, targetCred.billingErrorCount - 1);
+      const cooldownMs = Math.min(
+        BILLING_BACKOFF_MAX_MS,
+        BILLING_BACKOFF_BASE_MS * 2 ** exponent,
+      );
+      targetCred.disabledReason = "billing";
+      targetCred.disabledUntilMs = now + cooldownMs;
+      targetCred.cooldownUntilMs = now + cooldownMs;
+      this.saveStoreAtomic();
+      return { placedInCooldown: true, cooldownMs, disabledReason: "billing" };
+    }
+
     const isRateLimited = outcome.statusCode === 429;
     const isTransientError =
       outcome.statusCode === 502 ||
       outcome.statusCode === 503 ||
       outcome.statusCode === 529 ||
-      Boolean(outcome.errorMessage?.includes("overloaded") || outcome.errorMessage?.includes("rate limit"));
+      Boolean(errLower.includes("overloaded") || errLower.includes("rate limit"));
 
     if (isRateLimited || isTransientError) {
       targetCred.errorCount += 1;
@@ -426,6 +482,9 @@ export class CredentialPoolManager {
     if (outcome.ok) {
       targetCred.errorCount = 0;
       targetCred.cooldownUntilMs = undefined;
+      targetCred.disabledUntilMs = undefined;
+      targetCred.disabledReason = undefined;
+      targetCred.billingErrorCount = 0;
 
       const inTokens = outcome.inputTokens ?? 0;
       const outTokens = outcome.outputTokens ?? 0;

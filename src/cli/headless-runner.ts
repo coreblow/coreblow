@@ -15,6 +15,7 @@ const MAX_STDIN_BYTES = 10 * 1024 * 1024; // 10 MB
 
 export interface HeadlessRunOptions {
   prompt?: string;
+  promptStdin?: boolean;
   outputFormat?: "text" | "json" | "stream-json";
   model?: string;
   permissionMode?: string;
@@ -97,6 +98,7 @@ export function parseHeadlessArgs(argv: string[]): HeadlessRunOptions {
   const maxTurnsRaw = getFlagValue(argv, "--max-turns");
   const maxTurns = maxTurnsRaw ? parseInt(maxTurnsRaw, 10) : undefined;
   const bare = hasFlag(argv, "--bare");
+  const promptStdin = hasFlag(argv, "--prompt-stdin") || hasFlag(argv, "--stdin-stream");
 
   let prompt = typeof printPrompt === "string" ? printPrompt : undefined;
 
@@ -111,6 +113,7 @@ export function parseHeadlessArgs(argv: string[]): HeadlessRunOptions {
 
   return {
     prompt,
+    promptStdin,
     outputFormat,
     model,
     permissionMode,
@@ -130,9 +133,14 @@ export async function runHeadlessExecution(
   const startTime = Date.now();
   let fullPrompt = options.prompt || "";
 
-  // 1. Read stdin if piped and stream is provided or stdin is not TTY
-  const isPiped = options.stdinStream ? true : !process.stdin.isTTY;
-  if (isPiped) {
+  // 1. Read stdin only when an explicit stream/flag is passed, or when no prompt was given on non-TTY stdin.
+  //    Never block waiting on non-TTY stdin when -p/--prompt is already provided.
+  const shouldReadStdin = Boolean(
+    options.stdinStream ||
+      options.promptStdin ||
+      (!fullPrompt.trim() && !process.stdin.isTTY),
+  );
+  if (shouldReadStdin) {
     try {
       const stdinData = await readStreamWithLimit(
         options.stdinStream || process.stdin,

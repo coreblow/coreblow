@@ -24,20 +24,45 @@ const reset = '\x1b[0m';
 
 // ─── Config Helpers ──────────────────────────────────────────────
 
-const CONFIG_DIR = path.join(os.homedir(), '.coreblow');
-const CONFIG_FILE = path.join(CONFIG_DIR, 'coreblow.json');
+function resolveConfigDir(): string {
+    return process.env.COREBLOW_STATE_DIR || path.join(os.homedir(), '.coreblow');
+}
+
+function resolveConfigFile(): string {
+    return path.join(resolveConfigDir(), 'coreblow.json');
+}
+
+function loadAuthProfileKeys(): Record<string, string> {
+    const result: Record<string, string> = {};
+    try {
+        const authPath = path.join(resolveConfigDir(), 'agents', 'main', 'agent', 'auth-profiles.json');
+        if (!fs.existsSync(authPath)) return result;
+        const parsed = JSON.parse(fs.readFileSync(authPath, 'utf8')) as {
+            profiles?: Record<string, { provider?: string; key?: string; apiKey?: string }>;
+        };
+        for (const profile of Object.values(parsed?.profiles ?? {})) {
+            const prov = profile?.provider?.toLowerCase().trim();
+            const key = (profile?.key ?? profile?.apiKey ?? '').trim();
+            if (prov && key && !result[prov]) {
+                result[prov] = key;
+            }
+        }
+    } catch {}
+    return result;
+}
 
 function loadConfig(): Record<string, unknown> {
     try {
-        return JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')) as Record<string, unknown>;
+        return JSON.parse(fs.readFileSync(resolveConfigFile(), 'utf8')) as Record<string, unknown>;
     } catch {
         return {};
     }
 }
 
 function saveConfig(config: Record<string, unknown>): void {
-    fs.mkdirSync(CONFIG_DIR, { recursive: true });
-    fs.writeFileSync(CONFIG_FILE, JSON.stringify(config, null, 2) + '\n', 'utf8');
+    const dir = resolveConfigDir();
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'coreblow.json'), JSON.stringify(config, null, 2) + '\n', 'utf8');
 }
 
 // ─── Known Providers ─────────────────────────────────────────────
@@ -55,6 +80,8 @@ const PROVIDERS: ProviderMeta[] = [
     { id: 'openai', name: 'OpenAI', envKey: 'OPENAI_API_KEY', configPath: 'providers.openai.apiKey', docsUrl: 'https://platform.openai.com/api-keys', keyPrefix: 'sk-' },
     { id: 'anthropic', name: 'Anthropic', envKey: 'ANTHROPIC_API_KEY', configPath: 'providers.anthropic.apiKey', docsUrl: 'https://console.anthropic.com/settings/keys', keyPrefix: 'sk-ant-' },
     { id: 'google', name: 'Google AI (Gemini)', envKey: 'GOOGLE_API_KEY', configPath: 'providers.google.apiKey', docsUrl: 'https://aistudio.google.com/apikey', keyPrefix: 'AIza' },
+    { id: 'openrouter', name: 'OpenRouter', envKey: 'OPENROUTER_API_KEY', configPath: 'providers.openrouter.apiKey', docsUrl: 'https://openrouter.ai/keys', keyPrefix: 'sk-or-' },
+    { id: 'groq', name: 'Groq', envKey: 'GROQ_API_KEY', configPath: 'providers.groq.apiKey', docsUrl: 'https://console.groq.com/keys', keyPrefix: 'gsk_' },
     { id: 'deepseek', name: 'DeepSeek', envKey: 'DEEPSEEK_API_KEY', configPath: 'providers.deepseek.apiKey', docsUrl: 'https://platform.deepseek.com/api-keys', keyPrefix: 'sk-' },
     { id: 'mistral', name: 'Mistral AI', envKey: 'MISTRAL_API_KEY', configPath: 'providers.mistral.apiKey', docsUrl: 'https://console.mistral.ai/api-keys' },
 ];
@@ -144,15 +171,44 @@ export function registerAuthCommand(parent: Command): void {
     // coreblow auth status — show which providers are configured
     cmd.command('status')
         .description('Show authentication status for all providers')
-        .action(() => {
+        .action(async () => {
             const config = loadConfig();
+            const authProfileKeys = loadAuthProfileKeys();
+            let maskedPools: Record<string, Array<{
+                apiKey: string;
+                enabled: boolean;
+                disabledReason?: string;
+                disabledUntilMs?: number;
+                cooldownUntilMs?: number;
+            }>> = {};
+            try {
+                const { getGlobalCredentialPoolManager } = await import('../../providers/credential-pool.js');
+                const configDir = resolveConfigDir();
+                const memoryPoolPath = path.join(configDir, 'memory', 'providers', 'credential-pools.json');
+                const poolBaseDir = fs.existsSync(memoryPoolPath)
+                    ? path.join(configDir, 'memory')
+                    : configDir;
+                maskedPools = getGlobalCredentialPoolManager(poolBaseDir).getMaskedPools().pools;
+            } catch {}
 
+            const now = Date.now();
             console.log(`\n  ${bold}Provider Authentication Status${reset}\n`);
 
             for (const p of PROVIDERS) {
-                const configKey = getNestedValue(config, p.configPath) as string | undefined;
+                const directConfigKey = getNestedValue(config, p.configPath) as string | undefined;
+                const modelsConfigKey = getNestedValue(config, `models.${p.configPath}`) as string | undefined;
+                const configKey =
+                    (typeof directConfigKey === 'string' && directConfigKey.trim())
+                        ? directConfigKey.trim()
+                        : (typeof modelsConfigKey === 'string' && modelsConfigKey.trim())
+                            ? modelsConfigKey.trim()
+                            : undefined;
                 const envKey = process.env[p.envKey];
-                const key = configKey || envKey;
+                const authProfileKey = authProfileKeys[p.id];
+                const poolKeys = (maskedPools[p.id] ?? []).filter((k) => k.enabled);
+                const billingDisabledKeys = poolKeys.filter(
+                    (k) => k.disabledReason === 'billing' && typeof k.disabledUntilMs === 'number' && k.disabledUntilMs > now,
+                );
 
                 let status: string;
                 let source: string;
@@ -162,6 +218,19 @@ export function registerAuthCommand(parent: Command): void {
                 } else if (envKey) {
                     status = `${green}✓ env${reset}`;
                     source = `${dim}(env: ${p.envKey})${reset}`;
+                } else if (authProfileKey) {
+                    status = `${green}✓ auth-profile${reset}`;
+                    source = `${dim}(auth-profiles: ${maskKey(authProfileKey)})${reset}`;
+                } else if (poolKeys.length > 0) {
+                    if (billingDisabledKeys.length === poolKeys.length) {
+                        const soonestMs = Math.min(...billingDisabledKeys.map((k) => k.disabledUntilMs ?? now));
+                        const minsLeft = Math.max(1, Math.ceil((soonestMs - now) / 60_000));
+                        status = `${yellow}⚠ billing cooldown${reset}`;
+                        source = `${dim}(pool: ${poolKeys.length} key, ${poolKeys[0].apiKey}, retry ~${minsLeft}m)${reset}`;
+                    } else {
+                        status = `${green}✓ pool${reset}`;
+                        source = `${dim}(pool: ${poolKeys.length} key, ${poolKeys[0].apiKey})${reset}`;
+                    }
                 } else {
                     status = `${dim}○ not set${reset}`;
                     source = '';
