@@ -5,8 +5,16 @@ import { runRegisteredCli } from "../test-utils/command-runner.js";
 const modelsStatusCommand = vi.fn().mockResolvedValue(undefined);
 const noopAsync = vi.fn(async () => undefined);
 const modelsAuthLoginCommand = vi.fn().mockResolvedValue(undefined);
+const authRemoveCommand = vi.fn().mockResolvedValue({ removedCount: 1, affectedProviders: [] });
+const authResetCommand = vi.fn().mockResolvedValue({ resetCount: 1 });
+const modelsRemoveCommand = vi.fn().mockResolvedValue(undefined);
 
 vi.mock("../commands/models.js", () => ({
+  authAddCommand: noopAsync,
+  authInteractiveMenuCommand: noopAsync,
+  authListCommand: noopAsync,
+  authRemoveCommand,
+  authResetCommand,
   modelsStatusCommand,
   modelsAliasesAddCommand: noopAsync,
   modelsAliasesListCommand: noopAsync,
@@ -27,6 +35,7 @@ vi.mock("../commands/models.js", () => ({
   modelsImageFallbacksListCommand: noopAsync,
   modelsImageFallbacksRemoveCommand: noopAsync,
   modelsListCommand: noopAsync,
+  modelsRemoveCommand,
   modelsScanCommand: noopAsync,
   modelsSetCommand: noopAsync,
   modelsSetImageCommand: noopAsync,
@@ -43,6 +52,9 @@ describe("models cli", () => {
   beforeEach(() => {
     modelsAuthLoginCommand.mockClear();
     modelsStatusCommand.mockClear();
+    authRemoveCommand.mockClear();
+    authResetCommand.mockClear();
+    modelsRemoveCommand.mockClear();
   });
 
   function createProgram() {
@@ -111,6 +123,30 @@ describe("models cli", () => {
       const error = err as { exitCode?: number };
       expect(error.exitCode).toBe(0);
     }
+  });
+
+  it("hides models auth from help while routing logout/reset and models remove", async () => {
+    const program = createProgram();
+    const models = program.commands.find((cmd) => cmd.name() === "models");
+    expect(models?.helpInformation()).not.toContain("\n  auth ");
+
+    await runModelsCommand(["models", "auth", "logout", "openrouter:default", "--yes"]);
+    expect(authRemoveCommand).toHaveBeenCalledWith(
+      expect.objectContaining({ target: "openrouter:default", yes: true }),
+      expect.any(Object),
+    );
+
+    await runModelsCommand(["models", "auth", "reset", "openrouter"]);
+    expect(authResetCommand).toHaveBeenCalledWith(
+      expect.objectContaining({ target: "openrouter" }),
+      expect.any(Object),
+    );
+
+    await runModelsCommand(["models", "remove", "openrouter/test", "--yes"]);
+    expect(modelsRemoveCommand).toHaveBeenCalledWith(
+      expect.objectContaining({ target: "openrouter/test", yes: true }),
+      expect.any(Object),
+    );
   });
 
   it("outputs valid JSON for `model --json` without hanging", async () => {

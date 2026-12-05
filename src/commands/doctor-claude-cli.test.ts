@@ -229,7 +229,7 @@ describe("noteClaudeCliHealth", () => {
       expect(body).toContain("Headless Claude auth: OK (oauth).");
       expect(body).toContain(`CoreBlow auth profile: missing (${CLAUDE_CLI_PROFILE_ID})`);
       expect(body).toContain(
-        "coreblow models auth login --provider anthropic --method cli --set-default",
+        "coreblow auth login --provider anthropic --method cli --set-default",
       );
       expect(body).toContain(
         "not created yet; it appears after the first Claude CLI turn in this workspace",
