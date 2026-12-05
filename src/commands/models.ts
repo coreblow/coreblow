@@ -1,3 +1,10 @@
+export {
+  authAddCommand,
+  authInteractiveMenuCommand,
+  authListCommand,
+  authRemoveCommand,
+  authResetCommand,
+} from "./auth/service.js";
 export { githubCopilotLoginCommand } from "../plugin-sdk/provider-auth-login.js";
 export {
   modelsAliasesAddCommand,
@@ -29,6 +36,7 @@ export {
   modelsImageFallbacksRemoveCommand,
 } from "./models/image-fallbacks.js";
 export { modelsListCommand, modelsStatusCommand } from "./models/list.js";
+export { modelsRemoveCommand } from "./models/remove.js";
 export { modelsScanCommand } from "./models/scan.js";
 export { modelsSetCommand } from "./models/set.js";
 export { modelsSetImageCommand } from "./models/set-image.js";

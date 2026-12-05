@@ -291,7 +291,7 @@ export function noteClaudeCliHealth(
     lines.push("- Headless Claude auth: unavailable without interactive prompting.");
     fixHints.push(
       `- Fix: run ${formatCliCommand("claude auth login")}, then ${formatCliCommand(
-        "coreblow models auth login --provider anthropic --method cli --set-default",
+        "coreblow auth login --provider anthropic --method cli --set-default",
       )}.`,
     );
   }
@@ -300,7 +300,7 @@ export function noteClaudeCliHealth(
     lines.push(`- CoreBlow auth profile: missing (${CLAUDE_CLI_PROFILE_ID}) in ${authStorePath}.`);
     fixHints.push(
       `- Fix: run ${formatCliCommand(
-        "coreblow models auth login --provider anthropic --method cli --set-default",
+        "coreblow auth login --provider anthropic --method cli --set-default",
       )}.`,
     );
   } else if (storedProfile.provider !== CLAUDE_CLI_PROVIDER) {
@@ -309,7 +309,7 @@ export function noteClaudeCliHealth(
     );
     fixHints.push(
       `- Fix: rerun ${formatCliCommand(
-        "coreblow models auth login --provider anthropic --method cli --set-default",
+        "coreblow auth login --provider anthropic --method cli --set-default",
       )} to rewrite the profile cleanly.`,
     );
   } else {

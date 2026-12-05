@@ -213,6 +213,20 @@ export function registerModelsCli(program: Command) {
       });
     });
 
+  models
+    .command("remove [target]")
+    .alias("rm")
+    .description("Remove a saved model, fallback, or alias (interactive picker when omitted)")
+    .option("--yes", "Skip confirmation prompt", false)
+    .action(async (target: string | undefined, opts) => {
+      await runModelsCommand(async () => {
+        await (await loadModelsCommands()).modelsRemoveCommand(
+          { target, yes: Boolean(opts.yes) },
+          defaultRuntime,
+        );
+      });
+    });
+
   const aliases = models.command("aliases").description(t("cli_help.models.commands.aliases"));
 
   aliases
@@ -367,7 +381,9 @@ export function registerModelsCli(program: Command) {
     });
   });
 
-  const auth = models.command("auth").description(t("cli_help.models.auth.description"));
+  const auth = models
+    .command("auth", { hidden: true })
+    .description(t("cli_help.models.auth.description"));
   auth.option("--agent <id>", t("cli_help.models.auth.options.agent"));
   auth.action(() => {
     auth.help();
@@ -392,6 +408,41 @@ export function registerModelsCli(program: Command) {
           },
           defaultRuntime,
         );
+      });
+    });
+
+  auth
+    .command("remove [target]")
+    .aliases(["rm", "logout"])
+    .description("Remove a saved auth profile or provider credential")
+    .option("--agent <id>", "Agent id")
+    .option("--yes", "Skip confirmation prompt", false)
+    .option("--purge-provider", "Also remove custom provider block from config")
+    .action(async (target: string | undefined, opts, command) => {
+      const agent =
+        resolveOptionFromCommand<string>(command, "agent") ?? (opts.agent as string | undefined);
+      await runModelsCommand(async () => {
+        await (await loadModelsCommands()).authRemoveCommand(
+          {
+            target,
+            agent,
+            yes: Boolean(opts.yes),
+            purgeProvider: opts.purgeProvider === true ? true : undefined,
+          },
+          defaultRuntime,
+        );
+      });
+    });
+
+  auth
+    .command("reset [target]")
+    .description("Reset cooldown or billing pause for a provider or profile")
+    .option("--agent <id>", "Agent id")
+    .action(async (target: string | undefined, opts, command) => {
+      const agent =
+        resolveOptionFromCommand<string>(command, "agent") ?? (opts.agent as string | undefined);
+      await runModelsCommand(async () => {
+        await (await loadModelsCommands()).authResetCommand({ target, agent }, defaultRuntime);
       });
     });
 
