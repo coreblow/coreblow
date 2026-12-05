@@ -1,3 +1,4 @@
+import { PROVIDER_ENV_API_KEY_CANDIDATES } from "../agents/model-auth-env-vars.js";
 import { normalizeProviderId } from "../agents/model-selection.js";
 import { shouldMoveSingleAccountChannelKey } from "../channels/plugins/setup-helpers.js";
 import type { CoreBlowConfig } from "../config/config.js";
@@ -895,6 +896,90 @@ export function normalizeCompatibilityConfigValues(cfg: CoreBlowConfig): {
     };
   };
 
+  const normalizeLegacyRootProvidersAuth = () => {
+    const rawRoot = next as Record<string, unknown>;
+    const hasRootProviders = Object.hasOwn(rawRoot, "providers");
+    const hasRootProvider = Object.hasOwn(rawRoot, "provider");
+    if (!hasRootProviders && !hasRootProvider) {
+      return;
+    }
+
+    const updatedRoot: Record<string, unknown> = { ...rawRoot };
+    const rawLegacyProviders = isRecord(rawRoot.providers) ? rawRoot.providers : undefined;
+    let nextModelsProviders: Record<string, Record<string, unknown>> | undefined;
+    let modelsProvidersChanged = false;
+    let nextEnvVars: Record<string, string> | undefined;
+    let envVarsChanged = false;
+
+    if (rawLegacyProviders) {
+      const existingModelsProviders = isRecord(next.models?.providers)
+        ? (next.models.providers as Record<string, Record<string, unknown>>)
+        : {};
+      const existingEnvVars = isRecord(next.env?.vars)
+        ? ({ ...next.env.vars } as Record<string, string>)
+        : {};
+
+      for (const [rawId, entry] of Object.entries(rawLegacyProviders)) {
+        const rawApiKey = isRecord(entry) && typeof entry.apiKey === "string" ? entry.apiKey.trim() : "";
+        if (!rawApiKey) {
+          continue;
+        }
+        const normalizedId = normalizeProviderId(rawId);
+        const existingModelProvider =
+          existingModelsProviders[rawId] ?? existingModelsProviders[normalizedId];
+        if (existingModelProvider && !existingModelProvider.apiKey) {
+          nextModelsProviders ??= { ...existingModelsProviders };
+          const targetKey = existingModelsProviders[rawId] ? rawId : normalizedId;
+          nextModelsProviders[targetKey] = {
+            ...existingModelProvider,
+            apiKey: rawApiKey,
+          };
+          modelsProvidersChanged = true;
+          changes.push(`Moved legacy root providers.${rawId}.apiKey → models.providers.${targetKey}.apiKey.`);
+          continue;
+        }
+
+        const envCandidates =
+          PROVIDER_ENV_API_KEY_CANDIDATES[normalizedId] ??
+          PROVIDER_ENV_API_KEY_CANDIDATES[rawId.toLowerCase()];
+        const envVar = envCandidates?.[0];
+        if (envVar) {
+          nextEnvVars ??= { ...existingEnvVars };
+          if (!nextEnvVars[envVar]) {
+            nextEnvVars[envVar] = rawApiKey;
+            envVarsChanged = true;
+            changes.push(`Moved legacy root providers.${rawId}.apiKey → env.vars.${envVar}.`);
+          }
+        }
+      }
+    }
+
+    if (hasRootProviders) {
+      delete updatedRoot.providers;
+      changes.push("Removed invalid root providers key from config.");
+    }
+    if (hasRootProvider) {
+      delete updatedRoot.provider;
+      changes.push("Removed invalid root provider key from config.");
+    }
+
+    if (modelsProvidersChanged && nextModelsProviders) {
+      updatedRoot.models = {
+        ...next.models,
+        providers: nextModelsProviders,
+      };
+    }
+    if (envVarsChanged && nextEnvVars) {
+      updatedRoot.env = {
+        ...next.env,
+        vars: nextEnvVars,
+      };
+    }
+
+    next = updatedRoot as CoreBlowConfig;
+  };
+
+  normalizeLegacyRootProvidersAuth();
   normalizeBrowserSsrFPolicyAlias();
   normalizeLegacyNanoBananaSkill();
   normalizeLegacyTalkConfig();

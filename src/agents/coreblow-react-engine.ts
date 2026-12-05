@@ -37,6 +37,7 @@ import {
   isContextLengthExceededError,
   type ContextMessage,
 } from "./context-compressor.js";
+import { resolveAgentDir, resolveDefaultAgentId } from "./agent-scope.js";
 import type { CoreBlowConfig } from "../config/config.js";
 
 export type ExecutionProfile = "Full access" | "Workspace" | "Guarded" | "Read-only";
@@ -3127,12 +3128,22 @@ function extractApiKeyString(key: unknown): string | undefined {
   return undefined;
 }
 
-function readAuthProfileProviderKey(providerId: string): string | undefined {
+function readAuthProfileProviderKey(
+  providerId: string,
+  cfg?: CoreBlowConfig,
+  agentId?: string,
+): string | undefined {
   try {
-    const home = process.env.HOME ?? os.homedir();
-    if (!home) return undefined;
-    const stateDir = process.env.COREBLOW_STATE_DIR || path.join(home, ".coreblow");
-    const authPath = path.join(stateDir, "agents", "main", "agent", "auth-profiles.json");
+    let authPath: string;
+    if (cfg) {
+      const targetAgent = agentId?.trim() || resolveDefaultAgentId(cfg);
+      authPath = path.join(resolveAgentDir(cfg, targetAgent), "auth-profiles.json");
+    } else {
+      const home = process.env.HOME ?? os.homedir();
+      if (!home) return undefined;
+      const stateDir = process.env.COREBLOW_STATE_DIR || path.join(home, ".coreblow");
+      authPath = path.join(stateDir, "agents", "main", "agent", "auth-profiles.json");
+    }
     if (!fs.existsSync(authPath)) return undefined;
     const parsed = JSON.parse(fs.readFileSync(authPath, "utf8")) as {
       profiles?: Record<string, { provider?: string; key?: string; apiKey?: string }>;
@@ -3213,9 +3224,8 @@ export async function autoDiscoverRuntimeEndpoints(
     opts.openRouterApiKey ||
     process.env.OPENROUTER_API_KEY ||
     extractApiKeyString(cfg?.models?.providers?.openrouter?.apiKey) ||
-    extractApiKeyString((cfg as Record<string, any> | undefined)?.providers?.openrouter?.apiKey) ||
     getGlobalCredentialPoolManager().selectCredential("openrouter", { allowCrossProviderFallback: false })?.credential.apiKey ||
-    readAuthProfileProviderKey("openrouter");
+    readAuthProfileProviderKey("openrouter", cfg);
 
   // If the caller explicitly requested an openrouter/* model, route directly to OpenRouter first.
   if (opts.requestedModel?.toLowerCase().startsWith("openrouter/") && openRouterKey) {

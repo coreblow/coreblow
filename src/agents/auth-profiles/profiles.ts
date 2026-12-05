@@ -5,6 +5,7 @@ import { findNormalizedProviderKey, normalizeProviderId } from "../provider-id.j
 import { dedupeProfileIds, listProfilesForProvider } from "./profile-list.js";
 import {
   ensureAuthProfileStoreForLocalUpdate,
+  ensureAuthProfileStoreWithoutExternalProfiles,
   saveAuthProfileStore,
   updateAuthProfileStoreWithLock,
 } from "./store.js";
@@ -161,6 +162,72 @@ export async function upsertAuthProfileWithLock(params: {
       return true;
     },
   });
+}
+
+export async function removeAuthProfileWithLock(params: {
+  profileId: string;
+  agentDir?: string;
+}): Promise<{ removed: boolean; provider?: string; store: AuthProfileStore | null }> {
+  const profileId = params.profileId.trim();
+  if (!profileId) {
+    return { removed: false, store: null };
+  }
+  const persisted = ensureAuthProfileStoreWithoutExternalProfiles(params.agentDir);
+  const existing = persisted.profiles[profileId];
+  if (!existing) {
+    return { removed: false, store: persisted };
+  }
+  const provider = existing.provider;
+  const providerKey = resolveProviderIdForAuth(provider);
+  const storeOrderKey = normalizeProviderId(provider);
+  let removed = false;
+  const store = await updateAuthProfileStoreWithLock({
+    agentDir: params.agentDir,
+    saveOptions: {
+      filterExternalAuthProfiles: false,
+      syncExternalCli: false,
+    },
+    updater: (draft) => {
+      let changed = false;
+      if (draft.profiles[profileId]) {
+        delete draft.profiles[profileId];
+        removed = true;
+        changed = true;
+      }
+      if (draft.usageStats?.[profileId]) {
+        delete draft.usageStats[profileId];
+        changed = true;
+        if (Object.keys(draft.usageStats).length === 0) {
+          draft.usageStats = undefined;
+        }
+      }
+      if (draft.order) {
+        const orderKey = findNormalizedProviderKey(draft.order, storeOrderKey) ?? storeOrderKey;
+        const currentOrder = draft.order[orderKey];
+        if (Array.isArray(currentOrder) && currentOrder.includes(profileId)) {
+          const nextOrder = currentOrder.filter((id) => id !== profileId);
+          if (nextOrder.length === 0) {
+            delete draft.order[orderKey];
+          } else {
+            draft.order[orderKey] = nextOrder;
+          }
+          if (Object.keys(draft.order).length === 0) {
+            draft.order = undefined;
+          }
+          changed = true;
+        }
+      }
+      if (draft.lastGood?.[providerKey] === profileId) {
+        delete draft.lastGood[providerKey];
+        if (Object.keys(draft.lastGood).length === 0) {
+          draft.lastGood = undefined;
+        }
+        changed = true;
+      }
+      return changed;
+    },
+  });
+  return { removed, provider: removed ? provider : undefined, store };
 }
 
 export async function removeProviderAuthProfilesWithLock(params: {

@@ -4,7 +4,9 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   CredentialPoolManager,
+  getGlobalCredentialPoolManager,
   maskApiKey,
+  resetGlobalCredentialPoolManagerForTest,
 } from "./credential-pool.js";
 
 describe("CredentialPoolManager (src/providers/credential-pool.ts)", () => {
@@ -186,6 +188,90 @@ describe("CredentialPoolManager (src/providers/credential-pool.ts)", () => {
       const masked = manager.getMaskedPools().pools.deepseek[0];
       expect(masked.disabledReason).toBe("billing");
       expect(masked.disabledUntilMs).toBeGreaterThan(Date.now());
+    });
+  });
+
+  describe("5. Disk mtime Auto-Reload & COREBLOW_STATE_DIR Isolation", () => {
+    it("reloads pool changes written by another process/manager without restart", () => {
+      const reader = new CredentialPoolManager(tempDir);
+      const writer = new CredentialPoolManager(tempDir);
+
+      const added = writer.addCredential({
+        providerId: "openrouter",
+        apiKey: "sk-or-v1-live-reload-9999",
+        label: "Live OpenRouter",
+      });
+
+      // Ensure mtime differs even on coarse filesystem clocks
+      const storePath = writer.getStorePath();
+      const bumped = new Date(Date.now() + 2_000);
+      fs.utimesSync(storePath, bumped, bumped);
+
+      const masked = reader.getMaskedPools();
+      expect(masked.pools.openrouter).toHaveLength(1);
+      expect(masked.pools.openrouter[0]?.id).toBe(added.id);
+
+      const removedCount = writer.removeProviderCredentials("openrouter");
+      expect(removedCount).toBe(1);
+      const bumped2 = new Date(Date.now() + 4_000);
+      fs.utimesSync(storePath, bumped2, bumped2);
+
+      expect(reader.getMaskedPools().pools.openrouter).toBeUndefined();
+    });
+
+    it("honors COREBLOW_STATE_DIR and falls back to legacy root providers pool path", () => {
+      const previousStateDir = process.env.COREBLOW_STATE_DIR;
+      process.env.COREBLOW_STATE_DIR = tempDir;
+      resetGlobalCredentialPoolManagerForTest();
+      try {
+        const legacyDir = path.join(tempDir, "providers");
+        fs.mkdirSync(legacyDir, { recursive: true });
+        fs.writeFileSync(
+          path.join(legacyDir, "credential-pools.json"),
+          JSON.stringify({
+            version: 1,
+            updatedAtMs: Date.now(),
+            fallbackChain: ["groq"],
+            pools: {
+              groq: [
+                {
+                  id: "key_groq_legacy",
+                  providerId: "groq",
+                  label: "Legacy Groq",
+                  apiKey: "gsk_legacy_12345678",
+                  priority: 1,
+                  enabled: true,
+                  errorCount: 0,
+                  totalTokens: 0,
+                  inputTokens: 0,
+                  outputTokens: 0,
+                  estimatedCostUsd: 0,
+                  createdAtMs: Date.now(),
+                },
+              ],
+            },
+            telemetry: {
+              daily: {},
+              monthly: {},
+              lifetime: { requests: 0, inputTokens: 0, outputTokens: 0, totalTokens: 0, estimatedCostUsd: 0, failovers: 0 },
+              byProvider: {},
+            },
+          }),
+          "utf8",
+        );
+
+        const pool = getGlobalCredentialPoolManager();
+        expect(pool.getStorePath()).toBe(path.join(tempDir, "memory", "providers", "credential-pools.json"));
+        expect(pool.getMaskedPools().pools.groq).toHaveLength(1);
+        expect(pool.getMaskedPools().pools.groq[0]?.id).toBe("key_groq_legacy");
+      } finally {
+        resetGlobalCredentialPoolManagerForTest();
+        if (previousStateDir === undefined) {
+          delete process.env.COREBLOW_STATE_DIR;
+        } else {
+          process.env.COREBLOW_STATE_DIR = previousStateDir;
+        }
+      }
     });
   });
 });

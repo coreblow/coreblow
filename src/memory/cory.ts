@@ -143,6 +143,10 @@ export function resolveHomeStateDir(customDir?: string): string {
         }
         return path.resolve(raw);
     }
+    const envStateDir = process.env.COREBLOW_STATE_DIR?.trim();
+    if (envStateDir) {
+        return path.join(path.resolve(envStateDir), 'memory');
+    }
     return path.join(os.homedir(), '.coreblow', 'memory');
 }
 

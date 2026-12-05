@@ -9,6 +9,7 @@ import { resolveAuthStorePath } from "./paths.js";
 import {
   clearLastGoodProfileWithLock,
   promoteAuthProfileInOrder,
+  removeAuthProfileWithLock,
   upsertAuthProfileWithLock,
 } from "./profiles.js";
 import {
@@ -451,6 +452,72 @@ describe("promoteAuthProfileInOrder", () => {
       expect(loadAuthProfileStoreForRuntime(agentDir).lastGood?.["openai-codex"]).toBe(
         goodProfileId,
       );
+    } finally {
+      if (previousStateDir === undefined) {
+        delete process.env.COREBLOW_STATE_DIR;
+      } else {
+        process.env.COREBLOW_STATE_DIR = previousStateDir;
+      }
+      fs.rmSync(stateDir, { recursive: true, force: true });
+    }
+  });
+
+  it("removes a single persisted auth profile and cleans usageStats, order, and lastGood", async () => {
+    const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "coreblow-auth-remove-single-"));
+    const agentDir = path.join(stateDir, "agents", "main", "agent");
+    const previousStateDir = process.env.COREBLOW_STATE_DIR;
+    process.env.COREBLOW_STATE_DIR = stateDir;
+    try {
+      fs.mkdirSync(agentDir, { recursive: true });
+      saveAuthProfileStore(
+        {
+          version: AUTH_STORE_VERSION,
+          profiles: {
+            "openrouter:default": {
+              type: "api_key",
+              provider: "openrouter",
+              key: "sk-or-test-1111",
+            },
+            "openrouter:backup": {
+              type: "api_key",
+              provider: "openrouter",
+              key: "sk-or-test-2222",
+            },
+          },
+          order: {
+            openrouter: ["openrouter:default", "openrouter:backup"],
+          },
+          lastGood: {
+            openrouter: "openrouter:default",
+          },
+          usageStats: {
+            "openrouter:default": { errorCount: 3, cooldownUntil: Date.now() + 60_000 },
+          },
+        },
+        agentDir,
+        { filterExternalAuthProfiles: false },
+      );
+
+      const result = await removeAuthProfileWithLock({
+        profileId: "openrouter:default",
+        agentDir,
+      });
+
+      expect(result.removed).toBe(true);
+      expect(result.provider).toBe("openrouter");
+
+      const after = loadAuthProfileStoreWithoutExternalProfiles(agentDir);
+      expect(after.profiles["openrouter:default"]).toBeUndefined();
+      expect(after.profiles["openrouter:backup"]).toBeDefined();
+      expect(after.order?.openrouter).toEqual(["openrouter:backup"]);
+      expect(after.lastGood?.openrouter).toBeUndefined();
+      expect(after.usageStats).toBeUndefined();
+
+      const missing = await removeAuthProfileWithLock({
+        profileId: "openrouter:nonexistent",
+        agentDir,
+      });
+      expect(missing.removed).toBe(false);
     } finally {
       if (previousStateDir === undefined) {
         delete process.env.COREBLOW_STATE_DIR;
