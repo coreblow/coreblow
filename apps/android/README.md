@@ -1,6 +1,6 @@
 # CoreBlow Android
 
-Android native app for CoreBlow — Autonomous AI agents that run anywhere.
+Android native app for CoreBlow — Self-hosted AI Agent-OS & enterprise gateway.
 
 **Status:** alpha
 

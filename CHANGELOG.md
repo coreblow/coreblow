@@ -232,7 +232,7 @@ parity with the reference architecture. Security audit clean, zero known vulnera
 
 ### Highlights
 
-First release candidate of CoreBlow — Autonomous AI agents platform.
+First release candidate of CoreBlow — Self-hosted AI Agent-OS & enterprise gateway.
 
 ### Changes
 
