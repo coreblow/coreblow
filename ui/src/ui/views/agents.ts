@@ -14,6 +14,11 @@ type AgentRow = {
    identity?: { name?: string };
 };
 
+export function buildAgentCanonicalSessionKey(agentId: string): string {
+   const normalized = (agentId || "").trim().toLowerCase() || "main";
+   return `agent:${normalized}:main`;
+}
+
 export function buildAgentsCreatePayload(input: {
    name?: string;
    workspace?: string;
@@ -118,6 +123,21 @@ export class AgentsView extends LitElement {
       this.loadData();
   }
 
+  private openAgentChat(agentId: string) {
+      const canonicalKey = buildAgentCanonicalSessionKey(agentId);
+      if (typeof this.app.chat?.selectSession === "function") {
+         this.app.chat.selectSession(canonicalKey);
+      } else {
+         this.app.chat.sessionKey = canonicalKey;
+         this.app.applySettings?.({ ...this.app.settings, sessionKey: canonicalKey });
+         const client = this.app.gateway?.getClient?.();
+         if (client?.connected) {
+            void client.request("chat.history", { sessionKey: canonicalKey }).catch(() => {});
+         }
+      }
+      this.app.setTab("chat" as any);
+  }
+
   private renderAgentCard(a: AgentRow) {
       const stateColor = a.state === "idle" ? "var(--success, #22c55e)" : a.state === "running" ? "var(--warning, #f59e0b)" : "var(--muted)";
       return html`
@@ -157,7 +177,7 @@ export class AgentsView extends LitElement {
 
             <div style="margin-top: 12px; display: flex; gap: 6px;">
                <button style="flex: 1; background: var(--accent); color: white; border: none; padding: 6px; border-radius: var(--radius-sm); cursor: pointer; font-size: 11px; font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 6px;"
-                @click=${() => { this.app.chat.sessionKey = a.id; this.app.setTab("chat" as any); }}>
+                @click=${() => this.openAgentChat(a.id)}>
                   ${renderIcon("messageSquare", "12px")}
                   <span>${t("tabs.chat")}</span>
                </button>

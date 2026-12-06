@@ -36,7 +36,7 @@ export class ConfigView extends LitElement {
   @state() loading = false;
   @state() saving = false;
   @state() saveStatus: { success: boolean; message: string } | null = null;
-  @state() configPath = "~/.coreblow/config.json";
+  @state() configPath = "~/.coreblow/coreblow.json";
   @state() snapshotHash: string | undefined = undefined;
 
   // Gateway Connection Form
@@ -116,31 +116,33 @@ export class ConfigView extends LitElement {
     }
   }
 
-  private buildInitialDefaults(): Record<string, unknown> {
+  public buildInitialDefaults(): Record<string, unknown> {
     const defaults: Record<string, unknown> = {
       gateway: {
         port: 19496,
         mode: "local",
         bind: "loopback",
         customBindHost: "127.0.0.1",
-        controlUi: true,
-        auth: { token: "", required: false },
-        tailscale: false,
+        controlUi: { enabled: true },
+        auth: { mode: "none" },
+        tailscale: { mode: "off" },
       },
       agents: {
         defaults: {
           model: "gemini-2.5-pro",
           workspace: "~/.coreblow/workspace",
-          thinkingDefault: "auto",
+          thinkingDefault: "adaptive",
           contextTokens: 1000000,
           timeoutSeconds: 600,
           maxConcurrent: 16,
         },
       },
       models: {
-        default: "gemini-2.5-pro",
-        providers: ["google", "openai", "anthropic", "ollama", "openrouter"],
-        mode: "direct",
+        mode: "merge",
+        providers: {},
+      },
+      session: {
+        dmScope: "per-channel-peer",
       },
       memory: {
         backend: "builtin",
@@ -148,25 +150,23 @@ export class ConfigView extends LitElement {
         qmd: {
           command: "qmd",
           searchMode: "query",
-          mcporterEnabled: false,
+          mcporter: { enabled: false },
         },
       },
       tools: {
-        autoApprove: ["read_file", "list_dir", "grep_search", "memory_search"],
-        requireApproval: ["run_command", "write_file", "git_push", "screen_capture"],
+        allow: ["read_file", "list_dir", "grep_search", "memory_search"],
         deny: [],
       },
       channels: {
-        telegram: { enabled: false, dmScope: "per-channel-peer" },
+        telegram: { enabled: false },
         discord: { enabled: false },
         slack: { enabled: false },
         signal: { enabled: false },
-        web: { enabled: false, port: 3000 },
       },
       browser: {
         enabled: true,
         headless: true,
-        color: "forest-teal",
+        color: "#0f766e",
         attachOnly: false,
       },
       logging: {
@@ -174,12 +174,13 @@ export class ConfigView extends LitElement {
         file: "~/.coreblow/logs/gateway.log",
         consoleLevel: "info",
         consoleStyle: "pretty",
-        redactSensitive: true,
+        redactSensitive: "tools",
       },
       ui: {
-        theme: "obsidian",
-        accentColor: "forest-teal",
-        assistantName: "CoreBlow",
+        seamColor: "#0f766e",
+        assistant: {
+          name: "CoreBlow",
+        },
       },
     };
     return defaults;

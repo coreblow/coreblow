@@ -183,11 +183,10 @@ export class McpView extends LitElement {
         console.warn("Failed to load tools catalog from gateway:", err);
       }
 
-      // 3. Assemble server list
+      // 3. Assemble server list (when live Gateway has 0 configured servers, show empty list rather than fake offline defaults)
       const serverNames = Object.keys(configuredServers);
       if (serverNames.length === 0) {
-        // Fallback to offline defaults if none configured yet
-        this.servers = [...OFFLINE_MCP_SERVERS];
+        this.servers = [];
       } else {
         this.servers = serverNames.map((name) => {
           const cfg = configuredServers[name] || {};
@@ -214,12 +213,20 @@ export class McpView extends LitElement {
   }
 
   async toggleServerEnabled(server: McpServerEntry) {
-    server.enabled = !server.enabled;
+    const prevEnabled = server.enabled;
+    const prevStatus = server.status;
+    server.enabled = !prevEnabled;
     server.status = server.enabled ? "configured" : "disabled";
     this.requestUpdate();
 
     const client = this.app?.gateway?.getClient();
-    if (!client?.connected) return;
+    if (!client?.connected) {
+      this.statusMessage = {
+        text: `MCP server "${server.name}" ${server.enabled ? "enabled" : "disabled"} locally (offline).`,
+        success: true,
+      };
+      return;
+    }
 
     try {
       await client.request("config.patch", {
@@ -232,12 +239,24 @@ export class McpView extends LitElement {
         }),
         baseHash: this.baseHash,
       });
+      await this.loadMcpRegistry();
+      this.statusMessage = {
+        text: `MCP server "${server.name}" ${server.enabled ? "enabled" : "disabled"}.`,
+        success: true,
+      };
     } catch (err) {
-      console.warn("Failed to toggle MCP server enabled:", err);
+      server.enabled = prevEnabled;
+      server.status = prevStatus;
+      this.statusMessage = {
+        text: `Failed to update server "${server.name}": ${err instanceof Error ? err.message : String(err)}`,
+        success: false,
+      };
+      this.requestUpdate();
     }
   }
 
   async deleteServer(serverName: string) {
+    const prevServers = [...this.servers];
     this.servers = this.servers.filter((s) => s.name !== serverName);
     this.requestUpdate();
 
@@ -259,9 +278,15 @@ export class McpView extends LitElement {
         }),
         baseHash: this.baseHash,
       });
+      await this.loadMcpRegistry();
       this.statusMessage = { text: `Removed MCP server "${serverName}".`, success: true };
     } catch (err) {
-      this.statusMessage = { text: `Failed to remove server: ${String(err)}`, success: false };
+      this.servers = prevServers;
+      this.statusMessage = {
+        text: `Failed to remove server: ${err instanceof Error ? err.message : String(err)}`,
+        success: false,
+      };
+      this.requestUpdate();
     }
   }
 
@@ -269,6 +294,7 @@ export class McpView extends LitElement {
     const name = this.newServerName.trim();
     if (!name) return;
 
+    const prevServers = [...this.servers];
     const newEntry: McpServerEntry = {
       name,
       transport: this.newServerTransport,
@@ -313,9 +339,15 @@ export class McpView extends LitElement {
         }),
         baseHash: this.baseHash,
       });
+      await this.loadMcpRegistry();
       this.statusMessage = { text: `Successfully registered MCP server "${name}".`, success: true };
     } catch (err) {
-      this.statusMessage = { text: `Failed to register server: ${String(err)}`, success: false };
+      this.servers = prevServers;
+      this.statusMessage = {
+        text: `Failed to register server: ${err instanceof Error ? err.message : String(err)}`,
+        success: false,
+      };
+      this.requestUpdate();
     }
   }
 

@@ -3,6 +3,27 @@ import { customElement, property, state } from "lit/decorators.js";
 import type { CoreBlowApp } from "../app.ts";
 import { renderIcon, type IconName } from "../icons.ts";
 
+export type DmScopeValue =
+  | "per-channel-peer"
+  | "per-peer"
+  | "per-account-channel-peer"
+  | "main";
+
+export type ChannelCredentialField = "botToken" | "token" | "account";
+
+export function resolveChannelCredentialField(channelId: string): ChannelCredentialField {
+  switch (channelId.trim().toLowerCase()) {
+    case "discord":
+      return "token";
+    case "signal":
+      return "account";
+    case "telegram":
+    case "slack":
+    default:
+      return "botToken";
+  }
+}
+
 export interface ChannelEntry {
   id: string;
   name: string;
@@ -12,7 +33,7 @@ export interface ChannelEntry {
   configured: boolean;
   connected: boolean;
   accountId: string;
-  dmScope: "per-channel-peer" | "per-peer" | "main";
+  dmScope: DmScopeValue;
   botToken?: string;
   lastInboundAt?: number | null;
   lastOutboundAt?: number | null;
@@ -101,6 +122,7 @@ export class ChannelsView extends LitElement {
   @state() disconnectConfirmId: string | null = null;
   @state() statusMessage: { success: boolean; text: string } | null = null;
   @state() baseHash: string | undefined = undefined;
+  @state() globalDmScope: DmScopeValue = "per-channel-peer";
 
   private wasConnected = false;
 
@@ -185,11 +207,15 @@ export class ChannelsView extends LitElement {
         channelDefaultAccountId?: Record<string, string>;
       }>("channels.status", { probe });
 
-      // 2. Fetch config for enabled state & dmScope
+      // 2. Fetch config for enabled state, channel credentials, & global session.dmScope
       let configChannels: Record<string, Record<string, unknown>> = {};
+      let globalDmScope: DmScopeValue = this.globalDmScope || "per-channel-peer";
       try {
         const configResult = await client.request<{
-          config?: { channels?: Record<string, Record<string, unknown>> };
+          config?: {
+            channels?: Record<string, Record<string, unknown>>;
+            session?: { dmScope?: DmScopeValue };
+          };
           baseHash?: string;
           hash?: string;
         }>("config.get", {});
@@ -197,10 +223,15 @@ export class ChannelsView extends LitElement {
         if (configResult?.config?.channels) {
           configChannels = configResult.config.channels;
         }
+        const configuredScope = configResult?.config?.session?.dmScope;
+        if (configuredScope) {
+          globalDmScope = configuredScope;
+        }
       } catch (err) {
         console.warn("Failed to load channel config:", err);
       }
 
+      this.globalDmScope = globalDmScope;
       const order = statusRes?.channelOrder || OFFLINE_CHANNEL_ORDER;
       const statusMap = statusRes?.channels || {};
       const accountsMap = statusRes?.channelAccounts || {};
@@ -212,11 +243,12 @@ export class ChannelsView extends LitElement {
         const accounts = accountsMap[id] || [];
         const firstAccount = accounts[0];
         const cfgEntry = configChannels[id] || {};
+        const credField = resolveChannelCredentialField(id);
+        const rawCred = cfgEntry[credField];
 
         const isConfigured = Boolean(summary?.configured ?? firstAccount?.configured ?? fallback?.configured);
         const isConnected = Boolean(summary?.connected ?? summary?.running ?? firstAccount?.connected ?? fallback?.connected);
         const isEnabled = typeof cfgEntry.enabled === "boolean" ? cfgEntry.enabled : fallback?.enabled ?? true;
-        const dmScope = (cfgEntry.dmScope as ChannelEntry["dmScope"]) || fallback?.dmScope || "per-channel-peer";
 
         return {
           id,
@@ -227,8 +259,8 @@ export class ChannelsView extends LitElement {
           configured: isConfigured,
           connected: isConnected,
           accountId: firstAccount?.accountId || "default",
-          dmScope,
-          botToken: typeof cfgEntry.botToken === "string" ? cfgEntry.botToken : undefined,
+          dmScope: globalDmScope,
+          botToken: typeof rawCred === "string" ? rawCred : undefined,
           lastInboundAt: firstAccount?.lastInboundAt ?? null,
           lastOutboundAt: firstAccount?.lastOutboundAt ?? null,
         };
@@ -268,7 +300,7 @@ export class ChannelsView extends LitElement {
         text: `${channel.name} ${next ? "enabled" : "disabled"}.`,
       };
       this.requestUpdate();
-      void this.loadChannels(false);
+      await this.loadChannels(false);
     } catch (err) {
       this.statusMessage = {
         success: false,
@@ -277,10 +309,11 @@ export class ChannelsView extends LitElement {
     }
   }
 
-  private async updateDmScope(channel: ChannelEntry, dmScope: ChannelEntry["dmScope"]) {
+  private async updateDmScope(_channel: ChannelEntry, dmScope: DmScopeValue) {
     const client = this.app?.gateway?.getClient();
     if (!client?.connected) {
-      channel.dmScope = dmScope;
+      this.globalDmScope = dmScope;
+      this.channels = this.channels.map((c) => ({ ...c, dmScope }));
       this.requestUpdate();
       return;
     }
@@ -288,22 +321,22 @@ export class ChannelsView extends LitElement {
     try {
       await client.request("config.patch", {
         raw: JSON.stringify({
-          channels: {
-            [channel.id]: { dmScope },
-          },
+          session: { dmScope },
         }),
         baseHash: this.baseHash,
       });
-      channel.dmScope = dmScope;
+      this.globalDmScope = dmScope;
+      this.channels = this.channels.map((c) => ({ ...c, dmScope }));
       this.statusMessage = {
         success: true,
-        text: `${channel.name} dmScope updated to ${dmScope}.`,
+        text: `Global DM session scope updated to ${dmScope}.`,
       };
       this.requestUpdate();
+      await this.loadChannels(false);
     } catch (err) {
       this.statusMessage = {
         success: false,
-        text: `Failed to update dmScope: ${err instanceof Error ? err.message : String(err)}`,
+        text: `Failed to update global DM session scope: ${err instanceof Error ? err.message : String(err)}`,
       };
     }
   }
@@ -312,11 +345,12 @@ export class ChannelsView extends LitElement {
     const token = this.editedTokens.get(channel.id);
     if (token === undefined) return;
 
+    const credField = resolveChannelCredentialField(channel.id);
     const client = this.app?.gateway?.getClient();
     if (!client?.connected) {
       channel.botToken = token;
       this.editedTokens.delete(channel.id);
-      this.statusMessage = { success: true, text: `Token stored locally (offline).` };
+      this.statusMessage = { success: true, text: `Credential stored locally (offline).` };
       this.requestUpdate();
       return;
     }
@@ -325,7 +359,7 @@ export class ChannelsView extends LitElement {
       await client.request("config.patch", {
         raw: JSON.stringify({
           channels: {
-            [channel.id]: { botToken: token },
+            [channel.id]: { [credField]: token },
           },
         }),
         baseHash: this.baseHash,
@@ -334,10 +368,10 @@ export class ChannelsView extends LitElement {
       this.editedTokens.delete(channel.id);
       this.statusMessage = {
         success: true,
-        text: `${channel.name} bot credentials saved.`,
+        text: `${channel.name} credentials saved (${credField}).`,
       };
       this.requestUpdate();
-      void this.loadChannels(false);
+      await this.loadChannels(false);
     } catch (err) {
       this.statusMessage = {
         success: false,
@@ -649,10 +683,10 @@ export class ChannelsView extends LitElement {
                             style="padding: 16px 18px; border-top: 1px solid var(--border-hairline); background: var(--surface-flat-muted); display: flex; flex-direction: column; gap: 14px;"
                           >
                             <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px;">
-                              <!-- dmScope Selector -->
+                              <!-- Global DM Session Scope Selector -->
                               <div>
                                 <label for="ch-scope-${ch.id}" style="display: block; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-strong); margin-bottom: 6px;">
-                                  DM Session Scope
+                                  Global DM Session Scope
                                 </label>
                                 <select
                                   id="ch-scope-${ch.id}"
@@ -660,11 +694,14 @@ export class ChannelsView extends LitElement {
                                   @change=${(e: Event) =>
                                     this.updateDmScope(
                                       ch,
-                                      (e.target as HTMLSelectElement).value as ChannelEntry["dmScope"],
+                                      (e.target as HTMLSelectElement).value as DmScopeValue,
                                     )}
                                 >
                                   <option value="per-channel-peer" ?selected=${ch.dmScope === "per-channel-peer"}>
                                     per-channel-peer (isolated per platform)
+                                  </option>
+                                  <option value="per-account-channel-peer" ?selected=${ch.dmScope === "per-account-channel-peer"}>
+                                    per-account-channel-peer (isolated per account)
                                   </option>
                                   <option value="per-peer" ?selected=${ch.dmScope === "per-peer"}>
                                     per-peer (shared across instances)
@@ -674,14 +711,18 @@ export class ChannelsView extends LitElement {
                                   </option>
                                 </select>
                                 <div style="font-size: 11px; color: var(--muted); margin-top: 4px;">
-                                  Controls session boundary isolation for direct messages.
+                                  Global session setting (<code>session.dmScope</code>) applied across all direct message channels.
                                 </div>
                               </div>
 
-                              <!-- Bot Token / Secret Credential -->
+                              <!-- Channel Credential -->
                               <div>
                                 <label for="ch-token-${ch.id}" style="display: block; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-strong); margin-bottom: 6px;">
-                                  Bot Token / API Secret
+                                  ${resolveChannelCredentialField(ch.id) === "account"
+                                    ? "Signal Account (E.164)"
+                                    : resolveChannelCredentialField(ch.id) === "token"
+                                      ? "Bot Token (Discord)"
+                                      : "Bot Token / API Secret"}
                                 </label>
                                 <div style="display: flex; gap: 8px;">
                                   <div style="position: relative; flex: 1;">

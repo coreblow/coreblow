@@ -185,6 +185,37 @@ export const OFFLINE_PROVIDERS: ProviderSlot[] = [
   },
 ];
 
+const PROVIDER_ENV_VARS: Readonly<Record<string, string>> = {
+  google: "GEMINI_API_KEY",
+  anthropic: "ANTHROPIC_API_KEY",
+  openai: "OPENAI_API_KEY",
+  deepseek: "DEEPSEEK_API_KEY",
+  openrouter: "OPENROUTER_API_KEY",
+};
+
+const PROVIDER_DEFAULT_BASE_URLS: Readonly<Record<string, string>> = {
+  google: "https://generativelanguage.googleapis.com/v1beta",
+  anthropic: "https://api.anthropic.com/v1",
+  openai: "https://api.openai.com/v1",
+  deepseek: "https://api.deepseek.com/v1",
+  ollama: "http://127.0.0.1:11434",
+  openrouter: "https://openrouter.ai/api/v1",
+};
+
+function maskSecretPreview(raw: unknown): string | undefined {
+  if (typeof raw === "string" && raw.trim()) {
+    const trimmed = raw.trim();
+    return `${trimmed.slice(0, 6)}••••••••••••`;
+  }
+  if (raw && typeof raw === "object" && "source" in raw && "id" in raw) {
+    const ref = raw as { source?: string; id?: string };
+    if (ref.source && ref.id) {
+      return `ref:${ref.source}:${ref.id}`;
+    }
+  }
+  return undefined;
+}
+
 @customElement("coreblow-models-view")
 export class ModelsView extends LitElement {
   @property({ attribute: false }) app!: CoreBlowApp;
@@ -193,7 +224,8 @@ export class ModelsView extends LitElement {
   @state() providers: ProviderSlot[] = [...OFFLINE_PROVIDERS];
   @state() primaryModel = "gemini-2.5-pro";
   @state() fallbackModel = "claude-3-7-sonnet";
-  @state() routingMode: "direct" | "pool" | "fallback" = "direct";
+  @state() fallbackModels: string[] = [];
+  @state() routingMode: "merge" | "replace" = "merge";
   @state() loading = false;
   @state() searchQuery = "";
   @state() selectedProvider = "all";
@@ -202,6 +234,9 @@ export class ModelsView extends LitElement {
   @state() baseHash: string | null = null;
   @state() statusMessage: { text: string; success: boolean } | null = null;
   @state() expandedProviderId: string | null = null;
+
+  private configProviders: Record<string, { baseUrl?: string; apiKey?: unknown; models?: unknown[] }> =
+    {};
 
   createRenderRoot() {
     return this;
@@ -269,15 +304,27 @@ export class ModelsView extends LitElement {
         console.warn("Failed to load models list from gateway:", err);
       }
 
-      // 2. Fetch config for primary, fallback, mode, and providers
+      // 2. Fetch config for primary, fallback, mode, env vars, plugins, and providers
       try {
         const configResult = await client.request<{
           config?: {
-            agents?: { defaults?: { model?: string } };
+            agents?: {
+              defaults?: {
+                model?: string | { primary?: string; fallbacks?: string[] };
+              };
+            };
+            env?: {
+              vars?: Record<string, string>;
+            };
+            plugins?: {
+              entries?: Record<string, { enabled?: boolean }>;
+            };
             models?: {
-              default?: string;
-              mode?: "direct" | "pool" | "fallback";
-              providers?: Record<string, { enabled?: boolean; apiKey?: string; baseUrl?: string }>;
+              mode?: "merge" | "replace";
+              providers?: Record<
+                string,
+                { baseUrl?: string; apiKey?: unknown; models?: unknown[] }
+              >;
             };
           };
           baseHash?: string;
@@ -287,29 +334,50 @@ export class ModelsView extends LitElement {
         this.baseHash = configResult?.baseHash ?? configResult?.hash ?? null;
         const cfg = configResult?.config;
 
-        if (cfg?.agents?.defaults?.model) {
-          this.primaryModel = cfg.agents.defaults.model;
+        const configuredModel = cfg?.agents?.defaults?.model;
+        if (typeof configuredModel === "string") {
+          this.primaryModel = configuredModel;
+          this.fallbackModels = [];
+          this.fallbackModel = "";
+        } else if (configuredModel && typeof configuredModel === "object") {
+          if (typeof configuredModel.primary === "string" && configuredModel.primary) {
+            this.primaryModel = configuredModel.primary;
+          }
+          const fallbacks = Array.isArray(configuredModel.fallbacks)
+            ? configuredModel.fallbacks.filter((f): f is string => typeof f === "string" && f.length > 0)
+            : [];
+          this.fallbackModels = fallbacks;
+          this.fallbackModel = fallbacks[0] ?? "";
         }
-        if (cfg?.models?.default) {
-          this.fallbackModel = cfg.models.default;
-        }
-        if (cfg?.models?.mode) {
+
+        if (cfg?.models?.mode === "merge" || cfg?.models?.mode === "replace") {
           this.routingMode = cfg.models.mode;
         }
 
-        if (cfg?.models?.providers) {
-          this.providers = this.providers.map((p) => {
-            const cp = cfg.models?.providers?.[p.id];
-            if (!cp) return p;
-            return {
-              ...p,
-              enabled: cp.enabled ?? p.enabled,
-              configured: Boolean(cp.apiKey || cp.baseUrl || p.configured),
-              baseUrl: cp.baseUrl || p.baseUrl,
-              keyMasked: cp.apiKey ? `${cp.apiKey.slice(0, 6)}••••••••••••` : p.keyMasked,
-            };
-          });
-        }
+        this.configProviders = cfg?.models?.providers ?? {};
+        const envVars = cfg?.env?.vars ?? {};
+        const pluginEntries = cfg?.plugins?.entries ?? {};
+
+        this.providers = this.providers.map((p) => {
+          const cp = this.configProviders[p.id];
+          const envKeyName = PROVIDER_ENV_VARS[p.id];
+          const envKeyVal = envKeyName ? envVars[envKeyName] : undefined;
+          const googleAltVal = p.id === "google" ? envVars.GOOGLE_API_KEY : undefined;
+          const rawKey = cp?.apiKey ?? envKeyVal ?? googleAltVal;
+          const masked = maskSecretPreview(rawKey);
+          const pluginEntry = pluginEntries[p.id];
+          const enabled =
+            typeof pluginEntry?.enabled === "boolean" ? pluginEntry.enabled : p.enabled;
+          const configured = Boolean(rawKey || cp?.baseUrl || (p.id === "ollama" && p.configured));
+
+          return {
+            ...p,
+            enabled,
+            configured,
+            baseUrl: cp?.baseUrl || p.baseUrl,
+            keyMasked: masked ?? (p.id === "ollama" ? p.keyMasked : undefined),
+          };
+        });
       } catch (err) {
         console.warn("Failed to load models config:", err);
       }
@@ -321,14 +389,22 @@ export class ModelsView extends LitElement {
   }
 
   private syncActiveFlags() {
+    const fallbackSet = new Set(
+      this.fallbackModels.length > 0
+        ? this.fallbackModels
+        : this.fallbackModel
+          ? [this.fallbackModel]
+          : [],
+    );
     this.models = this.models.map((m) => ({
       ...m,
       isPrimary: m.id === this.primaryModel,
-      isFallback: m.id === this.fallbackModel,
+      isFallback: fallbackSet.has(m.id),
     }));
   }
 
   async setPrimaryModel(modelId: string) {
+    const prevPrimary = this.primaryModel;
     this.primaryModel = modelId;
     this.syncActiveFlags();
 
@@ -338,21 +414,32 @@ export class ModelsView extends LitElement {
       return;
     }
 
+    const modelPatch =
+      this.fallbackModels.length > 0
+        ? { primary: modelId, fallbacks: this.fallbackModels }
+        : { primary: modelId };
+
     try {
       await client.request("config.patch", {
         raw: JSON.stringify({
-          agents: { defaults: { model: modelId } },
+          agents: { defaults: { model: modelPatch } },
         }),
         baseHash: this.baseHash,
       });
+      await this.loadModelsAndConfig();
       this.statusMessage = { text: `Default primary model set to ${modelId}.`, success: true };
     } catch (err) {
+      this.primaryModel = prevPrimary;
+      this.syncActiveFlags();
       this.statusMessage = { text: `Failed to set primary model: ${String(err)}`, success: false };
     }
   }
 
   async setFallbackModel(modelId: string) {
+    const prevFallback = this.fallbackModel;
+    const prevFallbacks = [...this.fallbackModels];
     this.fallbackModel = modelId;
+    this.fallbackModels = [modelId];
     this.syncActiveFlags();
 
     const client = this.app?.gateway?.getClient();
@@ -364,22 +451,34 @@ export class ModelsView extends LitElement {
     try {
       await client.request("config.patch", {
         raw: JSON.stringify({
-          models: { default: modelId },
+          agents: {
+            defaults: {
+              model: {
+                ...(this.primaryModel ? { primary: this.primaryModel } : {}),
+                fallbacks: [modelId],
+              },
+            },
+          },
         }),
         baseHash: this.baseHash,
       });
+      await this.loadModelsAndConfig();
       this.statusMessage = { text: `Fallback model set to ${modelId}.`, success: true };
     } catch (err) {
+      this.fallbackModel = prevFallback;
+      this.fallbackModels = prevFallbacks;
+      this.syncActiveFlags();
       this.statusMessage = { text: `Failed to set fallback model: ${String(err)}`, success: false };
     }
   }
 
-  async setRoutingMode(mode: "direct" | "pool" | "fallback") {
+  async setRoutingMode(mode: "merge" | "replace") {
+    const prevMode = this.routingMode;
     this.routingMode = mode;
 
     const client = this.app?.gateway?.getClient();
     if (!client?.connected) {
-      this.statusMessage = { text: `Routing mode updated to ${mode} (offline mode).`, success: true };
+      this.statusMessage = { text: `Models merge mode updated to ${mode} (offline mode).`, success: true };
       return;
     }
 
@@ -390,32 +489,51 @@ export class ModelsView extends LitElement {
         }),
         baseHash: this.baseHash,
       });
-      this.statusMessage = { text: `Routing mode set to ${mode}.`, success: true };
+      await this.loadModelsAndConfig();
+      this.statusMessage = { text: `Models merge mode set to ${mode}.`, success: true };
     } catch (err) {
-      this.statusMessage = { text: `Failed to set routing mode: ${String(err)}`, success: false };
+      this.routingMode = prevMode;
+      this.statusMessage = { text: `Failed to set models merge mode: ${String(err)}`, success: false };
     }
   }
 
   async toggleProviderEnabled(slot: ProviderSlot) {
-    slot.enabled = !slot.enabled;
+    const prevEnabled = slot.enabled;
+    slot.enabled = !prevEnabled;
     this.requestUpdate();
 
     const client = this.app?.gateway?.getClient();
-    if (!client?.connected) return;
+    if (!client?.connected) {
+      this.statusMessage = {
+        text: `${slot.name} ${slot.enabled ? "enabled" : "disabled"} (offline mode).`,
+        success: true,
+      };
+      return;
+    }
 
     try {
       await client.request("config.patch", {
         raw: JSON.stringify({
-          models: {
-            providers: {
+          plugins: {
+            entries: {
               [slot.id]: { enabled: slot.enabled },
             },
           },
         }),
         baseHash: this.baseHash,
       });
+      await this.loadModelsAndConfig();
+      this.statusMessage = {
+        text: `${slot.name} ${slot.enabled ? "enabled" : "disabled"}.`,
+        success: true,
+      };
     } catch (err) {
-      console.warn("Failed to toggle provider enabled:", err);
+      slot.enabled = prevEnabled;
+      this.requestUpdate();
+      this.statusMessage = {
+        text: `Failed to toggle ${slot.name}: ${err instanceof Error ? err.message : String(err)}`,
+        success: false,
+      };
     }
   }
 
@@ -423,8 +541,10 @@ export class ModelsView extends LitElement {
     const key = this.editedKeys.get(slot.id);
     if (!key) return;
 
+    const prevConfigured = slot.configured;
+    const prevKeyMasked = slot.keyMasked;
     slot.configured = true;
-    slot.keyMasked = `${key.slice(0, 6)}••••••••••••`;
+    slot.keyMasked = maskSecretPreview(key);
     this.editedKeys.delete(slot.id);
     this.requestUpdate();
 
@@ -434,19 +554,45 @@ export class ModelsView extends LitElement {
       return;
     }
 
+    const existingProvider = this.configProviders[slot.id];
+    const envVar = PROVIDER_ENV_VARS[slot.id];
+    const patchPayload =
+      existingProvider || !envVar
+        ? {
+            models: {
+              providers: {
+                [slot.id]: {
+                  baseUrl:
+                    existingProvider?.baseUrl ||
+                    slot.baseUrl ||
+                    PROVIDER_DEFAULT_BASE_URLS[slot.id] ||
+                    `https://api.${slot.id}.com/v1`,
+                  apiKey: key,
+                  models: Array.isArray(existingProvider?.models) ? existingProvider.models : [],
+                },
+              },
+            },
+          }
+        : {
+            env: {
+              vars: {
+                [envVar]: key,
+              },
+            },
+          };
+
     try {
       await client.request("config.patch", {
-        raw: JSON.stringify({
-          models: {
-            providers: {
-              [slot.id]: { apiKey: key, enabled: true },
-            },
-          },
-        }),
+        raw: JSON.stringify(patchPayload),
         baseHash: this.baseHash,
       });
+      await this.loadModelsAndConfig();
       this.statusMessage = { text: `API key for ${slot.name} updated.`, success: true };
     } catch (err) {
+      slot.configured = prevConfigured;
+      slot.keyMasked = prevKeyMasked;
+      this.editedKeys.set(slot.id, key);
+      this.requestUpdate();
       this.statusMessage = { text: `Failed to save API key: ${String(err)}`, success: false };
     }
   }
@@ -515,14 +661,14 @@ export class ModelsView extends LitElement {
               <label for="models-routing-mode" style="color: var(--muted); font-size: 11px; text-transform: uppercase; font-weight: 600;">Mode</label>
               <select
                 id="models-routing-mode"
-                aria-label="Model routing mode"
+                aria-label="Model merge mode"
                 style="background: transparent; border: none; color: var(--accent); font-weight: 600; font-size: 12px; cursor: pointer;"
                 .value=${this.routingMode}
-                @change=${(e: Event) => this.setRoutingMode((e.target as HTMLSelectElement).value as any)}
+                @change=${(e: Event) =>
+                  this.setRoutingMode((e.target as HTMLSelectElement).value as "merge" | "replace")}
               >
-                <option value="direct" ?selected=${this.routingMode === "direct"}>Direct Execution</option>
-                <option value="fallback" ?selected=${this.routingMode === "fallback"}>Fallback Chain</option>
-                <option value="pool" ?selected=${this.routingMode === "pool"}>Load Pool</option>
+                <option value="merge" ?selected=${this.routingMode === "merge"}>Merge (Built-in + Custom)</option>
+                <option value="replace" ?selected=${this.routingMode === "replace"}>Replace (Custom Only)</option>
               </select>
             </div>
 
@@ -592,7 +738,7 @@ export class ModelsView extends LitElement {
               </span>
             </div>
             <div style="font-size: 15px; font-weight: 700; color: var(--text-strong); font-family: var(--mono);">
-              ${this.fallbackModel}
+              ${this.fallbackModel || "None configured"}
             </div>
             <div style="font-size: 11px; color: var(--muted);">
               Invoked seamlessly on rate-limit (429), provider outage, or token threshold overflow.

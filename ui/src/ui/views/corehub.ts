@@ -883,8 +883,10 @@ export class CoreHubView extends LitElement {
       const query = this.catalogSearchQuery.trim();
       // First check local Storefront API
       try {
-        const sfUrl = `/api/corehub/storefront${query ? `?q=${encodeURIComponent(query)}` : ""}`;
-        const sfRes = await fetch(sfUrl);
+        const sfUrl = `${coreBlowGatewayHttpBaseUrl(this.app?.settings?.gatewayUrl)}/api/corehub/storefront${query ? `?q=${encodeURIComponent(query)}` : ""}`;
+        const sfRes = await fetch(sfUrl, {
+          headers: this.headers(),
+        });
         if (sfRes.ok) {
           const sfData = await sfRes.json();
           if (Array.isArray(sfData.apps) && sfData.apps.length > 0) {
@@ -916,17 +918,27 @@ export class CoreHubView extends LitElement {
       return;
     }
     try {
-      const res = await fetch("/api/corehub/rollback", {
+      const rollbackUrl = `${coreBlowGatewayHttpBaseUrl(this.app?.settings?.gatewayUrl)}/api/corehub/rollback`;
+      const res = await fetch(rollbackUrl, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          ...this.headers(),
+          "content-type": "application/json",
+        },
         body: JSON.stringify({ pluginId }),
       });
-      const data = await res.json();
-      if (data.ok) {
+      const data = (await res
+        .json()
+        .catch(() => ({ ok: false, error: `${res.status} ${res.statusText}` }))) as {
+        ok?: boolean;
+        error?: string;
+      };
+      if (res.ok && data.ok) {
         if (globalThis.alert) globalThis.alert(`Successfully rolled back plugin ${pluginId}.`);
         await this.loadCatalog();
       } else {
-        if (globalThis.alert) globalThis.alert(`Rollback failed: ${data.error ?? "Unknown error"}`);
+        const errMsg = data?.error ?? `${res.status} ${res.statusText}`;
+        if (globalThis.alert) globalThis.alert(`Rollback failed: ${errMsg}`);
       }
     } catch (err) {
       if (globalThis.alert) globalThis.alert(`Rollback error: ${err instanceof Error ? err.message : String(err)}`);
