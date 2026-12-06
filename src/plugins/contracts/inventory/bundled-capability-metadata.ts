@@ -76,9 +76,7 @@ function readBundledCapabilityManifest(pluginDir: string): BundledCapabilityMani
     }
   }
 
-  const raw =
-    readJsonRecord(path.join(pluginDir, PLUGIN_MANIFEST_FILENAME)) ??
-    readJsonRecord(path.join(pluginDir, "openclaw.plugin.json"));
+  const raw = readJsonRecord(path.join(pluginDir, PLUGIN_MANIFEST_FILENAME));
   const id = typeof raw?.id === "string" ? raw.id.trim() : "";
   if (!id) {
     return undefined;

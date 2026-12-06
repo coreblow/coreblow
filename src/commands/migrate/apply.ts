@@ -15,9 +15,7 @@ function shouldTreatMissingBackupAsEmptyState(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
   return (
     message.includes("No local CoreBlow state was found to back up") ||
-    message.includes("No CoreBlow config file was found to back up") ||
-    message.includes("No local OpenClaw state was found to back up") ||
-    message.includes("No OpenClaw config file was found to back up")
+    message.includes("No CoreBlow config file was found to back up")
   );
 }
 

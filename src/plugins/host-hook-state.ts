@@ -7,7 +7,7 @@ import {
   type SessionStoreTarget,
 } from "../config/sessions/targets.js";
 import type { SessionEntry } from "../config/sessions/types.js";
-import type { CoreBlowConfig, CoreBlowConfig as OpenClawConfig } from "../config/types.coreblow.js";
+import type { CoreBlowConfig } from "../config/types.coreblow.js";
 import {
   resolveSessionStoreAgentId,
   resolveSessionStoreKey,

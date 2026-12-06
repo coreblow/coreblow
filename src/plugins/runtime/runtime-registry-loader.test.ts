@@ -64,8 +64,6 @@ function pluginEntries(config: Record<string, unknown>) {
 vi.mock("../loader.js", () => ({
   loadCoreBlowPlugins: (...args: Parameters<typeof mocks.loadCoreBlowPlugins>) =>
     mocks.loadCoreBlowPlugins(...args),
-  loadOpenClawPlugins: (...args: Parameters<typeof mocks.loadCoreBlowPlugins>) =>
-    mocks.loadCoreBlowPlugins(...args),
   resolveCompatibleRuntimePluginRegistry: (
     ...args: Parameters<typeof mocks.resolveCompatibleRuntimePluginRegistry>
   ) => mocks.resolveCompatibleRuntimePluginRegistry(...args),

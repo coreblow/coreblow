@@ -1,4 +1,3 @@
-import { parseClawHubPluginSpec } from "../infra/clawhub.js";
 import { parseCoreHubPluginSpec } from "../infra/corehub.js";
 import { parseRegistryNpmSpec } from "../infra/npm-registry-spec.js";
 import type { UpdateChannel } from "../infra/update-channels.js";
@@ -25,7 +24,7 @@ function isDefaultNpmSpecForBetaChannel(spec: string): { name: string } | null {
 }
 
 function isDefaultCoreHubSpecForBetaChannel(spec: string): { name: string } | null {
-  const parsed = parseCoreHubPluginSpec(spec) ?? parseClawHubPluginSpec(spec);
+  const parsed = parseCoreHubPluginSpec(spec);
   if (!parsed) {
     return null;
   }
@@ -86,5 +85,3 @@ export function resolveCoreHubInstallSpecsForUpdateChannel(params: {
     fallbackLabel: betaSpec,
   };
 }
-
-export { resolveCoreHubInstallSpecsForUpdateChannel as resolveClawHubInstallSpecsForUpdateChannel };

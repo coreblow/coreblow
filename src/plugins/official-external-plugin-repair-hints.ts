@@ -27,9 +27,9 @@ export function resolveOfficialExternalPluginRepairHint(
   }
   const install = resolveOfficialExternalPluginInstall(entry);
   const npmSpec = install?.npmSpec?.trim();
-  const clawhubSpec = install?.clawhubSpec?.trim();
+  const corehubSpec = install?.corehubSpec?.trim();
   const installSpec =
-    install?.defaultChoice === "clawhub" ? (clawhubSpec ?? npmSpec) : (npmSpec ?? clawhubSpec);
+    install?.defaultChoice === "corehub" ? (corehubSpec ?? npmSpec) : (npmSpec ?? corehubSpec);
   if (!installSpec) {
     return null;
   }

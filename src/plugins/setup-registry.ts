@@ -18,7 +18,6 @@ import { listSetupCliBackendIds, listSetupProviderIds } from "./setup-descriptor
 import type {
   CliBackendPlugin,
   CoreBlowPluginModule,
-  OpenClawPluginModule,
   PluginConfigMigration,
   PluginLogger,
   PluginSetupAutoEnableProbe,
@@ -196,7 +195,7 @@ function resolveRelevantSetupMigrationPluginIds(params: {
   return [...ids].toSorted();
 }
 
-function resolveRegister(mod: CoreBlowPluginModule | OpenClawPluginModule): {
+function resolveRegister(mod: CoreBlowPluginModule): {
   definition?: { id?: string };
   register?: (api: ReturnType<typeof buildPluginApi>) => void | Promise<void>;
 } {
@@ -237,7 +236,7 @@ function resolveSetupRegistration(record: PluginManifestRecord): {
     return null;
   }
 
-  let mod: CoreBlowPluginModule | OpenClawPluginModule;
+  let mod: CoreBlowPluginModule;
   try {
     mod = getModuleLoader(setupSource)(setupSource) as CoreBlowPluginModule;
   } catch {
@@ -245,7 +244,7 @@ function resolveSetupRegistration(record: PluginManifestRecord): {
   }
 
   const resolved = resolveRegister(
-    (mod as { default?: CoreBlowPluginModule | OpenClawPluginModule }).default ?? mod,
+    (mod as { default?: CoreBlowPluginModule }).default ?? mod,
   );
   if (!resolved.register) {
     return null;

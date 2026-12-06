@@ -9,8 +9,6 @@ const bundledPluginRoots = new Map(
       ...process.env,
       COREBLOW_BUNDLED_PLUGINS_DIR: sourceExtensionsDir,
       COREBLOW_TEST_TRUST_BUNDLED_PLUGINS_DIR: "1",
-      OPENCLAW_BUNDLED_PLUGINS_DIR: sourceExtensionsDir,
-      OPENCLAW_TEST_TRUST_BUNDLED_PLUGINS_DIR: "1",
     },
   })
     .plugins.filter((plugin) => plugin.origin === "bundled")

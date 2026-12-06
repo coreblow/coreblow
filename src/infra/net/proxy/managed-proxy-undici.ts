@@ -67,7 +67,7 @@ function resolveManagedProxyUrl(env: ManagedProxyTlsEnv = process.env): string |
   if (activeProxyUrl) {
     return activeProxyUrl.href;
   }
-  if (env["COREBLOW_PROXY_ACTIVE"] !== "1" && env["OPENCLAW_PROXY_ACTIVE"] !== "1") {
+  if (env["COREBLOW_PROXY_ACTIVE"] !== "1") {
     return undefined;
   }
   return normalizeProxyUrl(resolveEnvHttpProxyUrl("https", env));
@@ -90,7 +90,7 @@ export function resolveActiveManagedProxyTlsOptions(
   }
   const proxyCaFile = resolveManagedProxyCaFileForUrl({
     proxyUrl: managedProxyUrl,
-    caFileOverride: env["COREBLOW_PROXY_CA_FILE"] ?? env["OPENCLAW_PROXY_CA_FILE"],
+    caFileOverride: env["COREBLOW_PROXY_CA_FILE"],
   });
   try {
     return loadManagedProxyTlsOptionsSync(proxyCaFile);

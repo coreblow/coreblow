@@ -147,12 +147,10 @@ describe("current plugin metadata snapshot", () => {
     const snapshotEnv = {
       HOME: "/home/snapshot",
       COREBLOW_HOME: undefined,
-      OPENCLAW_HOME: undefined,
     } as NodeJS.ProcessEnv;
     const requestedEnv = {
       HOME: "/home/requested",
       COREBLOW_HOME: undefined,
-      OPENCLAW_HOME: undefined,
     } as NodeJS.ProcessEnv;
     setCurrentPluginMetadataSnapshot(snapshot, { config, env: snapshotEnv });
 
@@ -166,12 +164,10 @@ describe("current plugin metadata snapshot", () => {
     const snapshotEnv = {
       HOME: "/home/snapshot",
       COREBLOW_HOME: undefined,
-      OPENCLAW_HOME: undefined,
     } as NodeJS.ProcessEnv;
     const requestedEnv = {
       HOME: "/home/requested",
       COREBLOW_HOME: undefined,
-      OPENCLAW_HOME: undefined,
     } as NodeJS.ProcessEnv;
     setCurrentPluginMetadataSnapshot(snapshot, { config, env: snapshotEnv });
 

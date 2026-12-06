@@ -2,7 +2,7 @@ import {
   defineBundledChannelEntry,
   loadBundledEntryExportSync,
 } from "coreblow/plugin-sdk/channel-entry-contract";
-import type { OpenClawPluginApi as CoreBlowPluginApi } from "coreblow/plugin-sdk/channel-entry-contract";
+import type { CoreBlowPluginApi } from "coreblow/plugin-sdk/channel-entry-contract";
 
 function registerSlackPluginHttpRoutes(api: CoreBlowPluginApi): void {
   const register = loadBundledEntryExportSync<(api: CoreBlowPluginApi) => void>(import.meta.url, {

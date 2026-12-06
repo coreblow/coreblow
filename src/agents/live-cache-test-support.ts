@@ -19,7 +19,7 @@ import { buildAssistantMessageWithZeroUsage } from "./stream-message-shared.js";
 export const LIVE_CACHE_TEST_ENABLED =
   isLiveTestEnabled() &&
   isTruthyEnvValue(
-    process.env.COREBLOW_LIVE_CACHE_TEST ?? process.env.OPENCLAW_LIVE_CACHE_TEST,
+    process.env.COREBLOW_LIVE_CACHE_TEST,
   );
 
 const DEFAULT_HEARTBEAT_MS = 20_000;
@@ -55,7 +55,7 @@ export async function withLiveCacheHeartbeat<T>(
   const heartbeatMs = Math.max(
     1_000,
     toInt(
-      process.env.COREBLOW_LIVE_HEARTBEAT_MS ?? process.env.OPENCLAW_LIVE_HEARTBEAT_MS,
+      process.env.COREBLOW_LIVE_HEARTBEAT_MS,
       DEFAULT_HEARTBEAT_MS,
     ),
   );
@@ -88,7 +88,7 @@ export async function completeSimpleWithLiveTimeout<TApi extends Api>(
   timeoutMs = Math.max(
     1_000,
     toInt(
-      process.env.COREBLOW_LIVE_MODEL_TIMEOUT_MS ?? process.env.OPENCLAW_LIVE_MODEL_TIMEOUT_MS,
+      process.env.COREBLOW_LIVE_MODEL_TIMEOUT_MS,
       DEFAULT_TIMEOUT_MS,
     ),
   ),
@@ -182,11 +182,7 @@ export async function resolveLiveDirectModelPool(params: {
   preferredModelIds: readonly string[];
 }): Promise<LiveResolvedModelPool> {
   const liveKeys = collectProviderApiKeys(params.provider);
-  const rawModel =
-    process.env[params.envVar]?.trim() ??
-    (params.envVar.startsWith("COREBLOW_")
-      ? process.env[params.envVar.replace("COREBLOW_", "OPENCLAW_")]?.trim()
-      : undefined);
+  const rawModel = process.env[params.envVar]?.trim();
   const parsed = rawModel ? parseModelRef(rawModel, params.provider) : null;
   const requestedModelId =
     parsed && normalizeProviderId(parsed.provider) === params.provider ? parsed.model : rawModel;

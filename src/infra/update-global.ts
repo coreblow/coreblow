@@ -37,10 +37,9 @@ export type ResolvedGlobalInstallTarget = ResolvedGlobalInstallCommand & {
 };
 
 const PRIMARY_PACKAGE_NAME = "coreblow";
-const ALL_PACKAGE_NAMES = ["coreblow", "openclaw"] as const;
+const ALL_PACKAGE_NAMES = ["coreblow"] as const;
 const GLOBAL_RENAME_PREFIX = ".";
 export const COREBLOW_MAIN_PACKAGE_SPEC = "github:coreblow/coreblow#main";
-export const OPENCLAW_MAIN_PACKAGE_SPEC = COREBLOW_MAIN_PACKAGE_SPEC;
 const COREPACK_ENABLE_DOWNLOAD_PROMPT_DEFAULT = "0";
 const NPM_GLOBAL_INSTALL_QUIET_FLAGS = ["--no-fund", "--no-audit", "--loglevel=error"] as const;
 const PNPM_COREBLOW_BUILD_ALLOWLIST_FLAG = `--allow-build=${PRIMARY_PACKAGE_NAME}`;
@@ -217,9 +216,7 @@ export function resolveGlobalInstallSpec(params: {
   env?: NodeJS.ProcessEnv;
 }): string {
   const env = params.env ?? process.env;
-  const envOverride =
-    env.COREBLOW_UPDATE_PACKAGE_SPEC?.trim() ||
-    env.OPENCLAW_UPDATE_PACKAGE_SPEC?.trim();
+  const envOverride = env.COREBLOW_UPDATE_PACKAGE_SPEC?.trim();
   if (envOverride) {
     return envOverride;
   }
@@ -287,7 +284,6 @@ export async function createGlobalInstallEnv(
 ): Promise<NodeJS.ProcessEnv> {
   const base = { ...(options.env ?? process.env) };
   delete base.COREBLOW_UPDATE_PACKAGE_SPEC;
-  delete base.OPENCLAW_UPDATE_PACKAGE_SPEC;
   base.COREPACK_ENABLE_DOWNLOAD_PROMPT ??= COREPACK_ENABLE_DOWNLOAD_PROMPT_DEFAULT;
   applyPosixNpmScriptShellEnv(base);
   applyNpmFreshnessBypassEnv(base);

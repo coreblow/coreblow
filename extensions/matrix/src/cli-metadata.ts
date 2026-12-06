@@ -1,6 +1,6 @@
-import type { OpenClawPluginApi } from "coreblow/plugin-sdk/channel-entry-contract";
+import type { CoreBlowPluginApi } from "coreblow/plugin-sdk/channel-entry-contract";
 
-export function registerMatrixCliMetadata(api: OpenClawPluginApi) {
+export function registerMatrixCliMetadata(api: CoreBlowPluginApi) {
   api.registerCli(
     async ({ program }) => {
       const { registerMatrixCli } = await import("./cli.js");

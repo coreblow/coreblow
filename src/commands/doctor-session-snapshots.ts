@@ -120,9 +120,7 @@ function isWindowsAbsolutePath(value: string): boolean {
 
 function isTempBackedCoreBlowRoot(segments: readonly string[]): boolean {
   const lower = segments.map((segment) => segment.toLowerCase());
-  const coreblowIndex = lower.lastIndexOf("coreblow");
-  const openclawIndex = lower.lastIndexOf("openclaw");
-  const idx = Math.max(coreblowIndex, openclawIndex);
+  const idx = lower.lastIndexOf("coreblow");
   if (idx < 1) {
     return false;
   }
@@ -137,8 +135,7 @@ function isBundledRuntimeSkillsPath(cachedPath: string, skillRootIndex: number):
       (segment) =>
         segment === "dist-runtime" ||
         segment === "node_modules" ||
-        segment.startsWith("coreblow@") ||
-        segment.startsWith("openclaw@"),
+        segment.startsWith("coreblow@"),
     ) || isTempBackedCoreBlowRoot(beforeSkillRoot)
   );
 }

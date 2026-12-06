@@ -3,7 +3,7 @@ import { getRuntimeConfig } from "../config/config.js";
 import { updateSessionStore } from "../config/sessions/store.js";
 import { resolveAllAgentSessionStoreTargetsSync } from "../config/sessions/targets.js";
 import type { SessionEntry } from "../config/sessions/types.js";
-import type { CoreBlowConfig, CoreBlowConfig as OpenClawConfig } from "../config/types.coreblow.js";
+import type { CoreBlowConfig } from "../config/types.coreblow.js";
 import { normalizeLowercaseStringOrEmpty } from "../shared/string-coerce.js";
 import { withPluginHostCleanupTimeout } from "./host-hook-cleanup-timeout.js";
 import {

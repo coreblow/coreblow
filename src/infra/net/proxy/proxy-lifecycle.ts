@@ -2,7 +2,7 @@ import {
   installGlobalProxy,
   type ProxylineHandle,
   type ProxylineUndiciOptions,
-} from "@openclaw/proxyline";
+} from "@coreblow/proxyline";
 import type { ManagedProxyTlsOptions, ProxyConfig } from "./proxy-tls.js";
 
 export type ProxyLoopbackMode = NonNullable<NonNullable<ProxyConfig>["loopbackMode"]>;
@@ -34,9 +34,6 @@ export type ProxyHandle = {
 const PROXY_ENV_KEYS = ["http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY"] as const;
 const NO_PROXY_ENV_KEYS = ["no_proxy", "NO_PROXY"] as const;
 const PROXY_ACTIVE_KEYS = [
-  "OPENCLAW_PROXY_ACTIVE",
-  "OPENCLAW_PROXY_LOOPBACK_MODE",
-  "OPENCLAW_PROXY_CA_FILE",
   "COREBLOW_PROXY_ACTIVE",
   "COREBLOW_PROXY_LOOPBACK_MODE",
   "COREBLOW_PROXY_CA_FILE",
@@ -65,9 +62,6 @@ function captureProxyEnv(): ProxyEnvSnapshot {
     HTTPS_PROXY: process.env["HTTPS_PROXY"],
     no_proxy: process.env["no_proxy"],
     NO_PROXY: process.env["NO_PROXY"],
-    OPENCLAW_PROXY_ACTIVE: process.env["OPENCLAW_PROXY_ACTIVE"],
-    OPENCLAW_PROXY_LOOPBACK_MODE: process.env["OPENCLAW_PROXY_LOOPBACK_MODE"],
-    OPENCLAW_PROXY_CA_FILE: process.env["OPENCLAW_PROXY_CA_FILE"],
     COREBLOW_PROXY_ACTIVE: process.env["COREBLOW_PROXY_ACTIVE"],
     COREBLOW_PROXY_LOOPBACK_MODE: process.env["COREBLOW_PROXY_LOOPBACK_MODE"],
     COREBLOW_PROXY_CA_FILE: process.env["COREBLOW_PROXY_CA_FILE"],
@@ -92,16 +86,13 @@ function applyProxyEnv(
   for (const key of PROXY_ENV_KEYS) {
     process.env[key] = proxyUrl;
   }
-  process.env["OPENCLAW_PROXY_ACTIVE"] = "1";
-  process.env["OPENCLAW_PROXY_LOOPBACK_MODE"] = loopbackMode;
+  process.env["COREBLOW_PROXY_ACTIVE"] = "1";
+  process.env["COREBLOW_PROXY_LOOPBACK_MODE"] = loopbackMode;
   if (proxyCaFile) {
-    process.env["OPENCLAW_PROXY_CA_FILE"] = proxyCaFile;
+    process.env["COREBLOW_PROXY_CA_FILE"] = proxyCaFile;
   } else {
-    delete process.env["OPENCLAW_PROXY_CA_FILE"];
+    delete process.env["COREBLOW_PROXY_CA_FILE"];
   }
-  delete process.env["COREBLOW_PROXY_ACTIVE"];
-  delete process.env["COREBLOW_PROXY_LOOPBACK_MODE"];
-  delete process.env["COREBLOW_PROXY_CA_FILE"];
   for (const key of NO_PROXY_ENV_KEYS) {
     process.env[key] = "";
   }
@@ -161,8 +152,7 @@ function isSupportedProxyUrl(value: string): boolean {
 function resolveProxyUrl(config: ProxyConfig | undefined): string {
   const candidate =
     config?.proxyUrl?.trim() ||
-    process.env["COREBLOW_PROXY_URL"]?.trim() ||
-    process.env["OPENCLAW_PROXY_URL"]?.trim();
+    process.env["COREBLOW_PROXY_URL"]?.trim();
   if (!candidate) {
     throw new Error(
       "proxy: enabled but no HTTP proxy URL is configured; set proxy.proxyUrl " +
@@ -188,10 +178,7 @@ function redactProxyUrlForLog(value: string): string {
 }
 
 export function ensureInheritedManagedProxyRoutingActive(): void {
-  if (
-    process.env["OPENCLAW_PROXY_ACTIVE"] !== "1" &&
-    process.env["COREBLOW_PROXY_ACTIVE"] !== "1"
-  ) {
+  if (process.env["COREBLOW_PROXY_ACTIVE"] !== "1") {
     return;
   }
   const proxyUrl = process.env["HTTP_PROXY"];
@@ -200,7 +187,7 @@ export function ensureInheritedManagedProxyRoutingActive(): void {
   }
   const proxyCaFile = resolveManagedProxyCaFileForUrl({
     proxyUrl,
-    caFileOverride: process.env["OPENCLAW_PROXY_CA_FILE"] ?? process.env["COREBLOW_PROXY_CA_FILE"],
+    caFileOverride: process.env["COREBLOW_PROXY_CA_FILE"],
   });
   const proxyTls = loadManagedProxyTlsOptionsSync(proxyCaFile);
   proxylineHandle = installGlobalProxy({

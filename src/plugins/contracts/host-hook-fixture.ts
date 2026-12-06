@@ -1,4 +1,4 @@
-import type { CoreBlowPluginApi, CoreBlowPluginApi as OpenClawPluginApi } from "../types.js";
+import type { CoreBlowPluginApi } from "../types.js";
 
 export function registerHostHookFixture(api: CoreBlowPluginApi) {
   api.session.state.registerSessionExtension({

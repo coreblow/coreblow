@@ -8,7 +8,7 @@ import {
 } from "./legacy-names.js";
 
 describe("compat/legacy-names", () => {
-  it("keeps CoreBlow names primary without OpenClaw legacy aliases", () => {
+  it("keeps CoreBlow names primary without legacy brand aliases", () => {
     expect(PROJECT_NAME).toBe("coreblow");
     expect(MANIFEST_KEY).toBe("coreblow");
     expect(LEGACY_MANIFEST_KEYS).toEqual([]);

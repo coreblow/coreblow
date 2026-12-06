@@ -5,7 +5,7 @@ import {
   loadPluginManifestRegistry,
   type PluginManifestRecord,
 } from "./manifest-registry.js";
-import type { CoreBlowPackageManifest, OpenClawPackageManifest } from "./manifest.js";
+import type { CoreBlowPackageManifest } from "./manifest.js";
 
 type BundledChannelEntryPathPair = {
   source: string;
@@ -25,7 +25,7 @@ export type BundledChannelPluginMetadata = {
     id: string;
     channels?: readonly string[];
   };
-  packageManifest?: CoreBlowPackageManifest | OpenClawPackageManifest;
+  packageManifest?: CoreBlowPackageManifest;
   rootDir: string;
 };
 
@@ -59,8 +59,6 @@ function resolveBundledMetadataScope(params?: {
       ...process.env,
       COREBLOW_BUNDLED_PLUGINS_DIR: overrideDir,
       COREBLOW_TEST_TRUST_BUNDLED_PLUGINS_DIR: "1",
-      OPENCLAW_BUNDLED_PLUGINS_DIR: overrideDir,
-      OPENCLAW_TEST_TRUST_BUNDLED_PLUGINS_DIR: "1",
     },
   };
 }

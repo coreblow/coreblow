@@ -3,7 +3,7 @@ import {
   canonicalizeMainSessionAlias,
   resolveMainSessionKey,
 } from "../config/sessions/main-session.js";
-import type { CoreBlowConfig, CoreBlowConfig as OpenClawConfig } from "../config/types.coreblow.js";
+import type { CoreBlowConfig } from "../config/types.coreblow.js";
 import {
   DEFAULT_AGENT_ID,
   normalizeAgentId,

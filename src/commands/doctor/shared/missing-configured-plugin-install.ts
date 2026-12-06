@@ -8,7 +8,7 @@ import {
 import { listChannelPluginCatalogEntries } from "../../../channels/plugins/catalog.js";
 import type { CoreBlowConfig } from "../../../config/config.js";
 import type { PluginInstallRecord } from "../../../config/types.plugins.js";
-import { parseClawHubPluginSpec } from "../../../infra/clawhub-spec.js";
+import { parseCoreHubPluginSpec } from "../../../infra/corehub.js";
 import { isCoreBlowOrgNpmSpec, parseRegistryNpmSpec } from "../../../infra/npm-registry-spec.js";
 import {
   normalizeUpdateChannel,
@@ -17,9 +17,9 @@ import {
 } from "../../../infra/update-channels.js";
 import { resolveConfiguredChannelPresencePolicy } from "../../../plugins/channel-plugin-ids.js";
 import { buildCoreHubPluginInstallRecordFields } from "../../../plugins/corehub-install-records.js";
-import { CLAWHUB_INSTALL_ERROR_CODE, installPluginFromClawHub } from "../../../plugins/corehub.js";
+import { COREHUB_INSTALL_ERROR_CODE, installPluginFromCoreHub } from "../../../plugins/corehub.js";
 import {
-  resolveClawHubInstallSpecsForUpdateChannel,
+  resolveCoreHubInstallSpecsForUpdateChannel,
   resolveNpmInstallSpecsForUpdateChannel,
 } from "../../../plugins/install-channel-specs.js";
 import {
@@ -62,7 +62,7 @@ type DownloadableInstallCandidate = {
   pluginId: string;
   label: string;
   npmSpec?: string;
-  clawhubSpec?: string;
+  corehubSpec?: string;
   expectedIntegrity?: string;
   trustedSourceLinkedOfficialInstall?: boolean;
   defaultChoice?: PluginPackageInstall["defaultChoice"];
@@ -80,7 +80,7 @@ const REPAIRABLE_PACKAGE_ENTRY_DIAGNOSTIC_MARKERS = [
   "requires compiled runtime output",
 ] as const;
 
-function shouldFallbackClawHubToNpm(params: {
+function shouldFallbackCoreHubToNpm(params: {
   result: { ok: false; code?: string };
   npmSpec?: string;
 }): boolean {
@@ -88,15 +88,15 @@ function shouldFallbackClawHubToNpm(params: {
     return false;
   }
   return (
-    params.result.code === CLAWHUB_INSTALL_ERROR_CODE.PACKAGE_NOT_FOUND ||
-    params.result.code === CLAWHUB_INSTALL_ERROR_CODE.VERSION_NOT_FOUND ||
-    params.result.code === CLAWHUB_INSTALL_ERROR_CODE.ARTIFACT_DOWNLOAD_UNAVAILABLE ||
-    params.result.code === CLAWHUB_INSTALL_ERROR_CODE.ARTIFACT_UNAVAILABLE
+    params.result.code === COREHUB_INSTALL_ERROR_CODE.PACKAGE_NOT_FOUND ||
+    params.result.code === COREHUB_INSTALL_ERROR_CODE.VERSION_NOT_FOUND ||
+    params.result.code === COREHUB_INSTALL_ERROR_CODE.ARTIFACT_DOWNLOAD_UNAVAILABLE ||
+    params.result.code === COREHUB_INSTALL_ERROR_CODE.ARTIFACT_UNAVAILABLE
   );
 }
 
-function resolveCandidateClawHubSpec(install: PluginPackageInstall): string | undefined {
-  const explicit = install.clawhubSpec?.trim();
+function resolveCandidateCoreHubSpec(install: PluginPackageInstall): string | undefined {
+  const explicit = install.corehubSpec?.trim();
   if (explicit) {
     return explicit;
   }
@@ -273,15 +273,15 @@ function collectDownloadableInstallCandidates(params: {
       continue;
     }
     const npmSpec = entry.install.npmSpec?.trim();
-    const clawhubSpec = resolveCandidateClawHubSpec(entry.install);
-    if (!npmSpec && !clawhubSpec) {
+    const corehubSpec = resolveCandidateCoreHubSpec(entry.install);
+    if (!npmSpec && !corehubSpec) {
       continue;
     }
     candidates.set(pluginId, {
       pluginId,
       label: entry.meta.label,
       ...(npmSpec ? { npmSpec } : {}),
-      ...(clawhubSpec ? { clawhubSpec } : {}),
+      ...(corehubSpec ? { corehubSpec } : {}),
       ...(entry.install.expectedIntegrity
         ? { expectedIntegrity: entry.install.expectedIntegrity }
         : {}),
@@ -304,15 +304,15 @@ function collectDownloadableInstallCandidates(params: {
       continue;
     }
     const npmSpec = entry.install.npmSpec?.trim();
-    const clawhubSpec = resolveCandidateClawHubSpec(entry.install);
-    if (!npmSpec && !clawhubSpec) {
+    const corehubSpec = resolveCandidateCoreHubSpec(entry.install);
+    if (!npmSpec && !corehubSpec) {
       continue;
     }
     candidates.set(entry.pluginId, {
       pluginId: entry.pluginId,
       label: entry.label,
       ...(npmSpec ? { npmSpec } : {}),
-      ...(clawhubSpec ? { clawhubSpec } : {}),
+      ...(corehubSpec ? { corehubSpec } : {}),
       ...(entry.install.expectedIntegrity
         ? { expectedIntegrity: entry.install.expectedIntegrity }
         : {}),
@@ -334,15 +334,15 @@ function collectDownloadableInstallCandidates(params: {
       continue;
     }
     const npmSpec = install.npmSpec?.trim();
-    const clawhubSpec = resolveCandidateClawHubSpec(install);
-    if (!npmSpec && !clawhubSpec) {
+    const corehubSpec = resolveCandidateCoreHubSpec(install);
+    if (!npmSpec && !corehubSpec) {
       continue;
     }
     candidates.set(pluginId, {
       pluginId,
       label: resolveOfficialExternalPluginLabel(entry),
       ...(npmSpec ? { npmSpec } : {}),
-      ...(clawhubSpec ? { clawhubSpec } : {}),
+      ...(corehubSpec ? { corehubSpec } : {}),
       ...(install.expectedIntegrity ? { expectedIntegrity: install.expectedIntegrity } : {}),
       trustedSourceLinkedOfficialInstall: true,
       ...(install.defaultChoice ? { defaultChoice: install.defaultChoice } : {}),
@@ -617,14 +617,14 @@ function collectCandidateOfficialPackageNames(
 ): Set<string> {
   const names = new Set<string>();
   const npmName = candidate.npmSpec ? parseRegistryNpmSpec(candidate.npmSpec)?.name : undefined;
-  const clawhubName = candidate.clawhubSpec
-    ? parseClawHubPluginSpec(candidate.clawhubSpec)?.name
+  const corehubName = candidate.corehubSpec
+    ? parseCoreHubPluginSpec(candidate.corehubSpec)?.name
     : undefined;
   if (npmName) {
     names.add(npmName);
   }
-  if (clawhubName) {
-    names.add(clawhubName);
+  if (corehubName) {
+    names.add(corehubName);
   }
   return names;
 }
@@ -642,9 +642,9 @@ function collectInstalledRecordPackageNames(record: PluginInstallRecord): Set<st
       }
     }
   }
-  if (record.source === "clawhub") {
-    const specName = record.spec ? parseClawHubPluginSpec(record.spec)?.name : undefined;
-    for (const value of [record.clawhubPackage, specName]) {
+  if (record.source === "corehub") {
+    const specName = record.spec ? parseCoreHubPluginSpec(record.spec)?.name : undefined;
+    for (const value of [record.corehubPackage, specName]) {
       if (value) {
         names.add(value);
       }
@@ -661,10 +661,10 @@ function isTrustedOfficialInstallRecordForCandidate(params: {
   if (!record) {
     return false;
   }
-  if (record.source !== "npm" && record.source !== "clawhub") {
+  if (record.source !== "npm" && record.source !== "corehub") {
     return false;
   }
-  if (record.source === "clawhub" && record.clawhubChannel !== "official") {
+  if (record.source === "corehub" && record.corehubChannel !== "official") {
     return false;
   }
   const candidatePackageNames = collectCandidateOfficialPackageNames(params.candidate);
@@ -725,9 +725,9 @@ function recordMatchesBundledPackage(
       (value) => recordNpmPackageName(value) === packageName,
     );
   }
-  if (record.source === "clawhub") {
-    return [record.clawhubPackage, record.spec].some(
-      (value) => recordClawHubPackageName(value) === packageName,
+  if (record.source === "corehub") {
+    return [record.corehubPackage, record.spec].some(
+      (value) => recordCoreHubPackageName(value) === packageName,
     );
   }
   return false;
@@ -738,12 +738,12 @@ function recordNpmPackageName(value: string | undefined): string | undefined {
   return trimmed ? parseRegistryNpmSpec(trimmed)?.name : undefined;
 }
 
-function recordClawHubPackageName(value: string | undefined): string | undefined {
+function recordCoreHubPackageName(value: string | undefined): string | undefined {
   const trimmed = value?.trim();
   if (!trimmed) {
     return undefined;
   }
-  return parseClawHubPluginSpec(trimmed)?.name ?? trimmed;
+  return parseCoreHubPluginSpec(trimmed)?.name ?? trimmed;
 }
 
 async function installCandidate(params: {
@@ -762,9 +762,9 @@ async function installCandidate(params: {
   const { candidate } = params;
   const extensionsDir = resolveDefaultPluginExtensionsDir(params.env);
   const changes: string[] = [];
-  const clawhubSpecs = candidate.clawhubSpec
-    ? resolveClawHubInstallSpecsForUpdateChannel({
-        spec: candidate.clawhubSpec,
+  const corehubSpecs = candidate.corehubSpec
+    ? resolveCoreHubInstallSpecsForUpdateChannel({
+        spec: candidate.corehubSpec,
         updateChannel: params.updateChannel,
       })
     : null;
@@ -774,11 +774,11 @@ async function installCandidate(params: {
         updateChannel: params.updateChannel,
       })
     : null;
-  const clawhubInstallSpec = clawhubSpecs?.installSpec ?? candidate.clawhubSpec;
+  const corehubInstallSpec = corehubSpecs?.installSpec ?? candidate.corehubSpec;
   const npmInstallSpec = npmSpecs?.installSpec ?? candidate.npmSpec;
   const npmDir = resolveDefaultPluginNpmDir(params.env);
-  const existingClawHubPackagePath = clawhubInstallSpec
-    ? resolveExistingCandidateClawHubPackagePath({
+  const existingCoreHubPackagePath = corehubInstallSpec
+    ? resolveExistingCandidateCoreHubPackagePath({
         candidate,
         extensionsDir,
       })
@@ -786,50 +786,48 @@ async function installCandidate(params: {
   const existingNpmPackagePath = npmInstallSpec
     ? resolveExistingCandidateNpmPackagePath({ candidate, npmDir })
     : null;
-  const shouldTryClawHub =
-    clawhubInstallSpec &&
+  const shouldTryCoreHub =
+    corehubInstallSpec &&
     !(params.preferNpm && npmInstallSpec) &&
     candidate.defaultChoice !== "npm";
-  if (shouldTryClawHub) {
-    const clawhubResult = await installPluginFromClawHub({
-      spec: clawhubInstallSpec,
+  if (shouldTryCoreHub) {
+    const corehubResult = await installPluginFromCoreHub({
+      spec: corehubInstallSpec,
       extensionsDir,
       expectedPluginId: candidate.pluginId,
-      mode: params.mode === "update" || existingClawHubPackagePath ? "update" : "install",
+      mode: params.mode === "update" || existingCoreHubPackagePath ? "update" : "install",
     });
-    if (clawhubResult.ok) {
-      const pluginId = clawhubResult.pluginId;
+    if (corehubResult.ok) {
+      const pluginId = corehubResult.pluginId;
       return {
         records: {
           ...params.records,
           [pluginId]: {
-            ...buildCoreHubPluginInstallRecordFields(
-              clawhubResult.corehub ?? (clawhubResult as { clawhub?: unknown }).clawhub ?? {},
-            ),
-            spec: clawhubSpecs?.recordSpec ?? clawhubInstallSpec,
-            installPath: clawhubResult.targetDir,
+            ...buildCoreHubPluginInstallRecordFields(corehubResult.corehub ?? {}),
+            spec: corehubSpecs?.recordSpec ?? corehubInstallSpec,
+            installPath: corehubResult.targetDir,
             installedAt: new Date().toISOString(),
           },
         },
-        changes: [`Installed missing configured plugin "${pluginId}" from ${clawhubInstallSpec}.`],
+        changes: [`Installed missing configured plugin "${pluginId}" from ${corehubInstallSpec}.`],
         warnings: [],
       };
     }
     if (
       !npmInstallSpec ||
-      !shouldFallbackClawHubToNpm({ result: clawhubResult, npmSpec: npmInstallSpec })
+      !shouldFallbackCoreHubToNpm({ result: corehubResult, npmSpec: npmInstallSpec })
     ) {
       return {
         records: params.records,
         changes: [],
         warnings: [
-          `Failed to install missing configured plugin "${candidate.pluginId}" from ${clawhubInstallSpec}: ${clawhubResult.error}`,
+          `Failed to install missing configured plugin "${candidate.pluginId}" from ${corehubInstallSpec}: ${corehubResult.error}`,
         ],
         failedPluginId: candidate.pluginId,
       };
     }
     changes.push(
-      `ClawHub ${clawhubInstallSpec} unavailable for "${candidate.pluginId}"; falling back to npm ${npmInstallSpec}.`,
+      `CoreHub ${corehubInstallSpec} unavailable for "${candidate.pluginId}"; falling back to npm ${npmInstallSpec}.`,
     );
   }
   if (!npmInstallSpec) {
@@ -919,7 +917,7 @@ function resolveExistingCandidateNpmPackagePath(params: {
   return existsSync(packagePath) ? packagePath : null;
 }
 
-function resolveExistingCandidateClawHubPackagePath(params: {
+function resolveExistingCandidateCoreHubPackagePath(params: {
   candidate: DownloadableInstallCandidate;
   extensionsDir: string;
 }): string | null {

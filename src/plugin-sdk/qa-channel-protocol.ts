@@ -1,6 +1,5 @@
 /**
  * QA bus protocol types. Self-contained, no runtime imports.
- * Ported from OpenClaw for plugin-sdk parity.
  */
 
 export type QaBusConversationKind = "direct" | "channel" | "group";

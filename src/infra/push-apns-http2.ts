@@ -140,8 +140,8 @@ export async function probeApnsHttp2ReachabilityViaProxy(
       const request = session.request({
         ":method": "POST",
         ":path": `/3/device/${"0".repeat(64)}`,
-        authorization: "bearer intentionally.invalid.openclaw.proxy.validation",
-        "apns-topic": "ai.openclaw.ios",
+        authorization: "bearer intentionally.invalid.coreblow.proxy.validation",
+        "apns-topic": "ai.coreblow.ios",
         "apns-push-type": "alert",
         "apns-priority": "10",
       });

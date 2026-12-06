@@ -25,8 +25,8 @@ describe("wrapArgvForChildOomScoreRaise", () => {
     }
   });
 
-  it("respects CoreBlow and legacy OpenClaw opt-out env vars", () => {
-    for (const key of ["COREBLOW_CHILD_OOM_SCORE_ADJ", "OPENCLAW_CHILD_OOM_SCORE_ADJ"]) {
+  it("respects CoreBlow opt-out env var", () => {
+    for (const key of ["COREBLOW_CHILD_OOM_SCORE_ADJ"]) {
       for (const value of ["0", "false", "FALSE", "no", "off"]) {
         expect(
           wrapArgvForChildOomScoreRaise(argv, {

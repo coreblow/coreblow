@@ -20,12 +20,12 @@ const SUPPORTED_TRANSPORT_APIS = new Set<Api>([
 ]);
 
 const SIMPLE_TRANSPORT_API_ALIAS: Record<string, Api> = {
-  "openai-responses": "openclaw-openai-responses-transport" as Api,
-  "openai-codex-responses": "openclaw-openai-responses-transport" as Api,
-  "openai-completions": "openclaw-openai-completions-transport" as Api,
-  "azure-openai-responses": "openclaw-azure-openai-responses-transport" as Api,
-  "anthropic-messages": "openclaw-anthropic-messages-transport" as Api,
-  "google-generative-ai": "openclaw-google-generative-ai-transport" as Api,
+  "openai-responses": "coreblow-openai-responses-transport" as Api,
+  "openai-codex-responses": "coreblow-openai-responses-transport" as Api,
+  "openai-completions": "coreblow-openai-completions-transport" as Api,
+  "azure-openai-responses": "coreblow-azure-openai-responses-transport" as Api,
+  "anthropic-messages": "coreblow-anthropic-messages-transport" as Api,
+  "google-generative-ai": "coreblow-google-generative-ai-transport" as Api,
 };
 
 type ProviderTransportStreamContext = {
@@ -130,8 +130,6 @@ export function createCoreBlowTransportStreamFnForModel(
   }
   return createSupportedTransportStreamFn(model, ctx);
 }
-
-export const createOpenClawTransportStreamFnForModel = createCoreBlowTransportStreamFnForModel;
 
 export function createBoundaryAwareStreamFnForModel(
   model: Model<Api>,

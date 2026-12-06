@@ -23,7 +23,7 @@ import {
 import { createEmptyPluginRegistry } from "../registry-empty.js";
 import { setActivePluginRegistry } from "../runtime.js";
 import { createPluginRecord } from "../status.test-helpers.js";
-import type { OpenClawPluginApi } from "../types.js";
+import type { CoreBlowPluginApi } from "../types.js";
 
 async function waitForPluginEventHandlers(): Promise<void> {
   await new Promise<void>((resolve) => setImmediate(resolve));
@@ -54,7 +54,7 @@ describe("plugin run context lifecycle", () => {
 
   it("blocks stale plugin API run-context mutations after registry replacement", () => {
     const { config, registry } = createPluginRegistryFixture();
-    let capturedApi: OpenClawPluginApi | undefined;
+    let capturedApi: CoreBlowPluginApi | undefined;
     registerTestPlugin({
       registry,
       config,
@@ -100,7 +100,7 @@ describe("plugin run context lifecycle", () => {
 
   it("allows run-context mutations after a previous registry is restored active", () => {
     const { config, registry } = createPluginRegistryFixture();
-    let capturedApi: OpenClawPluginApi | undefined;
+    let capturedApi: CoreBlowPluginApi | undefined;
     registerTestPlugin({
       registry,
       config,
@@ -167,7 +167,7 @@ describe("plugin run context lifecycle", () => {
   it("keeps restored active registry state after stale async cleanup finishes", async () => {
     let releaseCleanup: (() => void) | undefined;
     let markCleanupStarted: (() => void) | undefined;
-    let capturedApi: OpenClawPluginApi | undefined;
+    let capturedApi: CoreBlowPluginApi | undefined;
     const cleanupStarted = new Promise<void>((resolve) => {
       markCleanupStarted = resolve;
     });
@@ -681,7 +681,7 @@ describe("plugin run context lifecycle", () => {
     });
 
     const stateDir = await fs.mkdtemp(
-      path.join(resolvePreferredCoreBlowTmpDir(), "openclaw-run-context-restart-state-"),
+      path.join(resolvePreferredCoreBlowTmpDir(), "coreblow-run-context-restart-state-"),
     );
     const storePath = path.join(stateDir, "sessions.json");
     const tempConfig = {

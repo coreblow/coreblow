@@ -73,9 +73,7 @@ describe("noteDevicePairingHealth", () => {
       await withEnvAsync(
         {
           COREBLOW_STATE_DIR: stateDir,
-          OPENCLAW_STATE_DIR: stateDir,
           COREBLOW_TEST_FAST: "1",
-          OPENCLAW_TEST_FAST: "1",
         },
         async () => {
           const identity = loadOrCreateDeviceIdentity();
@@ -143,9 +141,7 @@ describe("noteDevicePairingHealth", () => {
       await withEnvAsync(
         {
           COREBLOW_STATE_DIR: stateDir,
-          OPENCLAW_STATE_DIR: stateDir,
           COREBLOW_TEST_FAST: "1",
-          OPENCLAW_TEST_FAST: "1",
         },
         async () => {
           const pairedPath = path.join(stateDir, "devices", "paired.json");

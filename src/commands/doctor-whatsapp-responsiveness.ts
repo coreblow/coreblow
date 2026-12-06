@@ -16,7 +16,7 @@ type ProcessController = {
 };
 
 const LOCAL_TUI_CMD_RE =
-  /(?:^|\s)(?:coreblow-tui|coreblow\s+tui|coreblow\s+chat|coreblow\s+terminal|openclaw-tui|openclaw\s+tui|openclaw\s+chat|openclaw\s+terminal)(?:\s|$)/;
+  /(?:^|\s)(?:coreblow-tui|coreblow\s+tui|coreblow\s+chat|coreblow\s+terminal)(?:\s|$)/;
 
 function parsePsPidLine(line: string): LocalTuiProcess | null {
   const match = line.match(/^\s*(\d+)\s+(.+)$/);

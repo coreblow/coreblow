@@ -13,7 +13,6 @@ import {
 import type { PluginConfigUiHint } from "./manifest-types.js";
 import type {
   CoreBlowPackageManifest,
-  OpenClawPackageManifest,
   PluginManifest,
   PluginManifestChannelConfig,
 } from "./manifest.js";
@@ -137,7 +136,7 @@ function loadChannelConfigSurfaceModuleSync(modulePath: string): ChannelConfigSu
 }
 
 function resolvePackageChannelMeta(
-  packageManifest: CoreBlowPackageManifest | OpenClawPackageManifest | undefined,
+  packageManifest: CoreBlowPackageManifest | undefined,
   channelId: string,
 ): CoreBlowPackageManifest["channel"] | undefined {
   const channelMeta = packageManifest?.channel;
@@ -151,7 +150,7 @@ export class BundledChannelConfigMetadataCollector {
   public static collect(params: {
     pluginDir: string;
     manifest: PluginManifest;
-    packageManifest?: CoreBlowPackageManifest | OpenClawPackageManifest;
+    packageManifest?: CoreBlowPackageManifest;
   }): Record<string, PluginManifestChannelConfig> | undefined {
     const channelIds = normalizeBundledPluginStringList(params.manifest.channels);
     const existingChannelConfigs: Record<string, PluginManifestChannelConfig> =
@@ -222,7 +221,7 @@ export class BundledChannelConfigMetadataCollector {
 export function collectBundledChannelConfigs(params: {
   pluginDir: string;
   manifest: PluginManifest;
-  packageManifest?: CoreBlowPackageManifest | OpenClawPackageManifest;
+  packageManifest?: CoreBlowPackageManifest;
 }): Record<string, PluginManifestChannelConfig> | undefined {
   return BundledChannelConfigMetadataCollector.collect(params);
 }

@@ -2122,7 +2122,6 @@ export type CoreBlowPluginDefinition = {
 export type CoreBlowPluginModule =
   | CoreBlowPluginDefinition
   | ((api: CoreBlowPluginApi) => void | Promise<void>);
-export type OpenClawPluginModule = CoreBlowPluginModule;
 
 export type PluginConfigMigrationResult = {
   config: CoreBlowConfig;
@@ -2147,7 +2146,6 @@ export type CoreBlowPluginSessionStateApi = {
   /** Register plugin-owned session state projected into Gateway session rows. */
   registerSessionExtension: (extension: PluginSessionExtensionRegistration) => void;
 };
-export type OpenClawPluginSessionStateApi = CoreBlowPluginSessionStateApi;
 
 export type CoreBlowPluginSessionWorkflowApi = {
   /** Queue one plugin-owned context injection for the next agent turn in a session. */
@@ -2171,7 +2169,6 @@ export type CoreBlowPluginSessionWorkflowApi = {
     params: PluginSessionTurnUnscheduleByTagParams,
   ) => Promise<PluginSessionTurnUnscheduleByTagResult>;
 };
-export type OpenClawPluginSessionWorkflowApi = CoreBlowPluginSessionWorkflowApi;
 
 export type CoreBlowPluginSessionControlsApi = {
   /** Register a typed session action that clients can dispatch through the Gateway. */
@@ -2179,14 +2176,12 @@ export type CoreBlowPluginSessionControlsApi = {
   /** Register a generic Control UI contribution descriptor. */
   registerControlUiDescriptor: (descriptor: PluginControlUiDescriptor) => void;
 };
-export type OpenClawPluginSessionControlsApi = CoreBlowPluginSessionControlsApi;
 
 export type CoreBlowPluginSessionApi = {
   state: CoreBlowPluginSessionStateApi;
   workflow: CoreBlowPluginSessionWorkflowApi;
   controls: CoreBlowPluginSessionControlsApi;
 };
-export type OpenClawPluginSessionApi = CoreBlowPluginSessionApi;
 
 export type CoreBlowPluginAgentEventsApi = {
   /** Subscribe to sanitized agent events through the host-owned plugin lifecycle. */
@@ -2194,12 +2189,10 @@ export type CoreBlowPluginAgentEventsApi = {
   /** Emit a host-routed, plugin-attributed event for workflow/UI subscribers. */
   emitAgentEvent: (params: PluginAgentEventEmitParams) => PluginAgentEventEmitResult;
 };
-export type OpenClawPluginAgentEventsApi = CoreBlowPluginAgentEventsApi;
 
 export type CoreBlowPluginAgentApi = {
   events: CoreBlowPluginAgentEventsApi;
 };
-export type OpenClawPluginAgentApi = CoreBlowPluginAgentApi;
 
 export type CoreBlowPluginRunContextApi = {
   /** Store namespaced, JSON-compatible data for the active run. Cleared on run end/error. */
@@ -2209,13 +2202,11 @@ export type CoreBlowPluginRunContextApi = {
   /** Clear one namespace or all namespaces this plugin owns for a run. */
   clearRunContext: (params: { runId: string; namespace?: string }) => void;
 };
-export type OpenClawPluginRunContextApi = CoreBlowPluginRunContextApi;
 
 export type CoreBlowPluginLifecycleApi = {
   /** Register cleanup hooks for plugin-owned host state and background work. */
   registerRuntimeLifecycle: (lifecycle: PluginRuntimeLifecycleRegistration) => void;
 };
-export type OpenClawPluginLifecycleApi = CoreBlowPluginLifecycleApi;
 
 export type PluginRegistrationMode =
   | "full"
@@ -2366,8 +2357,6 @@ export type CoreBlowPluginApi = {
     opts?: { priority?: number },
   ) => void;
 };
-
-export type OpenClawPluginApi = CoreBlowPluginApi;
 
 export type PluginOrigin = "bundled" | "global" | "workspace" | "config";
 

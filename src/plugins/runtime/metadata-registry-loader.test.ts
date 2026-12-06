@@ -22,7 +22,6 @@ vi.mock("../../config/plugin-auto-enable.js", () => ({
 
 vi.mock("../loader.js", () => ({
   loadCoreBlowPlugins: (...args: unknown[]) => loadCoreBlowPluginsMock(...args),
-  loadOpenClawPlugins: (...args: unknown[]) => loadCoreBlowPluginsMock(...args),
 }));
 
 vi.mock("../../agents/agent-scope.js", () => ({

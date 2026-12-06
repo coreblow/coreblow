@@ -66,10 +66,3 @@ export type CoreBlowPluginHookOptions = {
   description?: string;
   register?: boolean;
 };
-
-/** Backward-compatibility aliases */
-export type OpenClawPluginActiveModelContext = CoreBlowPluginActiveModelContext;
-export type OpenClawPluginToolContext = CoreBlowPluginToolContext;
-export type OpenClawPluginToolFactory = CoreBlowPluginToolFactory;
-export type OpenClawPluginToolOptions = CoreBlowPluginToolOptions;
-export type OpenClawPluginHookOptions = CoreBlowPluginHookOptions;

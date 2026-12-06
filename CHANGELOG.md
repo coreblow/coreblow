@@ -177,7 +177,7 @@ parity with the reference architecture. Security audit clean, zero known vulnera
 - Relocate DiagnosticsFileLog, NodeMode files to match reference structure
 - Create CoreBlowApp.swift, RootCanvas, SettingsTab, and 9 other iOS files
 - Expand 32 iOS files to ≥80% parity
-- Zero OpenClaw naming remnants in codebase
+- Enforced 100% CoreBlow brand naming across the codebase
 - Add production-ready CLI, runtime, and Control UI localization across 10 languages
 
 ## v0.9.0 (2026-05-09)

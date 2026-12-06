@@ -180,10 +180,8 @@ export function resolveModelRuntimePolicy(params: {
   agentId?: string;
   sessionKey?: string;
 }): ResolvedModelRuntimePolicy {
-  if (process.env.COREBLOW_BUILD_PRIVATE_QA === "1" || process.env.OPENCLAW_BUILD_PRIVATE_QA === "1") {
-    const forcedRuntime = (
-      process.env.COREBLOW_QA_FORCE_RUNTIME ?? process.env.OPENCLAW_QA_FORCE_RUNTIME
-    )?.trim().toLowerCase();
+  if (process.env.COREBLOW_BUILD_PRIVATE_QA === "1") {
+    const forcedRuntime = process.env.COREBLOW_QA_FORCE_RUNTIME?.trim().toLowerCase();
     if (forcedRuntime === "pi" || forcedRuntime === "codex") {
       return { policy: { id: forcedRuntime }, source: "model" };
     }

@@ -4,7 +4,6 @@ import { parseRegistryNpmSpec } from "../infra/npm-registry-spec.js";
 import { validatePluginId } from "./install-paths.js";
 
 export const LEGACY_NPM_DECLARATION_FILE = "coreblow.extension.json";
-export const LEGACY_NPM_DECLARATION_FALLBACK_FILE = "openclaw.extension.json";
 
 export type LegacyNpmPluginDeclaration = {
   pluginId: string;
@@ -21,13 +20,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  */
 export class LegacyNpmPluginDeclarationReader {
   public static read(pluginDir: string): LegacyNpmPluginDeclaration | null {
-    // Check primary coreblow declaration first, then fallback to legacy openclaw declaration
-    let source = path.join(pluginDir, LEGACY_NPM_DECLARATION_FILE);
-    let parsed = tryReadJsonSync(source);
-    if (!isRecord(parsed)) {
-      source = path.join(pluginDir, LEGACY_NPM_DECLARATION_FALLBACK_FILE);
-      parsed = tryReadJsonSync(source);
-    }
+    const source = path.join(pluginDir, LEGACY_NPM_DECLARATION_FILE);
+    const parsed = tryReadJsonSync(source);
     if (!isRecord(parsed) || parsed.type !== "npm") {
       return null;
     }

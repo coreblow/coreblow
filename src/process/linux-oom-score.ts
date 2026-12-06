@@ -1,7 +1,6 @@
 import fs from "node:fs";
 
 const COREBLOW_CHILD_OOM_SCORE_ADJ_ENV_KEY = "COREBLOW_CHILD_OOM_SCORE_ADJ";
-const LEGACY_OPENCLAW_CHILD_OOM_SCORE_ADJ_ENV_KEY = "OPENCLAW_CHILD_OOM_SCORE_ADJ";
 const OOM_SCORE_WRAP_SHELL = "/bin/sh";
 const OOM_SCORE_WRAP_SCRIPT = 'echo 1000 > /proc/self/oom_score_adj 2>/dev/null; exec "$0" "$@"';
 const SHELL_INIT_ENV_KEYS = ["BASH_ENV", "ENV", "CDPATH"] as const;
@@ -46,10 +45,7 @@ export type OomScoreAdjustedSpawn = {
 };
 
 function isOomScoreAdjustmentDisabled(env: NodeJS.ProcessEnv): boolean {
-  return (
-    isDisabled(env[COREBLOW_CHILD_OOM_SCORE_ADJ_ENV_KEY]) ||
-    isDisabled(env[LEGACY_OPENCLAW_CHILD_OOM_SCORE_ADJ_ENV_KEY])
-  );
+  return isDisabled(env[COREBLOW_CHILD_OOM_SCORE_ADJ_ENV_KEY]);
 }
 
 function shouldWrapChildForOomScore(options: OomWrapOptions | undefined): boolean {

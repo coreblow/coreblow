@@ -359,20 +359,14 @@ function isOfficialCodexPluginRecord(
   if (record.origin !== "global") {
     return false;
   }
-  if (
-    record.packageName === "@coreblow/codex" ||
-    record.packageName === "@openclaw/codex"
-  ) {
+  if (record.packageName === "@coreblow/codex") {
     return true;
   }
   const sourcePath = path
     .normalize(record.rootDir ?? record.source)
     .split(path.sep)
     .join("/");
-  return (
-    sourcePath.includes("/node_modules/@coreblow/codex") ||
-    sourcePath.includes("/node_modules/@openclaw/codex")
-  );
+  return sourcePath.includes("/node_modules/@coreblow/codex");
 }
 
 function canClaimReservedCommandOwnership(

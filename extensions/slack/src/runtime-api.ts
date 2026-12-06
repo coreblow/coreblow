@@ -10,10 +10,9 @@ export { DEFAULT_ACCOUNT_ID } from "coreblow/plugin-sdk/account-id";
 export type {
   ChannelPlugin,
   CoreBlowPluginApi,
-  CoreBlowPluginApi as OpenClawPluginApi,
   PluginRuntime,
 } from "coreblow/plugin-sdk/channel-plugin-common";
-export type { CoreBlowConfig, CoreBlowConfig as OpenClawConfig } from "coreblow/plugin-sdk/config-contracts";
+export type { CoreBlowConfig } from "coreblow/plugin-sdk/config-contracts";
 export type { SlackAccountConfig } from "coreblow/plugin-sdk/config-contracts";
 export {
   emptyPluginConfigSchema,

@@ -48,27 +48,18 @@ export function buildCoreHubPluginInstallRecordFields(
   | "artifactStorageKey"
 > {
   const f = fields as Record<string, unknown>;
-  const corehubUrl = (f.corehubUrl ?? f.clawhubUrl ?? "https://coreblow.com/corehub") as string;
-  const corehubPackage = (f.corehubPackage ?? f.clawhubPackage ?? "") as string;
-  const corehubFamily = (f.corehubFamily ?? f.clawhubFamily ?? "code-plugin") as Exclude<
+  const corehubUrl = (f.corehubUrl ?? "https://coreblow.com/corehub") as string;
+  const corehubPackage = (f.corehubPackage ?? "") as string;
+  const corehubFamily = (f.corehubFamily ?? "code-plugin") as Exclude<
     CoreHubPackageFamily,
     "skill"
   >;
-  const corehubChannel = (f.corehubChannel ?? f.clawhubChannel) as CoreHubPackageChannel | undefined;
-  const source = f.source === "clawhub" ? ("clawhub" as const) : ("corehub" as const);
+  const corehubChannel = f.corehubChannel as CoreHubPackageChannel | undefined;
   return {
-    source,
+    source: "corehub" as const,
     corehubUrl,
     corehubPackage,
     corehubFamily,
-    ...(f.source === "clawhub"
-      ? {
-          clawhubUrl: corehubUrl,
-          clawhubPackage: corehubPackage,
-          clawhubFamily: corehubFamily,
-          ...(corehubChannel ? { clawhubChannel: corehubChannel } : {}),
-        }
-      : {}),
     ...(corehubChannel ? { corehubChannel } : {}),
     ...(f.version ? { version: f.version as string } : {}),
     ...(f.integrity ? { integrity: f.integrity as string } : {}),
@@ -98,6 +89,3 @@ export function buildCoreHubPluginInstallRecordFields(
     ...(f.clawpackSize !== undefined ? { clawpackSize: f.clawpackSize as number } : {}),
   };
 }
-
-export const buildClawHubPluginInstallRecordFields = buildCoreHubPluginInstallRecordFields;
-export type ClawHubPluginInstallRecordFields = CoreHubPluginInstallRecordFields;

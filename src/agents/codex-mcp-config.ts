@@ -13,7 +13,7 @@ import type { CodexMcpServersConfig } from "./codex-mcp-config.types.js";
 
 export type { CodexMcpServersConfig } from "./codex-mcp-config.types.js";
 
-function isOpenClawLoopbackMcpServer(name: string, server: BundleMcpServerConfig): boolean {
+function isCoreBlowLoopbackMcpServer(name: string, server: BundleMcpServerConfig): boolean {
   return (
     name === "coreblow" &&
     typeof server.url === "string" &&
@@ -59,7 +59,7 @@ export function normalizeCodexMcpServerConfig(
   const defaultToolsApprovalMode = resolveCodexDefaultToolsApprovalMode(server);
   if (defaultToolsApprovalMode) {
     next.default_tools_approval_mode = defaultToolsApprovalMode;
-  } else if (isOpenClawLoopbackMcpServer(name, server)) {
+  } else if (isCoreBlowLoopbackMcpServer(name, server)) {
     next.default_tools_approval_mode = "approve";
   }
   const httpHeaders = normalizeStringRecord(server.headers);

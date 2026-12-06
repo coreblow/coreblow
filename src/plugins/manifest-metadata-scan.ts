@@ -19,7 +19,6 @@ type CandidateDir = {
 
 const COREBLOW_PACKAGE_ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const COREBLOW_MANIFEST_FILENAME = "coreblow.plugin.json";
-const OPENCLAW_MANIFEST_FILENAME = "openclaw.plugin.json";
 
 let manifestMetadataCache:
   | {
@@ -40,7 +39,6 @@ function resolveUserPath(value: string, env: NodeJS.ProcessEnv): string {
   if (value === "~" || value.startsWith("~/")) {
     const home =
       env.COREBLOW_HOME ??
-      env.OPENCLAW_HOME ??
       env.HOME ??
       env.USERPROFILE ??
       os.homedir();
@@ -50,30 +48,20 @@ function resolveUserPath(value: string, env: NodeJS.ProcessEnv): string {
 }
 
 function resolveStateDir(env: NodeJS.ProcessEnv): string {
-  const override =
-    normalizeTrimmedString(env.COREBLOW_STATE_DIR) ??
-    normalizeTrimmedString(env.OPENCLAW_STATE_DIR);
+  const override = normalizeTrimmedString(env.COREBLOW_STATE_DIR);
   if (override) {
     return resolveUserPath(override, env);
   }
   const home =
     env.COREBLOW_HOME ??
-    env.OPENCLAW_HOME ??
     env.HOME ??
     env.USERPROFILE ??
     os.homedir();
-  const coreblowDir = path.join(home, ".coreblow");
-  if (fs.existsSync(coreblowDir)) {
-    return coreblowDir;
-  }
-  return path.join(home, ".openclaw");
+  return path.join(home, ".coreblow");
 }
 
 function areBundledPluginsDisabled(env: NodeJS.ProcessEnv): boolean {
-  const value = (
-    normalizeTrimmedString(env.COREBLOW_DISABLE_BUNDLED_PLUGINS) ??
-    normalizeTrimmedString(env.OPENCLAW_DISABLE_BUNDLED_PLUGINS)
-  )?.toLowerCase();
+  const value = normalizeTrimmedString(env.COREBLOW_DISABLE_BUNDLED_PLUGINS)?.toLowerCase();
   return value === "1" || value === "true";
 }
 
@@ -86,9 +74,7 @@ function resolveBundledPluginRoot(env: NodeJS.ProcessEnv): string | undefined {
     return undefined;
   }
 
-  const override =
-    normalizeTrimmedString(env.COREBLOW_BUNDLED_PLUGINS_DIR) ??
-    normalizeTrimmedString(env.OPENCLAW_BUNDLED_PLUGINS_DIR);
+  const override = normalizeTrimmedString(env.COREBLOW_BUNDLED_PLUGINS_DIR);
   if (override) {
     return resolveUserPath(override, env);
   }
@@ -132,24 +118,17 @@ function readJsonObject(filePath: string): Record<string, unknown> | undefined {
 }
 
 function readManifestObject(pluginDir: string): Record<string, unknown> | undefined {
-  const coreblowManifest = readJsonObject(path.join(pluginDir, COREBLOW_MANIFEST_FILENAME));
-  if (coreblowManifest) {
-    return coreblowManifest;
-  }
-  return readJsonObject(path.join(pluginDir, OPENCLAW_MANIFEST_FILENAME));
+  return readJsonObject(path.join(pluginDir, COREBLOW_MANIFEST_FILENAME));
 }
 
 function manifestFileFingerprint(pluginDir: string): string {
-  for (const filename of [COREBLOW_MANIFEST_FILENAME, OPENCLAW_MANIFEST_FILENAME]) {
-    const manifestPath = path.join(pluginDir, filename);
-    try {
-      const stat = fs.statSync(manifestPath);
-      return `${manifestPath}:${stat.mtimeMs}:${stat.size}`;
-    } catch {
-      // try fallback
-    }
+  const manifestPath = path.join(pluginDir, COREBLOW_MANIFEST_FILENAME);
+  try {
+    const stat = fs.statSync(manifestPath);
+    return `${manifestPath}:${stat.mtimeMs}:${stat.size}`;
+  } catch {
+    return `${manifestPath}:missing`;
   }
-  return `${path.join(pluginDir, COREBLOW_MANIFEST_FILENAME)}:missing`;
 }
 
 function listPersistedIndexPluginDirs(env: NodeJS.ProcessEnv, startOrder: number): CandidateDir[] {
@@ -252,12 +231,6 @@ export class ManifestMetadataScanner {
 }
 
 export function listCoreBlowPluginManifestMetadata(
-  env: NodeJS.ProcessEnv = process.env,
-): PluginManifestMetadataRecord[] {
-  return ManifestMetadataScanner.scan(env);
-}
-
-export function listOpenClawPluginManifestMetadata(
   env: NodeJS.ProcessEnv = process.env,
 ): PluginManifestMetadataRecord[] {
   return ManifestMetadataScanner.scan(env);

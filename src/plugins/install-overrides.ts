@@ -16,10 +16,7 @@ export type PluginInstallOverride =
     };
 
 function overrideAllowed(env: NodeJS.ProcessEnv): boolean {
-  return (
-    env[ALLOW_PLUGIN_INSTALL_OVERRIDES_ENV]?.trim() === "1" ||
-    env.OPENCLAW_ALLOW_PLUGIN_INSTALL_OVERRIDES?.trim() === "1"
-  );
+  return env[ALLOW_PLUGIN_INSTALL_OVERRIDES_ENV]?.trim() === "1";
 }
 
 function parseOverrideSpec(raw: string): PluginInstallOverride | null {
@@ -51,9 +48,7 @@ export function resolvePluginInstallOverride(params: {
   if (!overrideAllowed(env)) {
     return null;
   }
-  const raw =
-    env[PLUGIN_INSTALL_OVERRIDES_ENV]?.trim() ||
-    env.OPENCLAW_PLUGIN_INSTALL_OVERRIDES?.trim();
+  const raw = env[PLUGIN_INSTALL_OVERRIDES_ENV]?.trim();
   if (!raw) {
     return null;
   }

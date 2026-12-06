@@ -2,15 +2,15 @@ import { vi } from "vitest";
 
 const registryJitiMocks = vi.hoisted(() => ({
   createJiti: vi.fn(),
-  discoverOpenClawPlugins: vi.fn(),
+  discoverCoreBlowPlugins: vi.fn(),
   loadPluginManifestRegistry: vi.fn(),
   loadPluginRegistrySnapshot: vi.fn(),
 }));
 
 vi.mock("../discovery.js", () => ({
-  discoverOpenClawPlugins: (
-    ...args: Parameters<typeof registryJitiMocks.discoverOpenClawPlugins>
-  ) => registryJitiMocks.discoverOpenClawPlugins(...args),
+  discoverCoreBlowPlugins: (
+    ...args: Parameters<typeof registryJitiMocks.discoverCoreBlowPlugins>
+  ) => registryJitiMocks.discoverCoreBlowPlugins(...args),
 }));
 
 vi.mock("../manifest-registry.js", () => ({
@@ -40,10 +40,10 @@ vi.mock("../plugin-registry.js", async (importOriginal) => {
 
 export function resetRegistryJitiMocks(): void {
   registryJitiMocks.createJiti.mockReset();
-  registryJitiMocks.discoverOpenClawPlugins.mockReset();
+  registryJitiMocks.discoverCoreBlowPlugins.mockReset();
   registryJitiMocks.loadPluginManifestRegistry.mockReset();
   registryJitiMocks.loadPluginRegistrySnapshot.mockReset();
-  registryJitiMocks.discoverOpenClawPlugins.mockReturnValue({
+  registryJitiMocks.discoverCoreBlowPlugins.mockReturnValue({
     candidates: [],
     diagnostics: [],
   });
@@ -58,7 +58,7 @@ export function resetRegistryJitiMocks(): void {
 
 export type RegistryJitiMocks = {
   createJiti: ReturnType<typeof vi.fn>;
-  discoverOpenClawPlugins: ReturnType<typeof vi.fn>;
+  discoverCoreBlowPlugins: ReturnType<typeof vi.fn>;
   loadPluginManifestRegistry: ReturnType<typeof vi.fn>;
   loadPluginRegistrySnapshot: ReturnType<typeof vi.fn>;
 };

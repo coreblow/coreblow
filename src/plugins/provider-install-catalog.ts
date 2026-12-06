@@ -1,5 +1,5 @@
 import {
-  loadOpenClawProviderIndex,
+  loadCoreBlowProviderIndex,
   type CoreBlowProviderIndexProvider,
 } from "../model-catalog/index.js";
 import { normalizeOptionalString } from "../shared/string-coerce.js";
@@ -60,9 +60,7 @@ function isPreferredOrigin(candidate: PluginOrigin, current: PluginOrigin | unde
 }
 
 function normalizeDefaultChoice(value: unknown): PluginPackageInstall["defaultChoice"] | undefined {
-  return value === "corehub" || value === "clawhub" || value === "npm" || value === "local"
-    ? value
-    : undefined;
+  return value === "corehub" || value === "npm" || value === "local" ? value : undefined;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -77,12 +75,6 @@ function resolveInstallInfoFromInstallRecord(
   }
   const npmSpec = (record.resolvedSpec ?? record.spec)?.trim();
   const localPath = (record.installPath ?? record.sourcePath)?.trim();
-  if (record.source === "clawhub" && record.spec?.trim()) {
-    return {
-      clawhubSpec: record.spec.trim(),
-      defaultChoice: "clawhub",
-    };
-  }
   if (record.source === "corehub" && record.spec?.trim()) {
     return {
       corehubSpec: record.spec.trim(),
@@ -111,41 +103,33 @@ function resolveInstallInfoFromPackageSource(params: {
 }): PluginPackageInstall | null {
   const source = isRecord(params.source) ? params.source : undefined;
   const npm = isRecord(source?.npm) ? source.npm : undefined;
-  const clawhub = isRecord(source?.clawhub) ? source.clawhub : undefined;
   const corehub = isRecord(source?.corehub) ? source.corehub : undefined;
   const local = isRecord(source?.local) ? source.local : undefined;
   const npmSpec =
     params.origin === "bundled" || params.origin === "config"
       ? normalizeOptionalString(npm?.spec)
       : undefined;
-  const clawhubSpec =
-    params.origin === "bundled" || params.origin === "config"
-      ? normalizeOptionalString(clawhub?.spec)
-      : undefined;
   const corehubSpec =
     params.origin === "bundled" || params.origin === "config"
       ? normalizeOptionalString(corehub?.spec)
       : undefined;
   const localPath = normalizeOptionalString(local?.path);
-  if (!clawhubSpec && !corehubSpec && !npmSpec && !localPath) {
+  if (!corehubSpec && !npmSpec && !localPath) {
     return null;
   }
   const defaultChoice = normalizeDefaultChoice(source?.defaultChoice);
   const expectedIntegrity = normalizeOptionalString(npm?.expectedIntegrity);
   return {
-    ...(clawhubSpec ? { clawhubSpec } : {}),
     ...(corehubSpec ? { corehubSpec } : {}),
     ...(npmSpec ? { npmSpec } : {}),
     ...(localPath ? { localPath } : {}),
     ...(defaultChoice
       ? { defaultChoice }
-      : clawhubSpec
-        ? { defaultChoice: "clawhub" as const }
-        : corehubSpec
-          ? { defaultChoice: "corehub" as const }
-          : npmSpec
-            ? { defaultChoice: "npm" as const }
-            : {}),
+      : corehubSpec
+        ? { defaultChoice: "corehub" as const }
+        : npmSpec
+          ? { defaultChoice: "npm" as const }
+          : {}),
     ...(npmSpec && expectedIntegrity ? { expectedIntegrity } : {}),
   };
 }
@@ -170,17 +154,13 @@ function resolveInstallInfoFromProviderIndex(
   if (!install) {
     return null;
   }
-  const clawhubSpec = install.clawhubSpec?.trim();
   const corehubSpec = install.corehubSpec?.trim();
   const npmSpec = install.npmSpec?.trim();
-  if (!clawhubSpec && !corehubSpec && !npmSpec) {
+  if (!corehubSpec && !npmSpec) {
     return null;
   }
-  const defaultChoice =
-    normalizeDefaultChoice(install.defaultChoice) ??
-    (clawhubSpec ? "clawhub" : corehubSpec ? "corehub" : "npm");
+  const defaultChoice = normalizeDefaultChoice(install.defaultChoice) ?? (corehubSpec ? "corehub" : "npm");
   return {
-    ...(clawhubSpec ? { clawhubSpec } : {}),
     ...(corehubSpec ? { corehubSpec } : {}),
     ...(npmSpec ? { npmSpec } : {}),
     defaultChoice,
@@ -238,7 +218,7 @@ function resolveProviderIndexInstallCatalogEntries(params: {
   seenChoiceIds: ReadonlySet<string>;
 }): ProviderInstallCatalogEntry[] {
   const entries: ProviderInstallCatalogEntry[] = [];
-  const index = loadOpenClawProviderIndex();
+  const index = loadCoreBlowProviderIndex();
   for (const provider of Object.values(index.providers)) {
     if (params.installedPluginIds.has(provider.plugin.id)) {
       continue;

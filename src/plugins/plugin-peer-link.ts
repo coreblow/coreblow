@@ -245,9 +245,7 @@ export async function linkCoreBlowPeerDependencies(params: {
   peerDependencies: Record<string, string>;
   logger: PluginPeerLinkLogger;
 }): Promise<{ repaired: number; skipped: number }> {
-  const peers = Object.keys(params.peerDependencies).filter(
-    (name) => name === "coreblow" || name === "openclaw",
-  );
+  const peers = Object.keys(params.peerDependencies).filter((name) => name === "coreblow");
   if (peers.length === 0) {
     return { repaired: 0, skipped: 0 };
   }
@@ -282,8 +280,6 @@ export async function linkCoreBlowPeerDependencies(params: {
   return { repaired, skipped };
 }
 
-export { linkCoreBlowPeerDependencies as linkOpenClawPeerDependencies };
-
 export async function relinkCoreBlowPeerDependenciesInManagedNpmRoot(params: {
   npmRoot: string;
   logger: PluginPeerLinkLogger;
@@ -294,7 +290,7 @@ export async function relinkCoreBlowPeerDependenciesInManagedNpmRoot(params: {
   let skipped = 0;
   for (const packageDir of await listManagedNpmRootPackageDirs(params.npmRoot)) {
     const peerDependencies = await readPackagePeerDependencies(packageDir);
-    if (!Object.hasOwn(peerDependencies, "coreblow") && !Object.hasOwn(peerDependencies, "openclaw")) {
+    if (!Object.hasOwn(peerDependencies, "coreblow")) {
       continue;
     }
     checked += 1;
@@ -309,8 +305,6 @@ export async function relinkCoreBlowPeerDependenciesInManagedNpmRoot(params: {
   }
   return { checked, attempted, repaired, skipped };
 }
-
-export { relinkCoreBlowPeerDependenciesInManagedNpmRoot as relinkOpenClawPeerDependenciesInManagedNpmRoot };
 
 export async function auditCoreBlowPeerDependenciesInManagedNpmRoot(params: {
   npmRoot: string;
@@ -328,7 +322,7 @@ export async function auditCoreBlowPeerDependenciesInManagedNpmRoot(params: {
   const issues: CoreBlowPeerLinkAuditIssue[] = [];
   for (const packageDir of await listManagedNpmRootPackageDirs(params.npmRoot)) {
     const peerDependencies = await readPackagePeerDependencies(packageDir);
-    if (!Object.hasOwn(peerDependencies, "coreblow") && !Object.hasOwn(peerDependencies, "openclaw")) {
+    if (!Object.hasOwn(peerDependencies, "coreblow")) {
       continue;
     }
     checked += 1;
@@ -343,5 +337,3 @@ export async function auditCoreBlowPeerDependenciesInManagedNpmRoot(params: {
   }
   return { checked, broken: issues.length, issues };
 }
-
-export { auditCoreBlowPeerDependenciesInManagedNpmRoot as auditOpenClawPeerDependenciesInManagedNpmRoot };

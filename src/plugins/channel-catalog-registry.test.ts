@@ -43,7 +43,6 @@ async function loadWithMocks(params: {
 
   vi.doMock("./discovery.js", () => ({
     discoverCoreBlowPlugins: discoverSpy,
-    discoverOpenClawPlugins: discoverSpy,
   }));
   vi.doMock("./installed-plugin-index-record-reader.js", () => ({
     loadInstalledPluginIndexInstallRecordsSync: loadRecordsSpy,

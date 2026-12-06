@@ -13,7 +13,6 @@ import {
   validatePluginId,
 } from "./install-paths.js";
 import {
-  LEGACY_NPM_DECLARATION_FALLBACK_FILE,
   LEGACY_NPM_DECLARATION_FILE,
   readLegacyNpmPluginDeclaration,
 } from "./legacy-npm-declaration.js";
@@ -96,9 +95,8 @@ describe("Batch 1.1 - Runtime Facades & Lightweight Extractors", () => {
   });
 
   describe("legacy-npm-declaration", () => {
-    it("defines CoreBlow primary declaration and openclaw fallback", () => {
+    it("defines CoreBlow primary declaration filename", () => {
       expect(LEGACY_NPM_DECLARATION_FILE).toBe("coreblow.extension.json");
-      expect(LEGACY_NPM_DECLARATION_FALLBACK_FILE).toBe("openclaw.extension.json");
     });
 
     it("returns null for non-existent directories", () => {

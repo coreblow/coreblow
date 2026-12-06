@@ -46,7 +46,7 @@ export function isHeartbeatUserMessage(
     return false;
   }
   const normalizedHeartbeatPrompt = heartbeatPrompt?.trim();
-  if (trimmed === HEARTBEAT_TRANSCRIPT_PROMPT || trimmed === "[OpenClaw heartbeat poll]") {
+  if (trimmed === HEARTBEAT_TRANSCRIPT_PROMPT) {
     return true;
   }
   if (normalizedHeartbeatPrompt && trimmed.startsWith(normalizedHeartbeatPrompt)) {

@@ -93,7 +93,6 @@ type BaseStreamOptions = {
   onPayload?: (payload: unknown, model: Model<Api>) => unknown;
   headers?: Record<string, string>;
   coreblowCodeModeToolSurface?: boolean;
-  openclawCodeModeToolSurface?: boolean;
   responseFormat?: Record<string, unknown>;
 };
 
@@ -1444,12 +1443,7 @@ export function createOpenAIResponsesTransportStreamFn(): StreamFn {
           params as Record<string, unknown>,
         ) as typeof params;
         params = sanitizeResponsesImagePayload(params as Record<string, unknown>) as typeof params;
-        if (
-          (options as { coreblowCodeModeToolSurface?: unknown; openclawCodeModeToolSurface?: unknown } | undefined)
-            ?.coreblowCodeModeToolSurface === true ||
-          (options as { coreblowCodeModeToolSurface?: unknown; openclawCodeModeToolSurface?: unknown } | undefined)
-            ?.openclawCodeModeToolSurface === true
-        ) {
+        if ((options as { coreblowCodeModeToolSurface?: unknown } | undefined)?.coreblowCodeModeToolSurface === true) {
           enforceCodeModeResponsesToolSurface(params);
           assertCodeModeResponsesToolSurface(params);
         }
@@ -1846,12 +1840,7 @@ export function createAzureOpenAIResponsesTransportStreamFn(): StreamFn {
           params as Record<string, unknown>,
         ) as typeof params;
         params = sanitizeResponsesImagePayload(params as Record<string, unknown>) as typeof params;
-        if (
-          (options as { coreblowCodeModeToolSurface?: unknown; openclawCodeModeToolSurface?: unknown } | undefined)
-            ?.coreblowCodeModeToolSurface === true ||
-          (options as { coreblowCodeModeToolSurface?: unknown; openclawCodeModeToolSurface?: unknown } | undefined)
-            ?.openclawCodeModeToolSurface === true
-        ) {
+        if ((options as { coreblowCodeModeToolSurface?: unknown } | undefined)?.coreblowCodeModeToolSurface === true) {
           enforceCodeModeResponsesToolSurface(params);
           assertCodeModeResponsesToolSurface(params);
         }
@@ -2064,12 +2053,7 @@ export function createOpenAICompletionsTransportStreamFn(): StreamFn {
         if (nextParams !== undefined) {
           params = nextParams as typeof params;
         }
-        if (
-          (options as { coreblowCodeModeToolSurface?: unknown; openclawCodeModeToolSurface?: unknown } | undefined)
-            ?.coreblowCodeModeToolSurface === true ||
-          (options as { coreblowCodeModeToolSurface?: unknown; openclawCodeModeToolSurface?: unknown } | undefined)
-            ?.openclawCodeModeToolSurface === true
-        ) {
+        if ((options as { coreblowCodeModeToolSurface?: unknown } | undefined)?.coreblowCodeModeToolSurface === true) {
           enforceCodeModeResponsesToolSurface(params);
           assertCodeModeResponsesToolSurface(params);
         }
@@ -2435,7 +2419,7 @@ function getCompletionsContentDeltas(content: unknown): CompletionsReasoningDelt
   if (!text) {
     return [];
   }
-  // Preserve provider reasoning as OpenClaw thinking blocks so channel/UI
+  // Preserve provider reasoning as CoreBlow thinking blocks so channel/UI
   // surfaces can decide whether to show it instead of leaking it as answer text.
   if (type.includes("thinking") || type.includes("reasoning")) {
     return [{ kind: "thinking", signature: "content", text }];

@@ -35,7 +35,6 @@ async function makeTestState(): Promise<CoreBlowTestState> {
     prefix: "coreblow-doctor-flat-auth-",
     env: {
       COREBLOW_AGENT_DIR: undefined,
-      OPENCLAW_AGENT_DIR: undefined,
     },
   });
   states.push(state);

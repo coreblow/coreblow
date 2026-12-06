@@ -12,7 +12,7 @@ import type { CoreBlowConfig } from "./types.js";
  * - Config is managed externally (read-only from Nix perspective)
  */
 export function resolveIsNixMode(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env.COREBLOW_NIX_MODE === "1" || env.OPENCLAW_NIX_MODE === "1";
+  return env.COREBLOW_NIX_MODE === "1";
 }
 
 export const isNixMode = resolveIsNixMode();
@@ -64,7 +64,7 @@ export function resolveStateDir(
   homedir: () => string = envHomedir(env),
 ): string {
   const effectiveHomedir = () => resolveRequiredHomeDir(env, homedir);
-  const override = env.COREBLOW_STATE_DIR?.trim() || env.OPENCLAW_STATE_DIR?.trim();
+  const override = env.COREBLOW_STATE_DIR?.trim();
   if (override) {
     return resolveUserPath(override, env, effectiveHomedir);
   }
@@ -198,7 +198,7 @@ export function resolveDefaultConfigCandidates(
   }
 
   const candidates: string[] = [];
-  const coreblowStateDir = env.COREBLOW_STATE_DIR?.trim() || env.OPENCLAW_STATE_DIR?.trim();
+  const coreblowStateDir = env.COREBLOW_STATE_DIR?.trim();
   if (coreblowStateDir) {
     const resolved = resolveUserPath(coreblowStateDir, env, effectiveHomedir);
     // Keep state-dir overrides strictly isolated from ~/.coreblow defaults.

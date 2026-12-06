@@ -1,9 +1,6 @@
 export const INTERNAL_RUNTIME_CONTEXT_BEGIN = "<<<BEGIN_COREBLOW_INTERNAL_CONTEXT>>>";
 export const INTERNAL_RUNTIME_CONTEXT_END = "<<<END_COREBLOW_INTERNAL_CONTEXT>>>";
 
-const LEGACY_INTERNAL_RUNTIME_CONTEXT_BEGIN = "<<<BEGIN_OPENCLAW_INTERNAL_CONTEXT>>>";
-const LEGACY_INTERNAL_RUNTIME_CONTEXT_END = "<<<END_OPENCLAW_INTERNAL_CONTEXT>>>";
-
 const ESCAPED_INTERNAL_RUNTIME_CONTEXT_BEGIN = "[[COREBLOW_INTERNAL_CONTEXT_BEGIN]]";
 const ESCAPED_INTERNAL_RUNTIME_CONTEXT_END = "[[COREBLOW_INTERNAL_CONTEXT_END]]";
 
@@ -14,17 +11,8 @@ export const COREBLOW_NEXT_TURN_RUNTIME_CONTEXT_HEADER =
 export const COREBLOW_RUNTIME_EVENT_HEADER = "CoreBlow runtime event.";
 export const COREBLOW_RUNTIME_CONTEXT_CUSTOM_TYPE = "coreblow.runtime-context";
 
-// OpenClaw compat aliases
-export const OPENCLAW_RUNTIME_CONTEXT_NOTICE = COREBLOW_RUNTIME_CONTEXT_NOTICE;
-export const OPENCLAW_NEXT_TURN_RUNTIME_CONTEXT_HEADER =
-  "OpenClaw runtime context for the immediately preceding user message.";
-export const OPENCLAW_RUNTIME_EVENT_HEADER = "OpenClaw runtime event.";
-export const OPENCLAW_RUNTIME_CONTEXT_CUSTOM_TYPE = "openclaw.runtime-context";
-
 const LEGACY_INTERNAL_CONTEXT_HEADER =
   ["CoreBlow runtime context (internal):", COREBLOW_RUNTIME_CONTEXT_NOTICE, ""].join("\n") + "\n";
-const LEGACY_OC_INTERNAL_CONTEXT_HEADER =
-  ["OpenClaw runtime context (internal):", COREBLOW_RUNTIME_CONTEXT_NOTICE, ""].join("\n") + "\n";
 
 const LEGACY_INTERNAL_EVENT_MARKER = "[Internal task completion event]";
 const LEGACY_INTERNAL_EVENT_SEPARATOR = "\n\n---\n\n";
@@ -129,7 +117,7 @@ function findLegacyInternalEventEnd(text: string, start: number): number | null 
 
 function stripLegacyInternalRuntimeContext(text: string): string {
   let next = text;
-  for (const header of [LEGACY_INTERNAL_CONTEXT_HEADER, LEGACY_OC_INTERNAL_CONTEXT_HEADER]) {
+  for (const header of [LEGACY_INTERNAL_CONTEXT_HEADER]) {
     let searchFrom = 0;
     for (;;) {
       const headerStart = next.indexOf(header, searchFrom);
@@ -175,9 +163,7 @@ function stripLegacyInternalRuntimeContext(text: string): string {
 function isRuntimeContextPromptHeader(line: string): boolean {
   return (
     line === COREBLOW_NEXT_TURN_RUNTIME_CONTEXT_HEADER ||
-    line === COREBLOW_RUNTIME_EVENT_HEADER ||
-    line === OPENCLAW_NEXT_TURN_RUNTIME_CONTEXT_HEADER ||
-    line === OPENCLAW_RUNTIME_EVENT_HEADER
+    line === COREBLOW_RUNTIME_EVENT_HEADER
   );
 }
 
@@ -215,15 +201,10 @@ export function stripInternalRuntimeContext(text: string): string {
   if (!text) {
     return text;
   }
-  let stripped = stripDelimitedBlock(
+  const stripped = stripDelimitedBlock(
     text,
     INTERNAL_RUNTIME_CONTEXT_BEGIN,
     INTERNAL_RUNTIME_CONTEXT_END,
-  );
-  stripped = stripDelimitedBlock(
-    stripped,
-    LEGACY_INTERNAL_RUNTIME_CONTEXT_BEGIN,
-    LEGACY_INTERNAL_RUNTIME_CONTEXT_END,
   );
   return stripRuntimeContextPromptPreface(stripLegacyInternalRuntimeContext(stripped));
 }
@@ -234,17 +215,11 @@ export function hasInternalRuntimeContext(text: string): boolean {
   }
   return (
     findDelimitedTokenIndex(text, INTERNAL_RUNTIME_CONTEXT_BEGIN, 0) !== -1 ||
-    findDelimitedTokenIndex(text, LEGACY_INTERNAL_RUNTIME_CONTEXT_BEGIN, 0) !== -1 ||
     text.includes(LEGACY_INTERNAL_CONTEXT_HEADER) ||
-    text.includes(LEGACY_OC_INTERNAL_CONTEXT_HEADER) ||
     text.includes(
       `${COREBLOW_NEXT_TURN_RUNTIME_CONTEXT_HEADER}\n${COREBLOW_RUNTIME_CONTEXT_NOTICE}`,
     ) ||
-    text.includes(
-      `${OPENCLAW_NEXT_TURN_RUNTIME_CONTEXT_HEADER}\n${COREBLOW_RUNTIME_CONTEXT_NOTICE}`,
-    ) ||
-    text.includes(`${COREBLOW_RUNTIME_EVENT_HEADER}\n${COREBLOW_RUNTIME_CONTEXT_NOTICE}`) ||
-    text.includes(`${OPENCLAW_RUNTIME_EVENT_HEADER}\n${COREBLOW_RUNTIME_CONTEXT_NOTICE}`)
+    text.includes(`${COREBLOW_RUNTIME_EVENT_HEADER}\n${COREBLOW_RUNTIME_CONTEXT_NOTICE}`)
   );
 }
 
@@ -254,9 +229,7 @@ function isCoreBlowRuntimeContextCustomMessage(message: unknown): boolean {
   }
   const candidate = message as { role?: unknown; customType?: unknown };
   return (
-    candidate.role === "custom" &&
-    (candidate.customType === COREBLOW_RUNTIME_CONTEXT_CUSTOM_TYPE ||
-      candidate.customType === OPENCLAW_RUNTIME_CONTEXT_CUSTOM_TYPE)
+    candidate.role === "custom" && candidate.customType === COREBLOW_RUNTIME_CONTEXT_CUSTOM_TYPE
   );
 }
 

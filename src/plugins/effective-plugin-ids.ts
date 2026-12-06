@@ -59,11 +59,9 @@ function collectBundledChannelOwnerPluginIds(params: {
     ? {
         ...params.env,
         COREBLOW_BUNDLED_PLUGINS_DIR: params.bundledPluginsDir,
-        OPENCLAW_BUNDLED_PLUGINS_DIR: params.bundledPluginsDir,
         ...(params.env.VITEST || process.env.VITEST
           ? {
               COREBLOW_TEST_TRUST_BUNDLED_PLUGINS_DIR: "1",
-              OPENCLAW_TEST_TRUST_BUNDLED_PLUGINS_DIR: "1",
             }
           : {}),
       }

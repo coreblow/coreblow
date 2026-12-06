@@ -48,7 +48,7 @@ declare module "markdown-it" {
   export = MarkdownIt;
 }
 
-declare module "@openclaw/proxyline" {
+declare module "@coreblow/proxyline" {
   export type ProxylineUndiciOptions = {
     allowH2?: boolean;
   };

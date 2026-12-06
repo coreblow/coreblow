@@ -2,9 +2,8 @@ import type { ModelCatalogProvider } from "../types.js";
 
 export type CoreBlowProviderIndexPluginInstall = {
   corehubSpec?: string;
-  clawhubSpec?: string;
   npmSpec?: string;
-  defaultChoice?: "corehub" | "clawhub" | "npm";
+  defaultChoice?: "corehub" | "npm";
   minHostVersion?: string;
   expectedIntegrity?: string;
 };

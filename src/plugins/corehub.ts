@@ -658,12 +658,3 @@ export async function installPluginFromCoreHub(params: {
       .catch(() => undefined);
   }
 }
-
-export const CLAWHUB_INSTALL_ERROR_CODE = COREHUB_INSTALL_ERROR_CODE;
-export type ClawHubInstallErrorCode = CoreHubInstallErrorCode;
-export type ClawHubPluginInstallRecordFields = CoreHubPluginInstallRecordFields;
-export type ClawHubInstalledTrustRecord = CoreHubInstalledTrustRecord;
-export type ClawHubInstalledTrustVerificationResult = CoreHubInstalledTrustVerificationResult;
-export const formatClawHubSpecifier = formatCoreHubSpecifier;
-export const installPluginFromClawHub = installPluginFromCoreHub;
-export const verifyClawHubInstalledTrustRecord = verifyCoreHubInstalledTrustRecord;

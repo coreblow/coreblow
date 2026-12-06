@@ -31,14 +31,8 @@ describe("live model turn probes", () => {
     ).toBe(true);
     expect(
       isLiveModelProbeEnabled(
-        { OPENCLAW_LIVE_MODEL_IMAGE_PROBE: "false" },
+        { COREBLOW_LIVE_MODEL_IMAGE_PROBE: "0" },
         "COREBLOW_LIVE_MODEL_IMAGE_PROBE",
-      ),
-    ).toBe(false);
-    expect(
-      isLiveModelProbeEnabled(
-        { OPENCLAW_LIVE_MODEL_IMAGE_PROBE: "false" },
-        "OPENCLAW_LIVE_MODEL_IMAGE_PROBE",
       ),
     ).toBe(false);
   });

@@ -1,8 +1,6 @@
 import type { AgentToolResult as PiAgentToolResult } from "@mariozechner/pi-agent-core";
 
 export type CoreBlowAgentToolResult<TResult = unknown> = PiAgentToolResult<TResult>;
-/** Backward-compatibility alias */
-export type OpenClawAgentToolResult<TResult = unknown> = CoreBlowAgentToolResult<TResult>;
 
 export type AgentToolResultMiddlewareRuntime = "pi" | "codex";
 /** @deprecated Use AgentToolResultMiddlewareRuntime. */

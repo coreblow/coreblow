@@ -1,6 +1,5 @@
 // Re-export all hook types from types.ts.
 // CoreBlow consolidates all plugin types in types.ts.
-// This file exists for OpenClaw parity consumers that import from hook-types.ts.
 
 export type {
   // Agent hook types

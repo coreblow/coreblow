@@ -3,7 +3,7 @@ import path from "node:path";
 import { resolveBundledInstallPlanForCatalogEntry } from "../cli/plugin-install-plan.js";
 import { assertConfigWriteAllowedInCurrentMode } from "../config/nix-mode-write-guard.js";
 import type { CoreBlowConfig } from "../config/config.js";
-import { parseClawHubPluginSpec } from "../infra/clawhub-spec.js";
+import { parseCoreHubPluginSpec } from "../infra/corehub.js";
 import { isCoreBlowOrgNpmSpec, parseRegistryNpmSpec } from "../infra/npm-registry-spec.js";
 import { normalizeUpdateChannel, resolveRegistryUpdateChannel } from "../infra/update-channels.js";
 import {
@@ -11,10 +11,10 @@ import {
   resolveBundledPluginSources,
 } from "../plugins/bundled-sources.js";
 import { buildCoreHubPluginInstallRecordFields } from "../plugins/corehub-install-records.js";
-import { CLAWHUB_INSTALL_ERROR_CODE } from "../plugins/corehub.js";
+import { COREHUB_INSTALL_ERROR_CODE } from "../plugins/corehub.js";
 import { enablePluginInConfig, type PluginEnableResult } from "../plugins/enable.js";
 import {
-  resolveClawHubInstallSpecsForUpdateChannel,
+  resolveCoreHubInstallSpecsForUpdateChannel,
   resolveNpmInstallSpecsForUpdateChannel,
 } from "../plugins/install-channel-specs.js";
 import {
@@ -38,8 +38,8 @@ import { VERSION } from "../version.js";
 import { t } from "../wizard/i18n/index.js";
 import type { WizardPrompter } from "../wizard/prompts.js";
 
-type InstallChoice = "clawhub" | "npm" | "local" | "skip";
-type InstallPluginFromClawHubResult = Awaited<
+type InstallChoice = "corehub" | "npm" | "local" | "skip";
+type InstallPluginFromCoreHubResult = Awaited<
   ReturnType<(typeof import("../plugins/corehub.js"))["installPluginFromCoreHub"]>
 >;
 const ONBOARDING_PLUGIN_INSTALL_TIMEOUT_MS = 5 * 60 * 1000;
@@ -62,7 +62,7 @@ export type OnboardingPluginInstallResult = {
   status: OnboardingPluginInstallStatus;
 };
 
-function shouldFallbackClawHubToNpm(params: {
+function shouldFallbackCoreHubToNpm(params: {
   result: { ok: false; code?: string };
   npmSpec?: string;
 }): boolean {
@@ -70,10 +70,10 @@ function shouldFallbackClawHubToNpm(params: {
     return false;
   }
   return (
-    params.result.code === CLAWHUB_INSTALL_ERROR_CODE.PACKAGE_NOT_FOUND ||
-    params.result.code === CLAWHUB_INSTALL_ERROR_CODE.VERSION_NOT_FOUND ||
-    params.result.code === CLAWHUB_INSTALL_ERROR_CODE.ARTIFACT_DOWNLOAD_UNAVAILABLE ||
-    params.result.code === CLAWHUB_INSTALL_ERROR_CODE.ARTIFACT_UNAVAILABLE
+    params.result.code === COREHUB_INSTALL_ERROR_CODE.PACKAGE_NOT_FOUND ||
+    params.result.code === COREHUB_INSTALL_ERROR_CODE.VERSION_NOT_FOUND ||
+    params.result.code === COREHUB_INSTALL_ERROR_CODE.ARTIFACT_DOWNLOAD_UNAVAILABLE ||
+    params.result.code === COREHUB_INSTALL_ERROR_CODE.ARTIFACT_UNAVAILABLE
   );
 }
 
@@ -290,13 +290,13 @@ function resolveNpmSpecForOnboarding(install: PluginPackageInstall): string | nu
   return parsed ? npmSpec : null;
 }
 
-function resolveClawHubSpecForOnboarding(install: PluginPackageInstall): string | null {
-  const clawhubSpec = install.clawhubSpec?.trim();
-  if (!clawhubSpec) {
+function resolveCoreHubSpecForOnboarding(install: PluginPackageInstall): string | null {
+  const corehubSpec = install.corehubSpec?.trim();
+  if (!corehubSpec) {
     return null;
   }
-  const parsed = parseClawHubPluginSpec(clawhubSpec);
-  return parsed ? clawhubSpec : null;
+  const parsed = parseCoreHubPluginSpec(corehubSpec);
+  return parsed ? corehubSpec : null;
 }
 
 function resolveInstallDefaultChoice(params: {
@@ -304,20 +304,20 @@ function resolveInstallDefaultChoice(params: {
   entry: OnboardingPluginInstallEntry;
   localPath?: string | null;
   bundledLocalPath?: string | null;
-  hasClawHubSpec: boolean;
+  hasCoreHubSpec: boolean;
   hasNpmSpec: boolean;
 }): InstallChoice {
-  const { cfg, entry, localPath, bundledLocalPath, hasClawHubSpec, hasNpmSpec } = params;
-  const hasRemoteSpec = hasClawHubSpec || hasNpmSpec;
+  const { cfg, entry, localPath, bundledLocalPath, hasCoreHubSpec, hasNpmSpec } = params;
+  const hasRemoteSpec = hasCoreHubSpec || hasNpmSpec;
   const entryDefault = entry.install.defaultChoice;
   const remoteDefault = (): InstallChoice => {
-    if (entryDefault === "clawhub" && hasClawHubSpec) {
-      return "clawhub";
+    if (entryDefault === "corehub" && hasCoreHubSpec) {
+      return "corehub";
     }
     if (entryDefault === "npm" && hasNpmSpec) {
       return "npm";
     }
-    return hasNpmSpec ? "npm" : "clawhub";
+    return hasNpmSpec ? "npm" : "corehub";
   };
   if (!hasRemoteSpec) {
     return localPath ? "local" : "skip";
@@ -353,9 +353,9 @@ async function promptInstallChoice(params: {
    *  (e.g. they just picked the channel in a previous menu). */
   autoConfirmSingleSource?: boolean;
   effectiveNpmSpec?: string | null;
-  effectiveClawHubSpec?: string | null;
+  effectiveCoreHubSpec?: string | null;
 }): Promise<InstallChoice> {
-  const rawClawHubSpec = resolveClawHubSpecForOnboarding(params.entry.install);
+  const rawCoreHubSpec = resolveCoreHubSpecForOnboarding(params.entry.install);
   const rawNpmSpec = resolveNpmSpecForOnboarding(params.entry.install);
   // When the plugin already ships bundled with the host (i.e. lives under
   // `extensions/<id>` and is discovered via `resolveBundledPluginSources`),
@@ -365,19 +365,19 @@ async function promptInstallChoice(params: {
   // case is misleading; those catalog specs only exist as fallback metadata for
   // non-bundled builds. Hide them so bundled channels like Tlon look identical
   // to Twitch / Slack in the menu.
-  const clawhubSpec = params.bundledLocalPath
+  const corehubSpec = params.bundledLocalPath
     ? null
-    : (params.effectiveClawHubSpec ?? rawClawHubSpec);
+    : (params.effectiveCoreHubSpec ?? rawCoreHubSpec);
   const npmSpec = params.bundledLocalPath ? null : (params.effectiveNpmSpec ?? rawNpmSpec);
   const safeLabel = sanitizeTerminalText(params.entry.label);
-  const safeClawHubSpec = clawhubSpec ? sanitizeTerminalText(clawhubSpec) : null;
+  const safeCoreHubSpec = corehubSpec ? sanitizeTerminalText(corehubSpec) : null;
   const safeNpmSpec = npmSpec ? sanitizeTerminalText(npmSpec) : null;
   const safeLocalPath = params.localPath ? sanitizeTerminalText(params.localPath) : null;
   const options: Array<{ value: InstallChoice; label: string; hint?: string }> = [];
-  if (safeClawHubSpec) {
+  if (safeCoreHubSpec) {
     options.push({
-      value: "clawhub",
-      label: t("wizard.plugins.downloadFromClawHub", { spec: safeClawHubSpec }),
+      value: "corehub",
+      label: t("wizard.plugins.downloadFromCoreHub", { spec: safeCoreHubSpec }),
     });
   }
   if (safeNpmSpec) {
@@ -396,8 +396,8 @@ async function promptInstallChoice(params: {
 
   if (params.autoConfirmSingleSource) {
     const realSources: InstallChoice[] = [];
-    if (safeClawHubSpec) {
-      realSources.push("clawhub");
+    if (safeCoreHubSpec) {
+      realSources.push("corehub");
     }
     if (safeNpmSpec) {
       realSources.push("npm");
@@ -414,20 +414,20 @@ async function promptInstallChoice(params: {
 
   const initialValue =
     params.defaultChoice === "local" && !params.localPath
-      ? clawhubSpec
-        ? "clawhub"
+      ? corehubSpec
+        ? "corehub"
         : npmSpec
           ? "npm"
           : "skip"
-      : params.defaultChoice === "clawhub" && !clawhubSpec
+      : params.defaultChoice === "corehub" && !corehubSpec
         ? npmSpec
           ? "npm"
           : params.localPath
             ? "local"
             : "skip"
         : params.defaultChoice === "npm" && !npmSpec
-          ? clawhubSpec
-            ? "clawhub"
+          ? corehubSpec
+            ? "corehub"
             : params.localPath
               ? "local"
               : "skip"
@@ -524,7 +524,7 @@ const PROGRESS_BAR_MAX_PERCENT = 99;
 
 /**
  * Maps a verbose install log line (e.g. `Downloading @scope/pkg@1.2.3 from
- * ClawHub…`, `Extracting /tmp/…/wecom-…-2026.4.23.tgz…`, `Installing to
+ * CoreHub…`, `Extracting /tmp/…/wecom-…-2026.4.23.tgz…`, `Installing to
  * /home/.../plugins/demo…`) to a short verb suitable for a progress label.
  *
  * Falls back to the raw message when no known verb prefix is recognised so
@@ -547,7 +547,7 @@ function shortenInstallLabel(message: string): string {
     [/^Linked\b/i, "Linking"],
     [/^npm rejected managed npm alias overrides\b/i, "Retrying"],
     [/^Compatibility\b/i, "Resolving"],
-    [/^ClawHub\b/i, "Resolving"],
+    [/^CoreHub\b/i, "Resolving"],
   ];
   for (const [pattern, label] of patterns) {
     if (pattern.test(trimmed)) {
@@ -890,16 +890,16 @@ async function installPluginFromOverride(params: {
   };
 }
 
-async function installPluginFromClawHubSpecWithProgress(params: {
+async function installPluginFromCoreHubSpecWithProgress(params: {
   entry: OnboardingPluginInstallEntry;
-  clawhubSpec: string;
+  corehubSpec: string;
   prompter: WizardPrompter;
   runtime: RuntimeEnv;
 }): Promise<
   | { status: "timed_out" }
   | {
       status: "completed";
-      result: InstallPluginFromClawHubResult;
+      result: InstallPluginFromCoreHubResult;
     }
 > {
   const safeLabel = sanitizeTerminalText(params.entry.label);
@@ -915,12 +915,10 @@ async function installPluginFromClawHubSpecWithProgress(params: {
   };
 
   try {
-    const { installPluginFromCoreHub: installPluginFromClawHub } = await import(
-      "../plugins/corehub.js"
-    );
+    const { installPluginFromCoreHub } = await import("../plugins/corehub.js");
     const result = await withTimeout(
-      installPluginFromClawHub({
-        spec: params.clawhubSpec,
+      installPluginFromCoreHub({
+        spec: params.corehubSpec,
         timeoutMs: ONBOARDING_PLUGIN_INSTALL_TIMEOUT_MS,
         extensionsDir: resolveDefaultPluginExtensionsDir(),
         expectedPluginId: params.entry.pluginId,
@@ -997,15 +995,15 @@ export async function ensureOnboardingPluginInstalled(params: {
           workspaceDir,
           allowLocal,
         }));
-  const clawhubSpec = resolveClawHubSpecForOnboarding(entry.install);
+  const corehubSpec = resolveCoreHubSpecForOnboarding(entry.install);
   const npmSpec = resolveNpmSpecForOnboarding(entry.install);
   const updateChannel = resolveRegistryUpdateChannel({
     configChannel: normalizeUpdateChannel(next.update?.channel),
     currentVersion: VERSION,
   });
-  const clawhubSpecs = clawhubSpec
-    ? resolveClawHubInstallSpecsForUpdateChannel({
-        spec: clawhubSpec,
+  const corehubSpecs = corehubSpec
+    ? resolveCoreHubInstallSpecsForUpdateChannel({
+        spec: corehubSpec,
         updateChannel,
       })
     : null;
@@ -1015,14 +1013,14 @@ export async function ensureOnboardingPluginInstalled(params: {
         updateChannel,
       })
     : null;
-  const clawhubInstallSpec = clawhubSpecs?.installSpec ?? clawhubSpec;
+  const corehubInstallSpec = corehubSpecs?.installSpec ?? corehubSpec;
   const npmInstallSpec = npmSpecs?.installSpec ?? npmSpec;
   const defaultChoice = resolveInstallDefaultChoice({
     cfg: next,
     entry,
     localPath,
     bundledLocalPath,
-    hasClawHubSpec: Boolean(clawhubSpec),
+    hasCoreHubSpec: Boolean(corehubSpec),
     hasNpmSpec: Boolean(npmSpec),
   });
   const choice =
@@ -1035,7 +1033,7 @@ export async function ensureOnboardingPluginInstalled(params: {
           defaultChoice,
           prompter,
           autoConfirmSingleSource: params.autoConfirmSingleSource,
-          effectiveClawHubSpec: clawhubInstallSpec,
+          effectiveCoreHubSpec: corehubInstallSpec,
           effectiveNpmSpec: npmInstallSpec,
         });
 
@@ -1084,21 +1082,21 @@ export async function ensureOnboardingPluginInstalled(params: {
   }
 
   let shouldTryNpm = choice === "npm";
-  if (choice === "clawhub" && clawhubInstallSpec) {
-    const installOutcome = await installPluginFromClawHubSpecWithProgress({
+  if (choice === "corehub" && corehubInstallSpec) {
+    const installOutcome = await installPluginFromCoreHubSpecWithProgress({
       entry,
-      clawhubSpec: clawhubInstallSpec,
+      corehubSpec: corehubInstallSpec,
       prompter,
       runtime,
     });
 
     if (installOutcome.status === "timed_out") {
       await prompter.note(
-        formatPluginInstallTimedOutNote(sanitizeTerminalText(clawhubInstallSpec)),
+        formatPluginInstallTimedOutNote(sanitizeTerminalText(corehubInstallSpec)),
         t("wizard.plugins.installTitle"),
       );
       runtime.error?.(
-        `Plugin install timed out after ${ONBOARDING_PLUGIN_INSTALL_TIMEOUT_MS}ms: ${sanitizeTerminalText(clawhubInstallSpec)}`,
+        `Plugin install timed out after ${ONBOARDING_PLUGIN_INSTALL_TIMEOUT_MS}ms: ${sanitizeTerminalText(corehubInstallSpec)}`,
       );
       return {
         cfg: next,
@@ -1128,10 +1126,8 @@ export async function ensureOnboardingPluginInstalled(params: {
       next = enableResult.config;
       next = recordPluginInstall(next, {
         pluginId: result.pluginId,
-        ...buildCoreHubPluginInstallRecordFields(
-          result.corehub ?? (result as { clawhub?: unknown }).clawhub ?? {},
-        ),
-        spec: clawhubSpecs?.recordSpec ?? clawhubInstallSpec,
+        ...buildCoreHubPluginInstallRecordFields(result.corehub ?? {}),
+        spec: corehubSpecs?.recordSpec ?? corehubInstallSpec,
         installPath: result.targetDir,
       });
       return {
@@ -1145,7 +1141,7 @@ export async function ensureOnboardingPluginInstalled(params: {
     await prompter.note(
       [
         t("wizard.plugins.installFailed", {
-          spec: sanitizeTerminalText(clawhubInstallSpec),
+          spec: sanitizeTerminalText(corehubInstallSpec),
           error: summarizeInstallError(result.error),
         }),
         t("wizard.plugins.returningToSelection"),
@@ -1153,7 +1149,7 @@ export async function ensureOnboardingPluginInstalled(params: {
       t("wizard.plugins.installTitle"),
     );
 
-    if (!npmInstallSpec || !shouldFallbackClawHubToNpm({ result, npmSpec: npmInstallSpec })) {
+    if (!npmInstallSpec || !shouldFallbackCoreHubToNpm({ result, npmSpec: npmInstallSpec })) {
       runtime.error?.(`Plugin install failed: ${sanitizeTerminalText(result.error)}`);
       return {
         cfg: next,

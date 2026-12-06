@@ -22,8 +22,7 @@ export const AUTH_PROFILE_RUNTIME_CONTRACT = {
 
 /**
  * Resolve provider ID for auth lookup using CoreBlow's manifest deprecated choice map.
- * Equivalent to OpenClaw's resolveProviderIdForAuth but uses
- * resolveManifestDeprecatedProviderAuthChoice under the hood.
+ * Uses resolveManifestDeprecatedProviderAuthChoice under the hood.
  */
 export function resolveProviderIdForAuth(
   provider: string,

@@ -1,4 +1,4 @@
-// Compatibility types bridging OpenClaw channel turn admission surface.
+// Compatibility types bridging CoreBlow channel turn admission surface.
 // CoreBlow uses channels/inbound-event/context.ts for runtime AccessFacts.
 // This module defines the ingress projection shape expected by channel-ingress.ts.
 

@@ -29,7 +29,7 @@ vi.mock("../../agents/skills-install.js", () => ({
 
 const { skillsHandlers } = await import("./skills.js");
 
-describe("skills gateway handlers (CoreHub parity for ClawHub behavior)", () => {
+describe("skills gateway handlers (CoreHub skills API)", () => {
   beforeEach(() => {
     loadConfigMock.mockReset();
     resolveDefaultAgentIdMock.mockReset();

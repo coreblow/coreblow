@@ -1,5 +1,5 @@
 export type InstallRecordBase = {
-  source: "npm" | "archive" | "path" | "corehub" | "clawhub";
+  source: "npm" | "archive" | "path" | "corehub";
   spec?: string;
   sourcePath?: string;
   installPath?: string;
@@ -16,10 +16,6 @@ export type InstallRecordBase = {
   corehubFamily?: "code-plugin" | "bundle-plugin";
   corehubChannel?: "official" | "community" | "private";
   corehubVerificationTier?: string;
-  clawhubUrl?: string;
-  clawhubPackage?: string;
-  clawhubFamily?: "code-plugin" | "bundle-plugin";
-  clawhubChannel?: "official" | "community" | "private";
   artifactKind?: "legacy-zip" | "npm-pack";
   artifactFormat?: "zip" | "tgz";
   npmIntegrity?: string;

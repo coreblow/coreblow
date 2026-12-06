@@ -14,18 +14,10 @@ export function normalizeTranscriptForMatch(value: string): string {
 
 type ExpectedTranscriptMatch = RegExp | string;
 
-export const COREBLOW_LIVE_TRANSCRIPT_MARKER_RE = /core(?:blow|blo|flow)|open(?:claw|cl|flaw|clar|core)/;
+export const COREBLOW_LIVE_TRANSCRIPT_MARKER_RE = /core(?:blow|blo|flow)/;
 
 export function expectCoreBlowLiveTranscriptMarker(value: string): void {
   expect(normalizeTranscriptForMatch(value)).toMatch(COREBLOW_LIVE_TRANSCRIPT_MARKER_RE);
-}
-
-/** @deprecated Use expectCoreBlowLiveTranscriptMarker. */
-export const OPENCLAW_LIVE_TRANSCRIPT_MARKER_RE = COREBLOW_LIVE_TRANSCRIPT_MARKER_RE;
-
-/** @deprecated Use expectCoreBlowLiveTranscriptMarker. */
-export function expectOpenClawLiveTranscriptMarker(value: string): void {
-  expectCoreBlowLiveTranscriptMarker(value);
 }
 
 export async function waitForLiveExpectation(expectation: () => void, timeoutMs = 30_000) {

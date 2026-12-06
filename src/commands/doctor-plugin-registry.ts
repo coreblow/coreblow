@@ -87,9 +87,7 @@ function readPackageVersion(packageDir: string): string | undefined {
 }
 
 function readPluginManifestId(packageDir: string): string | undefined {
-  const manifest =
-    readJsonObject(path.join(packageDir, "coreblow.plugin.json")) ??
-    readJsonObject(path.join(packageDir, "openclaw.plugin.json"));
+  const manifest = readJsonObject(path.join(packageDir, "coreblow.plugin.json"));
   const id = manifest?.id;
   return typeof id === "string" && id.trim() ? id.trim() : undefined;
 }
@@ -110,7 +108,7 @@ function listStaleManagedNpmBundledPlugins(
   const stale: StaleManagedNpmBundledPlugin[] = [];
 
   for (const packageName of Object.keys(dependencies).toSorted()) {
-    if (!packageName.startsWith("@coreblow/") && !packageName.startsWith("@openclaw/")) {
+    if (!packageName.startsWith("@coreblow/")) {
       continue;
     }
     const bundled = bundledByPackage.get(packageName);

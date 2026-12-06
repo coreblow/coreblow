@@ -39,7 +39,7 @@ function resolveExtensionDirByManifestId(pluginId: string): string {
 }
 
 function resolveWorkspacePackageDir(packageName: string): string {
-  const normalizedName = packageName.replace(/^@(coreblow|openclaw)\//, "");
+  const normalizedName = packageName.replace(/^@coreblow\//, "");
   const extensionsDir = path.resolve(repoRoot, "extensions");
   for (const entry of fs.readdirSync(extensionsDir, { withFileTypes: true })) {
     if (!entry.isDirectory()) {
@@ -52,7 +52,6 @@ function resolveWorkspacePackageDir(packageName: string): string {
     if (
       manifest?.name === packageName ||
       manifest?.name === `@coreblow/${normalizedName}` ||
-      manifest?.name === `@openclaw/${normalizedName}` ||
       entry.name === normalizedName
     ) {
       return packageDir;

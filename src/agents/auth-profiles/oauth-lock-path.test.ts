@@ -16,13 +16,12 @@ async function expectPathMissing(targetPath: string): Promise<void> {
 }
 
 describe("resolveOAuthRefreshLockPath", () => {
-  const envSnapshot = captureEnv(["COREBLOW_STATE_DIR", "OPENCLAW_STATE_DIR"]);
+  const envSnapshot = captureEnv(["COREBLOW_STATE_DIR"]);
   let stateDir = "";
 
   beforeEach(async () => {
     stateDir = await fs.mkdtemp(path.join(os.tmpdir(), "coreblow-auth-lock-path-"));
     process.env.COREBLOW_STATE_DIR = stateDir;
-    process.env.OPENCLAW_STATE_DIR = stateDir;
   });
 
   afterEach(async () => {

@@ -10,7 +10,6 @@ export type ConfiguredRuntimePluginInstallCandidate = {
   label: string;
   npmSpec?: string;
   corehubSpec?: string;
-  clawhubSpec?: string;
   trustedSourceLinkedOfficialInstall?: boolean;
   defaultChoice?: PluginPackageInstall["defaultChoice"];
 };

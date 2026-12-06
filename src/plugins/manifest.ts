@@ -8,10 +8,7 @@ import { isRecord } from "../utils.js";
 import type { PluginConfigUiHint, PluginKind } from "./types.js";
 
 export const PLUGIN_MANIFEST_FILENAME = "coreblow.plugin.json";
-export const PLUGIN_MANIFEST_FILENAMES = [
-  PLUGIN_MANIFEST_FILENAME,
-  "openclaw.plugin.json",
-] as const;
+export const PLUGIN_MANIFEST_FILENAMES = [PLUGIN_MANIFEST_FILENAME] as const;
 
 export type PluginManifestModelCatalog = ModelCatalog;
 
@@ -666,10 +663,9 @@ export type PluginPackageChannelStateProbe = {
 
 export type PluginPackageInstall = {
   corehubSpec?: string;
-  clawhubSpec?: string;
   npmSpec?: string;
   localPath?: string;
-  defaultChoice?: "corehub" | "clawhub" | "npm" | "local";
+  defaultChoice?: "corehub" | "npm" | "local";
   minHostVersion?: string;
   expectedIntegrity?: string;
   allowInvalidConfigRecovery?: boolean;
@@ -703,8 +699,6 @@ export type CoreBlowPackageManifest = {
   startup?: CoreBlowPackageStartup;
 };
 
-export type OpenClawPackageManifest = CoreBlowPackageManifest;
-
 export const DEFAULT_PLUGIN_ENTRY_CANDIDATES = [
   "index.ts",
   "index.js",
@@ -725,7 +719,7 @@ export type PackageManifest = {
   description?: string;
   dependencies?: Record<string, string>;
   optionalDependencies?: Record<string, string>;
-} & Partial<Record<ManifestKey | "openclaw", CoreBlowPackageManifest>>;
+} & Partial<Record<ManifestKey, CoreBlowPackageManifest>>;
 
 export function getPackageManifestMetadata(
   manifest: PackageManifest | undefined,
@@ -733,7 +727,7 @@ export function getPackageManifestMetadata(
   if (!manifest) {
     return undefined;
   }
-  return manifest[MANIFEST_KEY] ?? manifest["openclaw" as ManifestKey];
+  return manifest[MANIFEST_KEY];
 }
 
 export function resolvePackageExtensionEntries(

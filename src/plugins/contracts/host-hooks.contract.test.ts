@@ -160,7 +160,7 @@ describe("host-hook fixture plugin contract", () => {
 
   it("allows the official npm Codex plugin to keep /codex command ownership", () => {
     const { config, registry } = createPluginRegistryFixture();
-    const codexRoot = path.join("/tmp", ".coreblow", "npm", "node_modules", "@openclaw", "codex");
+    const codexRoot = path.join("/tmp", ".coreblow", "npm", "node_modules", "@coreblow", "codex");
     registerTestPlugin({
       registry,
       config,

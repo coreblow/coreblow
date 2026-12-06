@@ -7,7 +7,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { updateSessionStore, type SessionEntry } from "../../config/sessions.js";
 import { withTempConfig } from "../../gateway/test-temp-config.js";
-import { resolvePreferredOpenClawTmpDir } from "../../infra/tmp-coreblow-dir.js";
+import { resolvePreferredCoreBlowTmpDir } from "../../infra/tmp-coreblow-dir.js";
 import { FILE_TYPE_SNIFF_MAX_BYTES } from "../../media/mime.js";
 import { createOutboundTestPlugin, createTestRegistry } from "../../test-utils/channel-plugins.js";
 import {
@@ -23,7 +23,7 @@ import { createPluginRegistry } from "../registry.js";
 import { setActivePluginRegistry } from "../runtime.js";
 import type { PluginRuntime } from "../runtime/types.js";
 import { createPluginRecord } from "../status.test-helpers.js";
-import type { OpenClawPluginApi } from "../types.js";
+import type { CoreBlowPluginApi } from "../types.js";
 
 const workflowMocks = vi.hoisted(() => ({
   getChannelPlugin: vi.fn(),
@@ -72,14 +72,12 @@ async function withSessionStore(
   run: (params: { stateDir: string; storePath: string; filePath: string }) => Promise<void>,
 ) {
   const stateDir = await fs.mkdtemp(
-    path.join(resolvePreferredOpenClawTmpDir(), "openclaw-session-attachments-"),
+    path.join(resolvePreferredCoreBlowTmpDir(), "coreblow-session-attachments-"),
   );
   const storePath = path.join(stateDir, "sessions.json");
   const filePath = path.join(stateDir, "x.txt");
   await fs.writeFile(filePath, "x", "utf8");
-  const previousOpenClawStateDir = process.env.OPENCLAW_STATE_DIR;
   const previousCoreBlowStateDir = process.env.COREBLOW_STATE_DIR;
-  process.env.OPENCLAW_STATE_DIR = stateDir;
   process.env.COREBLOW_STATE_DIR = stateDir;
   try {
     await withTempConfig({
@@ -87,11 +85,6 @@ async function withSessionStore(
       run: async () => await run({ stateDir, storePath, filePath }),
     });
   } finally {
-    if (previousOpenClawStateDir === undefined) {
-      delete process.env.OPENCLAW_STATE_DIR;
-    } else {
-      process.env.OPENCLAW_STATE_DIR = previousOpenClawStateDir;
-    }
     if (previousCoreBlowStateDir === undefined) {
       delete process.env.COREBLOW_STATE_DIR;
     } else {
@@ -171,7 +164,7 @@ describe("plugin session attachments", () => {
     workflowMocks.sendMessage.mockReset();
     setActivePluginRegistry(createEmptyPluginRegistry());
     clearPluginLoaderCache();
-    delete (globalThis as { proofAttachmentApi?: OpenClawPluginApi }).proofAttachmentApi;
+    delete (globalThis as { proofAttachmentApi?: CoreBlowPluginApi }).proofAttachmentApi;
     delete (globalThis as { proofAttachmentLog?: unknown[] }).proofAttachmentLog;
   });
 
@@ -621,7 +614,7 @@ describe("plugin session attachments", () => {
       mockSuccessfulAttachmentDelivery();
 
       const { config, registry } = createPluginRegistryFixture({ session: { store: storePath } });
-      let capturedApi: OpenClawPluginApi | undefined;
+      let capturedApi: CoreBlowPluginApi | undefined;
       registerTestPlugin({
         registry,
         config,
@@ -668,7 +661,7 @@ describe("plugin session attachments", () => {
           },
         } as unknown as PluginRuntime,
       });
-      let capturedApi: OpenClawPluginApi | undefined;
+      let capturedApi: CoreBlowPluginApi | undefined;
       registerTestPlugin({
         registry,
         config: registrationConfig,
@@ -708,7 +701,7 @@ describe("plugin session attachments", () => {
           },
         } as unknown as PluginRuntime,
       });
-      let capturedApi: OpenClawPluginApi | undefined;
+      let capturedApi: CoreBlowPluginApi | undefined;
       registerTestPlugin({
         registry,
         config: registrationConfig,

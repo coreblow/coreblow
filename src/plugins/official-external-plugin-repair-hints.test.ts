@@ -35,15 +35,15 @@ describe("resolveMissingOfficialExternalChannelPluginRepairHint", () => {
       pluginId: "feishu",
       channelId: "feishu",
       label: "Feishu",
-      installSpec: "@coreblow/feishu",
-      installCommand: "coreblow plugins install @coreblow/feishu",
+      installSpec: "corehub:@coreblow/feishu",
+      installCommand: "coreblow plugins install corehub:@coreblow/feishu",
       doctorFixCommand: "coreblow doctor --fix",
       repairHint:
-        "Install the official external plugin with: coreblow plugins install @coreblow/feishu, or run: coreblow doctor --fix.",
+        "Install the official external plugin with: coreblow plugins install corehub:@coreblow/feishu, or run: coreblow doctor --fix.",
     });
   });
 
-  it("prefers the ClawHub install hint for externalized WhatsApp", () => {
+  it("prefers the CoreHub install hint for externalized WhatsApp", () => {
     mocks.resolveConfiguredChannelPresencePolicy.mockReturnValue([
       {
         channelId: "whatsapp",
@@ -63,8 +63,8 @@ describe("resolveMissingOfficialExternalChannelPluginRepairHint", () => {
       pluginId: "whatsapp",
       channelId: "whatsapp",
       label: "WhatsApp",
-      installSpec: "@coreblow/whatsapp",
-      installCommand: "coreblow plugins install @coreblow/whatsapp",
+      installSpec: "corehub:@coreblow/whatsapp",
+      installCommand: "coreblow plugins install corehub:@coreblow/whatsapp",
     });
   });
 

@@ -14,13 +14,12 @@ import {
 import { ensureAuthStoreFile } from "./paths.js";
 
 describe("path-resolve helpers (direct-import coverage attribution)", () => {
-  const envSnapshot = captureEnv(["COREBLOW_STATE_DIR", "OPENCLAW_STATE_DIR"]);
+  const envSnapshot = captureEnv(["COREBLOW_STATE_DIR"]);
   let stateDir = "";
 
   beforeEach(async () => {
     stateDir = await fs.mkdtemp(path.join(os.tmpdir(), "coreblow-path-direct-"));
     process.env.COREBLOW_STATE_DIR = stateDir;
-    process.env.OPENCLAW_STATE_DIR = stateDir;
   });
 
   afterEach(async () => {
@@ -84,13 +83,12 @@ describe("path-resolve helpers (direct-import coverage attribution)", () => {
 });
 
 describe("ensureAuthStoreFile (direct-import coverage attribution)", () => {
-  const envSnapshot = captureEnv(["COREBLOW_STATE_DIR", "OPENCLAW_STATE_DIR"]);
+  const envSnapshot = captureEnv(["COREBLOW_STATE_DIR"]);
   let stateDir = "";
 
   beforeEach(async () => {
     stateDir = await fs.mkdtemp(path.join(os.tmpdir(), "coreblow-path-ensure-"));
     process.env.COREBLOW_STATE_DIR = stateDir;
-    process.env.OPENCLAW_STATE_DIR = stateDir;
   });
 
   afterEach(async () => {

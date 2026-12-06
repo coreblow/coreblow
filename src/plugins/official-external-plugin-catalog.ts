@@ -78,7 +78,7 @@ export type OfficialExternalPluginCatalogEntry = {
   description?: string;
   source?: string;
   kind?: string;
-} & Partial<Record<ManifestKey | "openclaw", OfficialExternalPluginCatalogManifest>>;
+} & Partial<Record<ManifestKey, OfficialExternalPluginCatalogManifest>>;
 
 const OFFICIAL_CATALOG_SOURCES = [
   officialExternalChannelCatalog,
@@ -103,13 +103,13 @@ function parseCatalogEntries(raw: unknown): OfficialExternalPluginCatalogEntry[]
 }
 
 function normalizeDefaultChoice(value: unknown): PluginPackageInstall["defaultChoice"] | undefined {
-  return value === "corehub" || value === "clawhub" || value === "npm" || value === "local" ? value : undefined;
+  return value === "corehub" || value === "npm" || value === "local" ? value : undefined;
 }
 
 export function getOfficialExternalPluginCatalogManifest(
   entry: OfficialExternalPluginCatalogEntry,
 ): OfficialExternalPluginCatalogManifest | undefined {
-  const manifest = entry[MANIFEST_KEY] ?? (entry as Record<string, unknown>)["openclaw"];
+  const manifest = entry[MANIFEST_KEY];
   return isRecord(manifest) ? (manifest as OfficialExternalPluginCatalogManifest) : undefined;
 }
 
@@ -154,25 +154,17 @@ export function resolveOfficialExternalPluginInstall(
 ): PluginPackageInstall | null {
   const manifest = getOfficialExternalPluginCatalogManifest(entry);
   const install = manifest?.install;
-  const rawCorehubSpec = normalizeOptionalString(install?.corehubSpec);
-  const rawClawhubSpec = normalizeOptionalString(install?.clawhubSpec);
-  const corehubSpec =
-    rawCorehubSpec ??
-    (rawClawhubSpec ? rawClawhubSpec.replace(/^clawhub:/, "corehub:") : undefined);
-  const clawhubSpec =
-    rawClawhubSpec ??
-    (corehubSpec ? corehubSpec.replace(/^corehub:/, "clawhub:") : undefined);
+  const corehubSpec = normalizeOptionalString(install?.corehubSpec);
   const npmSpec = normalizeOptionalString(install?.npmSpec) ?? normalizeOptionalString(entry.name);
   const localPath = normalizeOptionalString(install?.localPath);
-  if (!corehubSpec && !clawhubSpec && !npmSpec && !localPath) {
+  if (!corehubSpec && !npmSpec && !localPath) {
     return null;
   }
   const defaultChoice =
     normalizeDefaultChoice(install?.defaultChoice) ??
-    (corehubSpec ? "corehub" : npmSpec ? "npm" : clawhubSpec ? "clawhub" : localPath ? "local" : undefined);
+    (corehubSpec ? "corehub" : npmSpec ? "npm" : localPath ? "local" : undefined);
   return {
     ...(corehubSpec ? { corehubSpec } : {}),
-    ...(clawhubSpec ? { clawhubSpec } : {}),
     ...(npmSpec ? { npmSpec } : {}),
     ...(localPath ? { localPath } : {}),
     ...(defaultChoice ? { defaultChoice } : {}),
@@ -231,25 +223,9 @@ export function getOfficialExternalPluginCatalogEntryForPackage(
     if (entryName === normalized) {
       return true;
     }
-    // Backward-compatible fallback lookup: @openclaw/* <-> @coreblow/*
-    if (normalized.startsWith("@openclaw/") && entryName === `@coreblow/${normalized.slice(10)}`) {
-      return true;
-    }
-    if (normalized.startsWith("@coreblow/") && entryName === `@openclaw/${normalized.slice(10)}`) {
-      return true;
-    }
     const manifest = getOfficialExternalPluginCatalogManifest(entry);
     const npmSpec = normalizeOptionalString(manifest?.install?.npmSpec);
-    if (npmSpec === normalized) {
-      return true;
-    }
-    if (normalized.startsWith("@openclaw/") && npmSpec === `@coreblow/${normalized.slice(10)}`) {
-      return true;
-    }
-    if (normalized.startsWith("@coreblow/") && npmSpec === `@openclaw/${normalized.slice(10)}`) {
-      return true;
-    }
-    return false;
+    return npmSpec === normalized;
   });
 }
 
@@ -481,9 +457,7 @@ export function verifyOfficialChannelArtifacts(
       const channelSubId =
         isRecord(e.coreblow) && isRecord((e.coreblow as any).channel)
           ? String((e.coreblow as any).channel.id)
-          : isRecord(e.openclaw) && isRecord((e.openclaw as any).channel)
-            ? String((e.openclaw as any).channel.id)
-            : undefined;
+          : undefined;
       return id === channelId || channelSubId === channelId;
     }) as Record<string, unknown> | undefined;
 

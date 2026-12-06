@@ -16,29 +16,20 @@ export function isUpdatePackageSwapInProgress(env: NodeJS.ProcessEnv): boolean {
   if (isPostCoreConvergencePass(env)) {
     return false;
   }
-  return (
-    isTruthyEnvValue(env[UPDATE_IN_PROGRESS_ENV]) ||
-    isTruthyEnvValue(env.OPENCLAW_UPDATE_IN_PROGRESS)
-  );
+  return isTruthyEnvValue(env[UPDATE_IN_PROGRESS_ENV]);
 }
 
 export function shouldDeferConfiguredPluginInstallRepair(env: NodeJS.ProcessEnv): boolean {
   return (
     isUpdatePackageSwapInProgress(env) &&
     (isTruthyEnvValue(env[UPDATE_DEFER_CONFIGURED_PLUGIN_INSTALL_REPAIR_ENV]) ||
-      isTruthyEnvValue(env.OPENCLAW_UPDATE_DEFER_CONFIGURED_PLUGIN_INSTALL_REPAIR) ||
-      isTruthyEnvValue(env[UPDATE_PARENT_SUPPORTS_DOCTOR_CONFIG_WRITE_ENV]) ||
-      isTruthyEnvValue(env.OPENCLAW_UPDATE_PARENT_SUPPORTS_DOCTOR_CONFIG_WRITE))
+      isTruthyEnvValue(env[UPDATE_PARENT_SUPPORTS_DOCTOR_CONFIG_WRITE_ENV]))
   );
 }
 
 export function isLegacyParentWritableUpdateDoctorPass(env: NodeJS.ProcessEnv): boolean {
-  const parentSupports =
-    isTruthyEnvValue(env[UPDATE_PARENT_SUPPORTS_DOCTOR_CONFIG_WRITE_ENV]) ||
-    isTruthyEnvValue(env.OPENCLAW_UPDATE_PARENT_SUPPORTS_DOCTOR_CONFIG_WRITE);
-  const defer =
-    isTruthyEnvValue(env[UPDATE_DEFER_CONFIGURED_PLUGIN_INSTALL_REPAIR_ENV]) ||
-    isTruthyEnvValue(env.OPENCLAW_UPDATE_DEFER_CONFIGURED_PLUGIN_INSTALL_REPAIR);
+  const parentSupports = isTruthyEnvValue(env[UPDATE_PARENT_SUPPORTS_DOCTOR_CONFIG_WRITE_ENV]);
+  const defer = isTruthyEnvValue(env[UPDATE_DEFER_CONFIGURED_PLUGIN_INSTALL_REPAIR_ENV]);
   return isUpdatePackageSwapInProgress(env) && parentSupports && !defer;
 }
 
@@ -47,8 +38,5 @@ export function isLegacyPackageUpdateDoctorPass(env: NodeJS.ProcessEnv): boolean
 }
 
 export function isPostCoreConvergencePass(env: NodeJS.ProcessEnv): boolean {
-  return (
-    isTruthyEnvValue(env[UPDATE_POST_CORE_CONVERGENCE_ENV]) ||
-    isTruthyEnvValue(env.OPENCLAW_UPDATE_POST_CORE_CONVERGENCE)
-  );
+  return isTruthyEnvValue(env[UPDATE_POST_CORE_CONVERGENCE_ENV]);
 }

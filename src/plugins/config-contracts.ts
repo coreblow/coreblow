@@ -1,6 +1,6 @@
 import type { CoreBlowConfig } from "../config/types.coreblow.js";
 import { isRecord } from "../utils.js";
-import { discoverOpenClawPlugins } from "./discovery.js";
+import { discoverCoreBlowPlugins } from "./discovery.js";
 import { loadPluginManifestRegistry } from "./manifest-registry.js";
 import type { PluginManifestConfigContracts } from "./manifest.js";
 import type { PluginOrigin } from "./plugin-origin.types.js";
@@ -133,7 +133,7 @@ export class PluginConfigContractsManager {
       if (bundledContractFallbacks.has(pluginId)) {
         return bundledContractFallbacks.get(pluginId);
       }
-      const discovery = discoverOpenClawPlugins({
+      const discovery = discoverCoreBlowPlugins({
         workspaceDir: params.workspaceDir,
         env: params.env,
       });

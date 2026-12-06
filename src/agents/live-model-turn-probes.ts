@@ -52,9 +52,7 @@ export function isLiveModelProbeEnabled(
   env: Record<string, string | undefined>,
   key: string,
 ): boolean {
-  const direct = env[key];
-  const legacyKey = key.startsWith("COREBLOW_") ? key.replace("COREBLOW_", "OPENCLAW_") : undefined;
-  const raw = (direct ?? (legacyKey ? env[legacyKey] : undefined))?.trim().toLowerCase();
+  const raw = env[key]?.trim().toLowerCase();
   if (!raw) {
     return true;
   }

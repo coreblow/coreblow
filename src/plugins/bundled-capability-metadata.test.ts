@@ -54,16 +54,13 @@ function readManifestRecords(): PluginManifest[] {
       if (fs.existsSync(pkgPath)) {
         const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf-8")) as {
           coreblow?: CoreBlowPackageManifest;
-          openclaw?: CoreBlowPackageManifest;
         };
-        const meta = pkg.coreblow ?? pkg.openclaw;
+        const meta = pkg.coreblow;
         if (meta && normalizeBundledPluginStringList(meta.extensions).length === 0) {
           return undefined;
         }
       }
-      const manifestPath = fs.existsSync(path.join(dir, "coreblow.plugin.json"))
-        ? path.join(dir, "coreblow.plugin.json")
-        : path.join(dir, "openclaw.plugin.json");
+      const manifestPath = path.join(dir, "coreblow.plugin.json");
       if (!fs.existsSync(manifestPath)) {
         return undefined;
       }

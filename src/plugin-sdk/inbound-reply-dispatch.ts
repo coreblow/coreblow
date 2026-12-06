@@ -237,7 +237,7 @@ export type RunChannelTurnParams<TRaw = unknown, TDispatchResult = unknown> = {
 };
 
 /**
- * CoreBlow-native compatibility bridge for OpenClaw's runInboundReplyTurn.
+ * CoreBlow-native compatibility bridge for runInboundReplyTurn.
  * Delegates to CoreBlow's existing recordInboundSessionAndDispatchReply infrastructure.
  */
 export async function runInboundReplyTurn<TRaw = unknown, TDispatchResult = unknown>(

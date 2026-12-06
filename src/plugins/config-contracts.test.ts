@@ -14,7 +14,6 @@ const mocks = vi.hoisted(() => {
 
 vi.mock("./discovery.js", () => ({
   discoverCoreBlowPlugins: mocks.discoverCoreBlowPlugins,
-  discoverOpenClawPlugins: mocks.discoverCoreBlowPlugins,
 }));
 
 vi.mock("./manifest-registry.js", () => ({

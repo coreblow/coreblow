@@ -1,11 +1,10 @@
-import type { CoreBlowPluginApi, CoreBlowPluginApi as OpenClawPluginApi } from "./types.js";
+import type { CoreBlowPluginApi } from "./types.js";
 
 type PluginApiFacadeFields = Pick<
   CoreBlowPluginApi,
   "agent" | "lifecycle" | "runContext" | "session"
 >;
 export type CoreBlowPluginApiWithoutFacades = Omit<CoreBlowPluginApi, keyof PluginApiFacadeFields>;
-export type OpenClawPluginApiWithoutFacades = CoreBlowPluginApiWithoutFacades;
 
 type PluginApiFacadeSource = Pick<
   CoreBlowPluginApi,

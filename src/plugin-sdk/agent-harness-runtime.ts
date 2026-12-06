@@ -1,8 +1,8 @@
 /**
- * Agent harness runtime surface for plugin-sdk parity.
+ * Agent harness runtime surface for plugin-sdk compatibility.
  *
- * CoreBlow does not implement the OpenClaw agent harness registry, but exports
- * the underlying OOP behavior and utility functions that power the harness.
+ * CoreBlow exports the OOP behavior and utility functions that power the
+ * embedded agent harness runtime.
  */
 export type { CompactEmbeddedPiSessionParams } from "../agents/pi-embedded-runner/compact.js";
 export type { EmbeddedPiCompactResult } from "../agents/pi-embedded-runner/types.js";

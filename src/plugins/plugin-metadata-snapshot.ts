@@ -63,15 +63,6 @@ const MEMO_RELEVANT_ENV_KEYS = [
   "COREBLOW_HOME",
   "COREBLOW_NIX_MODE",
   "COREBLOW_STATE_DIR",
-  "OPENCLAW_BUNDLED_PLUGINS_DIR",
-  "OPENCLAW_COMPATIBILITY_HOST_VERSION",
-  "OPENCLAW_CONFIG_PATH",
-  "OPENCLAW_DISABLE_BUNDLED_PLUGINS",
-  "OPENCLAW_DISABLE_BUNDLED_SOURCE_OVERLAYS",
-  "OPENCLAW_DISABLE_PERSISTED_PLUGIN_REGISTRY",
-  "OPENCLAW_HOME",
-  "OPENCLAW_NIX_MODE",
-  "OPENCLAW_STATE_DIR",
   "USERPROFILE",
   "XDG_CONFIG_HOME",
 ] as const;
@@ -235,10 +226,6 @@ function installRecordPathFingerprints(
           resolvedInstallPath ? path.join(resolvedInstallPath, "coreblow.plugin.json") : undefined,
           watchedFiles,
         ),
-        watchedFileFingerprint(
-          resolvedInstallPath ? path.join(resolvedInstallPath, "openclaw.plugin.json") : undefined,
-          watchedFiles,
-        ),
         watchedFileFingerprint(resolvedSourcePath, watchedFiles),
         watchedFileFingerprint(
           resolvedSourcePath ? path.join(resolvedSourcePath, "package.json") : undefined,
@@ -246,10 +233,6 @@ function installRecordPathFingerprints(
         ),
         watchedFileFingerprint(
           resolvedSourcePath ? path.join(resolvedSourcePath, "coreblow.plugin.json") : undefined,
-          watchedFiles,
-        ),
-        watchedFileFingerprint(
-          resolvedSourcePath ? path.join(resolvedSourcePath, "openclaw.plugin.json") : undefined,
           watchedFiles,
         ),
       ];
@@ -279,7 +262,6 @@ function managedNpmDependencyMetadataFingerprints(
         dependencySpec,
         watchedFileFingerprint(path.join(packageDir, "package.json"), watchedFiles),
         watchedFileFingerprint(path.join(packageDir, "coreblow.plugin.json"), watchedFiles),
-        watchedFileFingerprint(path.join(packageDir, "openclaw.plugin.json"), watchedFiles),
       ];
     });
 }
@@ -358,10 +340,7 @@ function resolvePersistedRegistryFastMemoFingerprint(params: {
   preferPersisted?: boolean;
   stateDir?: string;
 }): Record<string, unknown> {
-  const disabledByEnv = (
-    params.env.COREBLOW_DISABLE_PERSISTED_PLUGIN_REGISTRY ||
-    params.env.OPENCLAW_DISABLE_PERSISTED_PLUGIN_REGISTRY
-  )
+  const disabledByEnv = params.env.COREBLOW_DISABLE_PERSISTED_PLUGIN_REGISTRY
     ?.trim()
     .toLowerCase();
   const disabled =

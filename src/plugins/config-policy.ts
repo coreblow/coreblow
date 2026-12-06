@@ -1,6 +1,5 @@
 // CoreBlow config policy compatibility surface.
-// Re-exports activation and normalization helpers from config-state.ts
-// under the OpenClaw-compatible API surface.
+// Re-exports activation and normalization helpers from config-state.ts.
 
 import type { CoreBlowConfig } from "../config/types.coreblow.js";
 import {

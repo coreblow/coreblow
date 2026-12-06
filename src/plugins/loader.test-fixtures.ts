@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { resetDiagnosticEventsForTest } from "../infra/diagnostic-events.js";
 import { withEnv } from "../test-utils/env.js";
-import { clearPluginLoaderCache, loadCoreBlowPlugins, loadOpenClawPlugins } from "./loader.js";
+import { clearPluginLoaderCache, loadCoreBlowPlugins } from "./loader.js";
 import { resetPluginRuntimeStateForTest } from "./runtime.js";
 
 export type TempPlugin = { dir: string; file: string; id: string };
@@ -30,10 +30,8 @@ export function mkdirSafe(dir: string) {
 
 const fixtureRoot = mkdtempSafe(path.join(os.tmpdir(), "coreblow-plugin-"));
 let tempDirIndex = 0;
-const prevBundledDir =
-  process.env.COREBLOW_BUNDLED_PLUGINS_DIR ?? process.env.OPENCLAW_BUNDLED_PLUGINS_DIR;
-const prevDisableBundledPlugins =
-  process.env.COREBLOW_DISABLE_BUNDLED_PLUGINS ?? process.env.OPENCLAW_DISABLE_BUNDLED_PLUGINS;
+const prevBundledDir = process.env.COREBLOW_BUNDLED_PLUGINS_DIR;
+const prevDisableBundledPlugins = process.env.COREBLOW_DISABLE_BUNDLED_PLUGINS;
 
 export const EMPTY_PLUGIN_SCHEMA = {
   type: "object",
@@ -101,26 +99,12 @@ export function writePlugin(params: {
     ),
     "utf-8",
   );
-  fs.writeFileSync(
-    path.join(dir, "openclaw.plugin.json"),
-    JSON.stringify(
-      {
-        id: params.id,
-        configSchema: EMPTY_PLUGIN_SCHEMA,
-      },
-      null,
-      2,
-    ),
-    "utf-8",
-  );
   return { dir, file, id: params.id };
 }
 
 export function useNoBundledPlugins() {
   process.env.COREBLOW_DISABLE_BUNDLED_PLUGINS = "1";
-  process.env.OPENCLAW_DISABLE_BUNDLED_PLUGINS = "1";
   delete process.env.COREBLOW_BUNDLED_PLUGINS_DIR;
-  delete process.env.OPENCLAW_BUNDLED_PLUGINS_DIR;
 }
 
 export function loadBundleFixture(params: {
@@ -135,7 +119,7 @@ export function loadBundleFixture(params: {
   const bundleRoot = path.join(workspaceDir, ".coreblow", "extensions", params.pluginId);
   params.build(bundleRoot);
   return withEnv(
-    { COREBLOW_STATE_DIR: stateDir, OPENCLAW_STATE_DIR: stateDir, ...params.env },
+    { COREBLOW_STATE_DIR: stateDir, ...params.env },
     () =>
       loadCoreBlowPlugins({
         workspaceDir,
@@ -160,17 +144,13 @@ export function resetPluginLoaderTestStateForTest() {
   resetDiagnosticEventsForTest();
   if (prevBundledDir === undefined) {
     delete process.env.COREBLOW_BUNDLED_PLUGINS_DIR;
-    delete process.env.OPENCLAW_BUNDLED_PLUGINS_DIR;
   } else {
     process.env.COREBLOW_BUNDLED_PLUGINS_DIR = prevBundledDir;
-    process.env.OPENCLAW_BUNDLED_PLUGINS_DIR = prevBundledDir;
   }
   if (prevDisableBundledPlugins === undefined) {
     delete process.env.COREBLOW_DISABLE_BUNDLED_PLUGINS;
-    delete process.env.OPENCLAW_DISABLE_BUNDLED_PLUGINS;
   } else {
     process.env.COREBLOW_DISABLE_BUNDLED_PLUGINS = prevDisableBundledPlugins;
-    process.env.OPENCLAW_DISABLE_BUNDLED_PLUGINS = prevDisableBundledPlugins;
   }
 }
 
@@ -182,9 +162,7 @@ export function cleanupPluginLoaderFixturesForTest() {
   }
   if (prevDisableBundledPlugins === undefined) {
     delete process.env.COREBLOW_DISABLE_BUNDLED_PLUGINS;
-    delete process.env.OPENCLAW_DISABLE_BUNDLED_PLUGINS;
   } else {
     process.env.COREBLOW_DISABLE_BUNDLED_PLUGINS = prevDisableBundledPlugins;
-    process.env.OPENCLAW_DISABLE_BUNDLED_PLUGINS = prevDisableBundledPlugins;
   }
 }

@@ -99,10 +99,8 @@ export function isExpectedCodexStatusCommandText(text: string): boolean {
   const normalized = text.toLowerCase();
   const mentionsCoreBlowStatus =
     normalized.includes("coreblow is running on") ||
-    normalized.includes("openclaw is running on") ||
-    /(coreblow|openclaw)\s+\S+\s+is running on/u.test(normalized) ||
+    /coreblow\s+\S+\s+is running on/u.test(normalized) ||
     normalized.includes("coreblow status:") ||
-    normalized.includes("openclaw status:") ||
     normalized.includes("status: running on") ||
     normalized.includes("session status: running on");
   const mentionsHarnessSession =
@@ -204,7 +202,6 @@ export function isExpectedCodexModelsCommandText(text: string): boolean {
     normalized.includes("current session is using") ||
     normalized.includes("current session model") ||
     normalized.includes("current session model from coreblow status") ||
-    normalized.includes("current session model from openclaw status") ||
     normalized.includes("visible session model") ||
     normalized.includes("the current session is using");
   const mentionsConfigSummary =
@@ -214,7 +211,6 @@ export function isExpectedCodexModelsCommandText(text: string): boolean {
     normalized.includes("only listed model") ||
     normalized.includes("single codex model") ||
     normalized.includes("live coreblow config shows") ||
-    normalized.includes("live openclaw config shows") ||
     normalized.includes("current gateway config");
   const isSessionConfigFallback =
     (text.includes("`openai/") || text.includes("`codex/")) &&

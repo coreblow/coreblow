@@ -179,9 +179,7 @@ export class AgentHarnessRuntimeCollector {
     const includeLegacyAgentRuntimes = options.includeLegacyAgentRuntimes ?? true;
 
     if (includeEnvRuntime) {
-      const envRuntime = normalizeRuntimeId(
-        env.COREBLOW_AGENT_RUNTIME || env.OPENCLAW_AGENT_RUNTIME,
-      );
+      const envRuntime = normalizeRuntimeId(env.COREBLOW_AGENT_RUNTIME);
       if (envRuntime && envRuntime !== "auto" && envRuntime !== "pi") {
         runtimes.add(envRuntime);
       }

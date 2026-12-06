@@ -410,8 +410,6 @@ export async function loadCoreBlowPluginCliRegistry(
     cache: false,
   });
 }
-export { loadCoreBlowPluginCliRegistry as loadOpenClawPluginCliRegistry };
-
 export function resolveRuntimePluginRegistry(
   options?: PluginLoadOptions,
 ): PluginRegistry | undefined {
@@ -1525,9 +1523,6 @@ export function loadCoreBlowPlugins(options: PluginLoadOptions = {}): PluginRegi
     inFlightLoads.delete(cacheKey);
   }
 }
-
-/** Backward-compatibility alias for loadCoreBlowPlugins */
-export const loadOpenClawPlugins = loadCoreBlowPlugins;
 
 function safeRealpathOrResolve(value: string): string {
   try {

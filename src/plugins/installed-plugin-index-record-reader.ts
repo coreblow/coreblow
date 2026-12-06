@@ -66,7 +66,7 @@ function readStringRecord(value: unknown): Record<string, string> {
 }
 
 function hasPackagePluginMetadata(manifest: Record<string, unknown>): boolean {
-  const coreblow = manifest.coreblow ?? manifest.openclaw;
+  const coreblow = manifest.coreblow;
   if (!isRecord(coreblow)) {
     return false;
   }
@@ -75,9 +75,7 @@ function hasPackagePluginMetadata(manifest: Record<string, unknown>): boolean {
 }
 
 function readManifestPluginId(packageDir: string): string | undefined {
-  const manifest =
-    readJsonObjectFileSync(path.join(packageDir, "coreblow.plugin.json")) ??
-    readJsonObjectFileSync(path.join(packageDir, "openclaw.plugin.json"));
+  const manifest = readJsonObjectFileSync(path.join(packageDir, "coreblow.plugin.json"));
   const id = typeof manifest?.id === "string" ? manifest.id.trim() : "";
   return id || undefined;
 }

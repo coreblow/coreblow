@@ -43,16 +43,16 @@ async function writeRawAuthStore(agentDir: string, store: unknown): Promise<void
 }
 
 describe("stale OAuth profile shadow doctor repair", () => {
-  const envSnapshot = captureEnv(["OPENCLAW_STATE_DIR", "OPENCLAW_HOME"]);
+  const envSnapshot = captureEnv(["COREBLOW_STATE_DIR", "COREBLOW_HOME"]);
   let tempRoot = "";
   let stateDir = "";
 
   beforeEach(async () => {
     clearRuntimeAuthProfileStoreSnapshots();
-    tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "openclaw-stale-oauth-shadow-"));
+    tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "coreblow-stale-oauth-shadow-"));
     stateDir = path.join(tempRoot, "state");
-    process.env.OPENCLAW_STATE_DIR = stateDir;
-    process.env.OPENCLAW_HOME = stateDir;
+    process.env.COREBLOW_STATE_DIR = stateDir;
+    process.env.COREBLOW_HOME = stateDir;
   });
 
   afterEach(async () => {
@@ -110,8 +110,8 @@ describe("stale OAuth profile shadow doctor repair", () => {
     const injectedStateDir = path.join(tempRoot, "injected-state");
     const injectedEnv = {
       ...process.env,
-      OPENCLAW_STATE_DIR: injectedStateDir,
-      OPENCLAW_HOME: injectedStateDir,
+      COREBLOW_STATE_DIR: injectedStateDir,
+      COREBLOW_HOME: injectedStateDir,
     };
     saveAuthProfileStore(
       storeWith(

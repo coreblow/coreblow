@@ -20,15 +20,11 @@ function createHandoffEnv(): NodeJS.ProcessEnv {
   return {
     ...process.env,
     COREBLOW_STATE_DIR: dir,
-    OPENCLAW_STATE_DIR: dir,
   };
 }
 
 function handoffPath(env: NodeJS.ProcessEnv): string {
-  return path.join(
-    env.COREBLOW_STATE_DIR ?? env.OPENCLAW_STATE_DIR ?? "",
-    GATEWAY_SUPERVISOR_RESTART_HANDOFF_FILENAME,
-  );
+  return path.join(env.COREBLOW_STATE_DIR ?? "", GATEWAY_SUPERVISOR_RESTART_HANDOFF_FILENAME);
 }
 
 function expectWrittenHandoff(
@@ -274,10 +270,7 @@ describe("gateway restart handoff", () => {
 
   it("does not follow an existing handoff-path symlink when writing", () => {
     const env = createHandoffEnv();
-    const targetPath = path.join(
-      env.COREBLOW_STATE_DIR ?? env.OPENCLAW_STATE_DIR ?? "",
-      "attacker-target.txt",
-    );
+    const targetPath = path.join(env.COREBLOW_STATE_DIR ?? "", "attacker-target.txt");
     fs.writeFileSync(targetPath, "keep", "utf8");
     try {
       fs.symlinkSync(targetPath, handoffPath(env));

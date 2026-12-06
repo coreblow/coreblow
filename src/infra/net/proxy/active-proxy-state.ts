@@ -31,13 +31,11 @@ function parseActiveManagedProxyLoopbackMode(
 }
 
 function readInheritedActiveManagedProxyLoopbackMode(): ActiveManagedProxyLoopbackMode | undefined {
-  if (process.env["OPENCLAW_PROXY_ACTIVE"] !== "1" && process.env["COREBLOW_PROXY_ACTIVE"] !== "1") {
+  if (process.env["COREBLOW_PROXY_ACTIVE"] !== "1") {
     return undefined;
   }
   return (
-    parseActiveManagedProxyLoopbackMode(
-      process.env["OPENCLAW_PROXY_LOOPBACK_MODE"] ?? process.env["COREBLOW_PROXY_LOOPBACK_MODE"],
-    ) ?? "gateway-only"
+    parseActiveManagedProxyLoopbackMode(process.env["COREBLOW_PROXY_LOOPBACK_MODE"]) ?? "gateway-only"
   );
 }
 

@@ -24,9 +24,7 @@ import { resolveLoaderPackageRoot } from "../plugins/sdk-alias.js";
 import type {
   AnyAgentTool,
   CoreBlowPluginApi,
-  CoreBlowPluginApi as OpenClawPluginApi,
   CoreBlowPluginCommandDefinition,
-  CoreBlowPluginCommandDefinition as OpenClawPluginCommandDefinition,
   PluginCommandContext,
 } from "../plugins/types.js";
 import { toSafeImportPath } from "../shared/import-specifier.js";
@@ -36,8 +34,6 @@ export type {
   AnyAgentTool,
   CoreBlowPluginApi,
   CoreBlowPluginCommandDefinition,
-  OpenClawPluginApi,
-  OpenClawPluginCommandDefinition,
   PluginCommandContext,
 };
 
@@ -63,8 +59,8 @@ type DefineBundledChannelEntryOptions<TPlugin = ChannelPlugin> = {
   runtime?: BundledEntryModuleRef;
   accountInspect?: BundledEntryModuleRef;
   features?: BundledChannelEntryFeatures;
-  registerCliMetadata?: (api: OpenClawPluginApi) => void;
-  registerFull?: (api: OpenClawPluginApi) => void;
+  registerCliMetadata?: (api: CoreBlowPluginApi) => void;
+  registerFull?: (api: CoreBlowPluginApi) => void;
 };
 
 type DefineBundledChannelSetupEntryOptions = {
@@ -112,7 +108,7 @@ export type BundledChannelEntryContract<TPlugin = ChannelPlugin> = {
   description: string;
   configSchema: ChannelEntryConfigSchema<TPlugin>;
   features?: BundledChannelEntryFeatures;
-  register: (api: OpenClawPluginApi) => void;
+  register: (api: CoreBlowPluginApi) => void;
   loadChannelPlugin: (options?: BundledEntryModuleLoadOptions) => TPlugin;
   loadChannelOutbound?: (
     options?: BundledEntryModuleLoadOptions,
@@ -495,7 +491,7 @@ export function defineBundledChannelEntry<TPlugin = ChannelPlugin>({
     ...(features || accountInspect
       ? { features: { ...features, ...(accountInspect ? { accountInspect: true } : {}) } }
       : {}),
-    register(api: OpenClawPluginApi) {
+    register(api: CoreBlowPluginApi) {
       if (api.registrationMode === "cli-metadata") {
         registerCliMetadata?.(api);
         return;
