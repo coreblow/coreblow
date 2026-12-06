@@ -279,6 +279,17 @@ Notes:
 - `/plugins enable|disable` updates plugin config only; it does not install or uninstall plugins.
 - After enable/disable changes, restart the gateway to apply them.
 
+## TUI credential management
+
+In the interactive Ink TUI (`tui` surface), `/auth` (alias `/keys`) opens the unified credential management view (`PoolModal`) across all configured sources (`auth-profiles.json`, `models.providers`, credential pools, environment variables, and external CLIs).
+
+Shortcuts inside the modal:
+
+- `a`: Add a provider API key through the interactive setup wizard.
+- `d` (or `Delete`): Remove the selected writable credential (environment and external CLI entries are shown as read-only with unset guidance).
+- `c`: Reset rate-limit cooldowns or billing pauses.
+- `Esc`: Close the modal.
+
 ## Surface notes
 
 - **Text commands** run in the normal chat session (DMs share `main`, groups have their own session).
