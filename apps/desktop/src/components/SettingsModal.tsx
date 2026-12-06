@@ -866,7 +866,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setRuntimeSyncStatus(label ? `Synced ${label} to coreblow.json` : "Synced to coreblow.json");
       setTimeout(() => setRuntimeSyncStatus(null), 3000);
     } else {
-      setRuntimeSyncStatus(res.error ? `Sync skipped: ${res.error}` : null);
+      setRuntimeSyncStatus(
+        res.error ? `Sync skipped: ${res.error}` : "Sync failed: unable to reach Gateway",
+      );
     }
   };
 
@@ -1541,6 +1543,59 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
         {/* Right Content Area */}
         <div style={{ padding: "24px 28px", overflowY: "auto", position: "relative" }}>
+          {runtimeSyncStatus && (
+            <div
+              role="status"
+              data-testid="runtime-sync-status"
+              style={{
+                marginBottom: "14px",
+                padding: "8px 12px",
+                borderRadius: "8px",
+                fontSize: "12px",
+                fontWeight: 500,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: "8px",
+                background:
+                  runtimeSyncStatus.startsWith("Sync skipped") ||
+                  runtimeSyncStatus.startsWith("Sync failed")
+                    ? "rgba(239, 68, 68, 0.12)"
+                    : "var(--accent-teal-subtle)",
+                border:
+                  runtimeSyncStatus.startsWith("Sync skipped") ||
+                  runtimeSyncStatus.startsWith("Sync failed")
+                    ? "1px solid rgba(239, 68, 68, 0.35)"
+                    : "1px solid var(--accent-teal)",
+                color:
+                  runtimeSyncStatus.startsWith("Sync skipped") ||
+                  runtimeSyncStatus.startsWith("Sync failed")
+                    ? "#ef4444"
+                    : "var(--accent-teal)",
+              }}
+            >
+              <span>{runtimeSyncStatus}</span>
+              {(runtimeSyncStatus.startsWith("Sync skipped") ||
+                runtimeSyncStatus.startsWith("Sync failed")) && (
+                <button
+                  type="button"
+                  onClick={() => setRuntimeSyncStatus(null)}
+                  style={{
+                    background: "transparent",
+                    border: "none",
+                    color: "inherit",
+                    cursor: "pointer",
+                    fontSize: "11px",
+                    padding: "0 4px",
+                    fontWeight: 600,
+                  }}
+                >
+                  Dismiss
+                </button>
+              )}
+            </div>
+          )}
+
           {/* Search Result Overlay Dropdown when Search Query is active */}
           {searchQuery.trim().length > 0 && (
             <div
@@ -4291,9 +4346,49 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           sshTunnelRemotePort: sshRemotePort,
                           sshTunnelIdentityFile: sshKeyPath,
                         });
+                        if (connectionMode === "ssh") {
+                          const tunnelCmd = `ssh -N -L 19496:127.0.0.1:${sshRemotePort || 19496} ${sshUser || "user"}@${sshHost || "host"} -p ${sshPort || 22}`;
+                          setReconnectStatus("Checking SSH tunnel at localhost:19496...");
+                          try {
+                            const currentTarget = gatewayClient.getTargetNode?.();
+                            if (
+                              currentTarget &&
+                              !currentTarget.baseUrl.includes("127.0.0.1:19496") &&
+                              !currentTarget.baseUrl.includes("localhost:19496")
+                            ) {
+                              gatewayClient.setTargetNode(
+                                "http://127.0.0.1:19496",
+                                currentTarget.bearerToken,
+                              );
+                            }
+                            const reachable = await gatewayClient.health();
+                            if (reachable) {
+                              setReconnectStatus(
+                                "✓ Connected via SSH tunnel at localhost:19496.",
+                              );
+                            } else {
+                              setReconnectStatus(
+                                `✗ localhost:19496 is unreachable. Start the SSH tunnel first by running: ${tunnelCmd}`,
+                              );
+                            }
+                          } catch (err: any) {
+                            setReconnectStatus(
+                              `✗ localhost:19496 is unreachable (${err?.message || "offline"}). Run: ${tunnelCmd}`,
+                            );
+                          }
+                          return;
+                        }
+
                         setReconnectStatus("Reconnecting to gateway...");
                         try {
-                          if (window.coreblowDesktop?.gateway?.ensure) {
+                          if (connectionMode === "remote" && selectedRemoteNodeId !== "local") {
+                            const targetNode = remoteNodes.find(
+                              (n) => n.id === selectedRemoteNodeId,
+                            );
+                            if (targetNode) {
+                              gatewayClient.setTargetNode(targetNode.url, targetNode.bearerToken);
+                            }
+                          } else if (window.coreblowDesktop?.gateway?.ensure) {
                             await window.coreblowDesktop.gateway.ensure();
                           }
                           const healthy = await gatewayClient.health();

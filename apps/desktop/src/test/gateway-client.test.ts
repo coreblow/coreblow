@@ -556,4 +556,128 @@ describe("CoreBlowGatewayClient", () => {
     expect(synthRes.ok).toBe(true);
     expect(synthRes.mode).toBe("browser_speech_fallback");
   });
+
+  it("passes non-Anthropic model verbatim to /api/corehub/chat/react and never forces stale Anthropic IDs", async () => {
+    const encoder = new TextEncoder();
+    const makeStreamBody = () => ({
+      getReader: () => {
+        let idx = 0;
+        const chunks = ['data: {"choices":[{"delta":{"content":"ok"}}]}\n\n', "data: [DONE]\n\n"];
+        return {
+          read: async () =>
+            idx < chunks.length
+              ? { value: encoder.encode(chunks[idx++]), done: false }
+              : { value: undefined, done: true },
+        };
+      },
+    });
+
+    // 1. Explicit non-Anthropic model (gemini-2.5-pro)
+    (global as any).fetch = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      body: makeStreamBody(),
+    } as any);
+
+    await client.streamChat(
+      {
+        prompt: "Hello Gemini",
+        messages: [{ role: "user", content: "Hello Gemini" }],
+        executionProfile: "Guarded",
+        model: "gemini-2.5-pro",
+        modelTier: "Balanced",
+      },
+      {},
+    );
+
+    const geminiCall = (global.fetch as any).mock.calls[0];
+    const geminiBody = JSON.parse(geminiCall[1].body);
+    expect(geminiBody.model).toBe("gemini-2.5-pro");
+    expect(geminiBody.model).not.toBe("claude-3-7-sonnet-20250219");
+
+    // 2. Explicit Ollama model (llama3)
+    (global as any).fetch = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      body: makeStreamBody(),
+    } as any);
+
+    await client.streamChat(
+      {
+        prompt: "Hello Llama",
+        messages: [{ role: "user", content: "Hello Llama" }],
+        executionProfile: "Guarded",
+        model: "llama3",
+        modelTier: "High Reasoning",
+      },
+      {},
+    );
+
+    const llamaBody = JSON.parse((global.fetch as any).mock.calls[0][1].body);
+    expect(llamaBody.model).toBe("llama3");
+
+    // 3. Auto (DecisionRouter) omits model so Gateway resolves configured default
+    (global as any).fetch = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      body: makeStreamBody(),
+    } as any);
+
+    await client.streamChat(
+      {
+        prompt: "Hello Auto",
+        messages: [{ role: "user", content: "Hello Auto" }],
+        executionProfile: "Guarded",
+        model: "Auto (DecisionRouter)",
+        modelTier: "Balanced",
+      },
+      {},
+    );
+
+    const autoBody = JSON.parse((global.fetch as any).mock.calls[0][1].body);
+    expect(autoBody.model).toBeUndefined();
+  });
+
+  it("sends Authorization: Bearer header and parses SSE frames on subscribeWarRoomScreen", async () => {
+    client.setTargetNode("http://127.0.0.1:19496", "tok_warroom_secret");
+
+    const encoder = new TextEncoder();
+    const chunks = [
+      'data: {"frame":{"id":"f1","roomId":"coreblow-squad","agentId":"coder","role":"coder","kind":"tool_start","summary":"Running tests","timestamp":100}}\n\n',
+      'data: {"frame":{"id":"f2","roomId":"coreblow-squad","agentId":"coder","role":"coder","kind":"tool_done","summary":"Loaded","timestamp":101}}\n\n',
+    ];
+    let idx = 0;
+
+    (global as any).fetch = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      body: {
+        getReader: () => ({
+          read: async () =>
+            idx < chunks.length
+              ? { value: encoder.encode(chunks[idx++]), done: false }
+              : { value: undefined, done: true },
+        }),
+      },
+    } as any);
+
+    const received: Array<{ id: string; summary: string }> = [];
+    const unsubscribe = client.subscribeWarRoomScreen("coreblow-squad", (frame) => {
+      received.push({ id: frame.id, summary: frame.summary });
+    });
+
+    await new Promise((r) => setTimeout(r, 20));
+    unsubscribe();
+
+    expect(global.fetch).toHaveBeenCalledWith(
+      "http://127.0.0.1:19496/api/corehub/warroom/coreblow-squad/screen/stream",
+      expect.objectContaining({
+        method: "GET",
+        headers: expect.objectContaining({
+          Accept: "text/event-stream",
+          Authorization: "Bearer tok_warroom_secret",
+        }),
+      }),
+    );
+    expect(received).toEqual([
+      { id: "f1", summary: "Running tests" },
+      { id: "f2", summary: "Loaded" },
+    ]);
+  });
 });

@@ -65,10 +65,38 @@ describe("checkBrowserOrigin", () => {
       expected: { ok: false as const, reason: "origin missing or invalid" },
     },
     {
-      name: 'rejects literal "null" origin',
+      name: 'rejects literal "null" origin for non-local clients',
       input: {
         requestHost: "gateway.example.com:18789",
         origin: "null",
+        isLocalClient: false,
+      },
+      expected: { ok: false as const, reason: "origin missing or invalid" },
+    },
+    {
+      name: 'accepts literal "null" origin for local packaged Electron clients',
+      input: {
+        requestHost: "127.0.0.1:19496",
+        origin: "null",
+        isLocalClient: true,
+      },
+      expected: { ok: true as const, matchedBy: "local-file" as const },
+    },
+    {
+      name: 'accepts "file://" origin for local packaged Electron clients',
+      input: {
+        requestHost: "127.0.0.1:19496",
+        origin: "file://",
+        isLocalClient: true,
+      },
+      expected: { ok: true as const, matchedBy: "local-file" as const },
+    },
+    {
+      name: 'rejects "file://" origin for non-local clients',
+      input: {
+        requestHost: "gateway.example.com:19496",
+        origin: "file://",
+        isLocalClient: false,
       },
       expected: { ok: false as const, reason: "origin missing or invalid" },
     },

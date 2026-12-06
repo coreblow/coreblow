@@ -249,20 +249,13 @@ export class CoreBlowGatewayClient {
     const url = `${this.baseUrl}/api/corehub/chat/react`;
     let accumulatedReply = "";
 
-    let effectiveModel = params.model;
-    if (!effectiveModel && params.modelTier) {
-      switch (params.modelTier) {
-        case "Fast":
-          effectiveModel = "claude-3-5-haiku-20241022";
-          break;
-        case "Balanced":
-          effectiveModel = "claude-3-7-sonnet-20250219";
-          break;
-        case "High Reasoning":
-          effectiveModel = "claude-3-7-sonnet-thought";
-          break;
-      }
-    }
+    const trimmedModel = params.model?.trim();
+    const effectiveModel =
+      trimmedModel &&
+      trimmedModel !== "Auto (DecisionRouter)" &&
+      trimmedModel.toLowerCase() !== "auto"
+        ? trimmedModel
+        : undefined;
 
     try {
       const res = await fetch(url, {
@@ -277,7 +270,8 @@ export class CoreBlowGatewayClient {
           messages: params.messages,
           executionProfile: params.executionProfile,
           cwd: params.cwd,
-          model: effectiveModel,
+          ...(effectiveModel ? { model: effectiveModel } : {}),
+          ...(params.modelTier ? { modelTier: params.modelTier } : {}),
           agentTeamwork: params.agentTeamwork,
           apiKey: params.credentials?.customApiKey,
           anthropicApiKey: params.credentials?.anthropicApiKey,
@@ -1201,7 +1195,9 @@ export class CoreBlowGatewayClient {
   ): () => void {
     const url = `${this.baseUrl}/api/corehub/warroom/${encodeURIComponent(roomId)}/screen/stream`;
 
-    if (typeof EventSource !== "undefined") {
+    // EventSource cannot send Authorization headers; use authenticated fetch() streaming
+    // whenever a Gateway auth token is configured (or when EventSource is unavailable).
+    if (!this.bearerToken && typeof EventSource !== "undefined") {
       const es = new EventSource(url);
       es.onmessage = (event) => {
         try {
@@ -1217,14 +1213,33 @@ export class CoreBlowGatewayClient {
     }
 
     const controller = new AbortController();
-    fetch(url, { signal: controller.signal })
+    let aborted = false;
+
+    const handleSseLine = (line: string) => {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith("data:")) return;
+      const dataStr = trimmed.slice(5).trim();
+      if (!dataStr || dataStr === "[DONE]") return;
+      try {
+        const data = JSON.parse(dataStr);
+        if (data?.frame) {
+          onFrame(data.frame);
+        }
+      } catch {}
+    };
+
+    fetch(url, {
+      method: "GET",
+      headers: this.authHeaders({ Accept: "text/event-stream" }),
+      signal: controller.signal,
+    })
       .then(async (res) => {
         if (!res.ok || !res.body) return;
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
         let buffer = "";
 
-        while (true) {
+        while (!aborted) {
           const { done, value } = await reader.read();
           if (done) break;
           buffer += decoder.decode(value, { stream: true });
@@ -1232,24 +1247,17 @@ export class CoreBlowGatewayClient {
           buffer = lines.pop() ?? "";
 
           for (const line of lines) {
-            const trimmed = line.trim();
-            if (trimmed.startsWith("data:")) {
-              const dataStr = trimmed.slice(5).trim();
-              if (dataStr) {
-                try {
-                  const data = JSON.parse(dataStr);
-                  if (data?.frame) {
-                    onFrame(data.frame);
-                  }
-                } catch {}
-              }
-            }
+            handleSseLine(line);
           }
+        }
+        if (!aborted && buffer.trim()) {
+          handleSseLine(buffer);
         }
       })
       .catch(() => {});
 
     return () => {
+      aborted = true;
       controller.abort();
     };
   }

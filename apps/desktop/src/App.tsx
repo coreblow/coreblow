@@ -939,6 +939,7 @@ export const App: React.FC = () => {
           messages: contextMessages,
           executionProfile: preferences.permissionMode,
           cwd: project.path,
+          model: activeModel || undefined,
           modelTier: (isAgentMode && activeAgent.defaultModel as ModelTier) || preferences.modelTier,
           agentTeamwork: agentTeamwork,
           signal: abortController.signal,

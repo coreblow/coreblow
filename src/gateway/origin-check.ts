@@ -3,9 +3,26 @@ import { isLoopbackHost, normalizeHostHeader } from "./net.js";
 type OriginCheckResult =
   | {
       ok: true;
-      matchedBy: "allowlist" | "host-header-fallback" | "local-loopback";
+      matchedBy: "allowlist" | "host-header-fallback" | "local-loopback" | "local-file";
     }
   | { ok: false; reason: string };
+
+function isPackagedFileOrigin(originRaw?: string): boolean {
+  const trimmed = (originRaw ?? "").trim();
+  const lower = trimmed.toLowerCase();
+  if (lower === "null" || lower === "file://") {
+    return true;
+  }
+  if (lower.startsWith("file:///")) {
+    try {
+      const url = new URL(trimmed);
+      return url.protocol === "file:" && !url.hostname;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
 
 function parseOrigin(
   originRaw?: string,
@@ -33,6 +50,15 @@ export function checkBrowserOrigin(params: {
   allowHostHeaderOriginFallback?: boolean;
   isLocalClient?: boolean;
 }): OriginCheckResult {
+  // Packaged desktop shells loading file://dist/index.html send Origin: null or file://.
+  // Allow strictly for genuinely local loopback clients so remote CSRF protection remains intact.
+  if (isPackagedFileOrigin(params.origin)) {
+    if (params.isLocalClient === true) {
+      return { ok: true, matchedBy: "local-file" };
+    }
+    return { ok: false, reason: "origin missing or invalid" };
+  }
+
   const parsedOrigin = parseOrigin(params.origin);
   if (!parsedOrigin) {
     return { ok: false, reason: "origin missing or invalid" };

@@ -608,5 +608,99 @@ describe("SettingsModal Component", () => {
       expect(patchCfgSpy).toHaveBeenNthCalledWith(1, { memory: { backend: "qmd" } }, "hash-hydrated");
       expect(patchCfgSpy).toHaveBeenNthCalledWith(2, { memory: { backend: "qmd" } }, "hash-latest");
     });
+
+    it("surfaces runtimeSyncStatus visibly on both sync success and sync error", async () => {
+      vi.spyOn(gatewayClient, "getGatewayConfig").mockResolvedValue({
+        ok: true,
+        hash: "hash-v1",
+        config: { memory: { backend: "builtin" } },
+      });
+      vi.spyOn(gatewayClient, "getMemoryFiles").mockResolvedValue([]);
+      const patchCfgSpy = vi
+        .spyOn(gatewayClient, "patchGatewayConfig")
+        .mockResolvedValueOnce({
+          ok: true,
+          hash: "hash-v2",
+          config: { memory: { backend: "qmd" } },
+        })
+        .mockResolvedValueOnce({
+          ok: false,
+          error: "permission denied",
+        });
+
+      await act(async () => {
+        root.render(<SettingsModal {...createProps({ initialSection: "memory" })} />);
+      });
+
+      const memorySelect = container.querySelector<HTMLSelectElement>("select");
+      expect(memorySelect).not.toBeNull();
+
+      await act(async () => {
+        if (memorySelect) setSelectValue(memorySelect, "qmd");
+      });
+
+      const successBanner = container.querySelector('[data-testid="runtime-sync-status"]');
+      expect(successBanner?.textContent).toContain("Synced memory backend to coreblow.json");
+
+      await act(async () => {
+        if (memorySelect) setSelectValue(memorySelect, "builtin");
+      });
+
+      const errorBanner = container.querySelector('[data-testid="runtime-sync-status"]');
+      expect(errorBanner?.textContent).toContain("Sync skipped: permission denied");
+      expect(patchCfgSpy).toHaveBeenCalledTimes(2);
+    });
+
+    it("probes localhost:19496 and shows SSH tunnel command guidance without calling local ensure in SSH mode", async () => {
+      vi.spyOn(gatewayClient, "listNodes").mockResolvedValue([]);
+      const ensureMock = vi.fn().mockResolvedValue(true);
+      (window as any).coreblowDesktop = {
+        gateway: { ensure: ensureMock },
+      };
+      const healthSpy = vi.spyOn(gatewayClient, "health").mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+
+      await act(async () => {
+        root.render(
+          <SettingsModal
+            {...createProps({
+              initialSection: "remotes:primary",
+              preferences: {
+                ...DEFAULT_PREFERENCES,
+                connectionMode: "ssh",
+                sshTunnelHost: "vps.example.net",
+                sshTunnelUser: "operator",
+                sshTunnelPort: 2222,
+                sshTunnelRemotePort: 19496,
+              },
+            })}
+          />,
+        );
+      });
+
+      const reconnectBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("Save and reconnect"),
+      );
+      expect(reconnectBtn).toBeDefined();
+
+      // 1. Tunnel unreachable -> does not start local daemon, instructs user with SSH command
+      await act(async () => {
+        reconnectBtn?.click();
+      });
+
+      expect(ensureMock).not.toHaveBeenCalled();
+      expect(healthSpy).toHaveBeenCalledTimes(1);
+      expect(container.textContent).toContain("localhost:19496 is unreachable");
+      expect(container.textContent).toContain(
+        "ssh -N -L 19496:127.0.0.1:19496 operator@vps.example.net -p 2222",
+      );
+
+      // 2. Tunnel reachable -> reports connected via SSH tunnel
+      await act(async () => {
+        reconnectBtn?.click();
+      });
+      expect(ensureMock).not.toHaveBeenCalled();
+      expect(container.textContent).toContain("Connected via SSH tunnel at localhost:19496");
+      delete (window as any).coreblowDesktop;
+    });
   });
 });

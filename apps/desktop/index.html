@@ -3,7 +3,11 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline' http://127.0.0.1:* ws://127.0.0.1:* http://localhost:* ws://localhost:* data: blob:;" />
+    <!-- Keep default-src and script-src strictly 'self'; permit local loopback and remote HTTPS/WSS/HTTP/WS gateways via connect-src -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; frame-src 'self' http://127.0.0.1:* http://localhost:* https: http:; connect-src 'self' http://127.0.0.1:* ws://127.0.0.1:* http://localhost:* ws://localhost:* https: wss: http: ws:;"
+    />
     <title>CoreBlow Studio</title>
   </head>
   <body>

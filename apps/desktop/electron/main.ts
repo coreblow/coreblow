@@ -1,12 +1,14 @@
-import { app, BrowserWindow, ipcMain, dialog, shell, clipboard, safeStorage, desktopCapturer } from "electron";
+import { app, BrowserWindow, ipcMain, dialog, shell, clipboard, safeStorage, desktopCapturer, Notification } from "electron";
 import * as path from "node:path";
 import * as http from "node:http";
 import * as https from "node:https";
-import { spawn, exec, execFileSync, type ChildProcess } from "node:child_process";
+import { spawn, exec, execFile, execFileSync, type ChildProcess } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import { createTrayController, type TrayController } from "./tray";
 import { formatUpdateStatusLabel, initUpdater, type UpdaterController } from "./updater";
+import { openExternalTerminal, resolveExternalTerminalCwd } from "./terminal-launcher";
+import { restartGatewayWithLifecycle, type GatewayRestartResult } from "./gateway-lifecycle";
 
 let mainWindow: BrowserWindow | null = null;
 let gatewayProcess: ChildProcess | null = null;
@@ -283,20 +285,87 @@ function showAndFocusMainWindow(): void {
   mainWindow.focus();
 }
 
-async function restartGatewayDaemon(): Promise<boolean> {
-  if (isGatewayManagedByDesktop && gatewayProcess) {
-    try {
-      gatewayProcess.kill();
-    } catch {
-      // Ignore stop errors before restart
-    }
-    gatewayProcess = null;
-    isGatewayManagedByDesktop = false;
-    await new Promise((resolve) => setTimeout(resolve, 400));
+async function runCliGatewayRestart(): Promise<boolean> {
+  const projectRoot = findProjectRoot();
+  const coreblowMjs = path.join(projectRoot, "coreblow.mjs");
+  const augmentedEnv = getAugmentedEnv();
+  const cliArgs = ["gateway", "restart"];
+
+  if (fs.existsSync(coreblowMjs)) {
+    const nodeBin = resolveSupportedNodeBinary(augmentedEnv);
+    const cmd = nodeBin ?? process.execPath;
+    const env = nodeBin
+      ? { ...augmentedEnv, PORT: String(GATEWAY_PORT) }
+      : { ...augmentedEnv, ELECTRON_RUN_AS_NODE: "1", PORT: String(GATEWAY_PORT) };
+    return await new Promise<boolean>((resolve) => {
+      execFile(
+        cmd,
+        [coreblowMjs, ...cliArgs],
+        { cwd: projectRoot, env, timeout: 25_000 },
+        (err) => resolve(!err),
+      );
+    });
   }
-  const ok = await ensureGatewayDaemon();
-  trayController?.setGatewayOnline(ok);
-  return ok;
+
+  const cliBin = process.platform === "win32" ? "coreblow.cmd" : "coreblow";
+  return await new Promise<boolean>((resolve) => {
+    execFile(
+      cliBin,
+      cliArgs,
+      {
+        cwd: os.homedir(),
+        env: { ...augmentedEnv, PORT: String(GATEWAY_PORT) },
+        timeout: 25_000,
+        shell: process.platform === "win32",
+      },
+      (err) => resolve(!err),
+    );
+  });
+}
+
+function notifyGatewayRestartOutcome(result: GatewayRestartResult): void {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send("coreblow:gateway:restart-result", result);
+  }
+  try {
+    if (Notification.isSupported()) {
+      new Notification({
+        title: "CoreBlow Gateway",
+        body: result.message,
+      }).show();
+      return;
+    }
+  } catch {
+    // Fall through to dialog fallback when notifications are unavailable
+  }
+  if (!result.ok && mainWindow && !mainWindow.isDestroyed()) {
+    void dialog.showMessageBox(mainWindow, {
+      type: "warning",
+      title: "CoreBlow Gateway",
+      message: result.message,
+    });
+  }
+}
+
+async function restartGatewayDaemon(): Promise<GatewayRestartResult> {
+  return await restartGatewayWithLifecycle({
+    isManagedByDesktop: () => isGatewayManagedByDesktop,
+    hasManagedProcess: () => gatewayProcess !== null,
+    killManagedProcess: () => {
+      gatewayProcess?.kill();
+    },
+    clearManagedProcess: () => {
+      gatewayProcess = null;
+      isGatewayManagedByDesktop = false;
+    },
+    ensureGatewayDaemon,
+    probeGatewayHealth,
+    runCliGatewayRestart,
+    onOnlineChanged: (online) => {
+      trayController?.setGatewayOnline(online);
+    },
+    notifyUser: notifyGatewayRestartOutcome,
+  });
 }
 
 function createWindow(): void {
@@ -428,6 +497,10 @@ ipcMain.handle("coreblow:gateway:ensure", async () => {
   return await ensureGatewayDaemon();
 });
 
+ipcMain.handle("coreblow:gateway:restart", async () => {
+  return await restartGatewayDaemon();
+});
+
 // ─── Local Terminal Integration ────────────────────────────────────────────
 
 function getDefaultShell(): string {
@@ -501,26 +574,14 @@ ipcMain.handle("coreblow:terminal:exec", async (_event, { command, cwd }: { comm
 });
 
 ipcMain.handle("coreblow:terminal:openExternal", async (_event, { cwd }: { cwd?: string } = {}) => {
-  const targetCwd = cwd && fs.existsSync(cwd) ? cwd : findProjectRoot();
-  try {
-    if (process.platform === "darwin") {
-      exec(`open -a Terminal "${targetCwd}"`);
-      return true;
-    } else if (process.platform === "win32") {
-      exec(`start powershell.exe -NoExit -Command "Set-Location '${targetCwd}'"`);
-      return true;
-    } else {
-      exec(`x-terminal-emulator --working-directory="${targetCwd}" || gnome-terminal --working-directory="${targetCwd}" || xterm`);
-      return true;
-    }
-  } catch (err) {
-    console.error("Failed to open external terminal:", err);
-    return false;
-  }
+  return await openExternalTerminal({
+    cwd,
+    fallbackDir: findProjectRoot(),
+  });
 });
 
 ipcMain.handle("coreblow:terminal:getInfo", async (_event, { cwd }: { cwd?: string } = {}) => {
-  const targetCwd = cwd && fs.existsSync(cwd) ? cwd : findProjectRoot();
+  const targetCwd = resolveExternalTerminalCwd(cwd, findProjectRoot());
   let username = "user";
   let hostname = "localhost";
   try {

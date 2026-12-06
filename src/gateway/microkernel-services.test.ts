@@ -27,6 +27,7 @@ function createMockReqRes(options: {
   url: string;
   body?: unknown;
   headers?: Record<string, string>;
+  remoteAddress?: string;
 }): {
   req: IncomingMessage;
   res: ServerResponse;
@@ -47,7 +48,7 @@ function createMockReqRes(options: {
     }
   }
   (req as any).headers = normalizedHeaders;
-  (req as any).socket = { remoteAddress: "127.0.0.1" };
+  (req as any).socket = { remoteAddress: options.remoteAddress ?? "127.0.0.1" };
 
   let statusCode = 200;
   const resHeaders: Record<string, string> = {};
@@ -446,6 +447,94 @@ describe("Microkernel Services Registry & Storefront Endpoints", () => {
       expect(result.statusCode).toBe(403);
       expect(result.data.error).toBe("Origin not allowed");
       expect(result.headers["access-control-allow-origin"]).toBeUndefined();
+
+      await microkernel.registry.stopAll();
+    });
+
+    it("allows packaged Electron Origin: null and file:// strictly for local clients and rejects them for remote clients", async () => {
+      const microkernel = createMicrokernelServiceRegistry({
+        stateDir: testDir,
+        coryDir,
+      });
+      await microkernel.registry.startAll();
+
+      for (const packagedOrigin of ["null", "file://"]) {
+        // 1. OPTIONS preflight from local loopback client -> 204 with reflected origin & Vary: Origin
+        const {
+          req: optReq,
+          res: optRes,
+          getResult: getOptResult,
+        } = createMockReqRes({
+          method: "OPTIONS",
+          url: "/api/corehub/config",
+          headers: {
+            host: "127.0.0.1:19496",
+            origin: packagedOrigin,
+            "access-control-request-method": "PATCH",
+          },
+          remoteAddress: "127.0.0.1",
+        });
+        await handleCoreHubRoute(optReq, optRes, microkernel, { auth: testAuth });
+        const optResult = await getOptResult();
+        expect(optResult.statusCode).toBe(204);
+        expect(optResult.headers["access-control-allow-origin"]).toBe(packagedOrigin);
+        expect(optResult.headers["access-control-allow-methods"]).toBe(
+          "POST, PATCH, PUT, DELETE, OPTIONS",
+        );
+        expect(optResult.headers["vary"]).toBe("Origin");
+
+        // 2. Local mutation from packaged Electron client -> allowed
+        const {
+          req: localReq,
+          res: localRes,
+          getResult: getLocalResult,
+        } = createMockReqRes({
+          method: "POST",
+          url: "/api/corehub/consent",
+          headers: {
+            host: "127.0.0.1:19496",
+            authorization: "Bearer test-admin-secret-token",
+            "x-coreblow-scopes": "operator.admin",
+            origin: packagedOrigin,
+          },
+          remoteAddress: "127.0.0.1",
+          body: {
+            pluginId: "discord",
+            capabilities: ["network"],
+          },
+        });
+        await handleCoreHubRoute(localReq, localRes, microkernel, { auth: testAuth });
+        const localResult = await getLocalResult();
+        expect(localResult.statusCode).toBe(200);
+        expect(localResult.headers["access-control-allow-origin"]).toBe(packagedOrigin);
+        expect(localResult.headers["vary"]).toBe("Origin");
+
+        // 3. Non-local client spoofing Origin: null / file:// -> rejected with 403
+        const {
+          req: remoteReq,
+          res: remoteRes,
+          getResult: getRemoteResult,
+        } = createMockReqRes({
+          method: "POST",
+          url: "/api/corehub/consent",
+          headers: {
+            host: "127.0.0.1:19496",
+            authorization: "Bearer test-admin-secret-token",
+            "x-coreblow-scopes": "operator.admin",
+            origin: packagedOrigin,
+          },
+          remoteAddress: "203.0.113.10",
+          body: {
+            pluginId: "discord",
+            capabilities: ["network"],
+          },
+        });
+        await handleCoreHubRoute(remoteReq, remoteRes, microkernel, { auth: testAuth });
+        const remoteResult = await getRemoteResult();
+        expect(remoteResult.statusCode).toBe(403);
+        expect(remoteResult.data.error).toBe("Origin not allowed");
+        expect(remoteResult.headers["access-control-allow-origin"]).toBeUndefined();
+      }
 
       await microkernel.registry.stopAll();
     });

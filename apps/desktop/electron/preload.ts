@@ -26,6 +26,7 @@ export interface CoreBlowDesktopApi {
     url?: string;
     health: () => Promise<boolean>;
     ensure: () => Promise<boolean>;
+    restart?: () => Promise<{ ok: boolean; managedByDesktop: boolean; message: string }>;
     getUrl?: () => Promise<string>;
     getAuthToken?: () => Promise<string | null>;
   };
@@ -114,6 +115,7 @@ const desktopApi: CoreBlowDesktopApi = {
     url: resolveInitialGatewayUrl(),
     health: () => ipcRenderer.invoke("coreblow:gateway:health"),
     ensure: () => ipcRenderer.invoke("coreblow:gateway:ensure"),
+    restart: () => ipcRenderer.invoke("coreblow:gateway:restart"),
     getUrl: () => ipcRenderer.invoke("coreblow:gateway:getUrl"),
     getAuthToken: () => ipcRenderer.invoke("coreblow:gateway:getAuthToken"),
   },

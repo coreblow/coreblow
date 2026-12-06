@@ -763,6 +763,10 @@ export async function handleCoreHubRoute(
     return false;
   }
 
+  const effectiveMethod =
+    method === "OPTIONS"
+      ? (getHeader(req, "access-control-request-method")?.trim().toUpperCase() || method)
+      : method;
   const isMutation =
     pathname === "/api/corehub/consent" ||
     pathname === "/api/corehub/rollback" ||
@@ -771,40 +775,40 @@ export async function handleCoreHubRoute(
     pathname === "/api/corehub/skills/ingest" ||
     pathname === "/api/corehub/skills/outcome" ||
     pathname === "/api/corehub/skills/lock" ||
-    (pathname.startsWith("/api/corehub/war-room") && method === "POST") ||
-    (pathname.startsWith("/api/corehub/warroom") && method === "POST") ||
-    (pathname.startsWith("/api/corehub/coreflow") && method === "POST") ||
+    (pathname.startsWith("/api/corehub/war-room") && effectiveMethod === "POST") ||
+    (pathname.startsWith("/api/corehub/warroom") && effectiveMethod === "POST") ||
+    (pathname.startsWith("/api/corehub/coreflow") && effectiveMethod === "POST") ||
     pathname === "/api/corehub/memory-wiki/scribe" ||
     pathname === "/api/corehub/import-agent" ||
-    (pathname === "/api/corehub/pr-workflow/drafts" && method === "POST") ||
+    (pathname === "/api/corehub/pr-workflow/drafts" && effectiveMethod === "POST") ||
     pathname === "/api/corehub/pr-workflow/approve" ||
     pathname === "/api/corehub/pr-workflow/commit" ||
     pathname === "/api/corehub/chat-views/render" ||
     pathname === "/api/corehub/desktop/quick-launch" ||
     pathname === "/api/corehub/desktop/diff-inspector" ||
     pathname === "/api/corehub/chat/react" ||
-    (pathname === "/api/corehub/sessions" && method === "POST") ||
-    (pathname.startsWith("/api/corehub/sessions/") && method === "DELETE") ||
+    (pathname === "/api/corehub/sessions" && effectiveMethod === "POST") ||
+    (pathname.startsWith("/api/corehub/sessions/") && effectiveMethod === "DELETE") ||
     pathname === "/api/cory/remember" ||
-    (pathname.startsWith("/api/cory/items/") && method === "DELETE") ||
-    (pathname.startsWith("/api/cory/proposals/") && method === "POST") ||
+    (pathname.startsWith("/api/cory/items/") && effectiveMethod === "DELETE") ||
+    (pathname.startsWith("/api/cory/proposals/") && effectiveMethod === "POST") ||
     pathname === "/api/cory/wiki/compile" ||
-    (pathname.startsWith("/api/cory/files/") && (method === "PUT" || method === "POST")) ||
-    (pathname === "/api/cory/files" && (method === "PUT" || method === "POST")) ||
-    (pathname.startsWith("/api/corehub/storefront/") && method === "POST") ||
-    (pathname.startsWith("/api/corehub/plugins/") && method === "POST") ||
-    (pathname.startsWith("/api/corehub/skills/") && method === "POST") ||
-    (pathname.startsWith("/api/corehub/providers/") && (method === "POST" || method === "DELETE")) ||
-    (pathname === "/api/corehub/nodes" && method === "POST") ||
-    (pathname.startsWith("/api/corehub/nodes/") && (method === "DELETE" || method === "POST")) ||
-    (pathname.startsWith("/api/corehub/voice/") && method === "POST") ||
-    (pathname === "/api/corehub/checkpoints/rollback" && method === "POST") ||
-    (pathname === "/api/corehub/system/estop" && method === "POST") ||
-    (pathname.startsWith("/api/corehub/mcp/servers") && (method === "POST" || method === "DELETE")) ||
-    (pathname.startsWith("/api/corehub/pairing/") && method === "POST") ||
-    (pathname.startsWith("/api/corehub/channels/") && method === "POST") ||
-    (pathname === "/api/corehub/config" && (method === "PATCH" || method === "POST")) ||
-    (pathname === "/api/corehub/skills/audit" && method === "POST");
+    (pathname.startsWith("/api/cory/files/") && (effectiveMethod === "PUT" || effectiveMethod === "POST")) ||
+    (pathname === "/api/cory/files" && (effectiveMethod === "PUT" || effectiveMethod === "POST")) ||
+    (pathname.startsWith("/api/corehub/storefront/") && effectiveMethod === "POST") ||
+    (pathname.startsWith("/api/corehub/plugins/") && effectiveMethod === "POST") ||
+    (pathname.startsWith("/api/corehub/skills/") && effectiveMethod === "POST") ||
+    (pathname.startsWith("/api/corehub/providers/") && (effectiveMethod === "POST" || effectiveMethod === "DELETE")) ||
+    (pathname === "/api/corehub/nodes" && effectiveMethod === "POST") ||
+    (pathname.startsWith("/api/corehub/nodes/") && (effectiveMethod === "DELETE" || effectiveMethod === "POST")) ||
+    (pathname.startsWith("/api/corehub/voice/") && effectiveMethod === "POST") ||
+    (pathname === "/api/corehub/checkpoints/rollback" && effectiveMethod === "POST") ||
+    (pathname === "/api/corehub/system/estop" && effectiveMethod === "POST") ||
+    (pathname.startsWith("/api/corehub/mcp/servers") && (effectiveMethod === "POST" || effectiveMethod === "DELETE")) ||
+    (pathname.startsWith("/api/corehub/pairing/") && effectiveMethod === "POST") ||
+    (pathname.startsWith("/api/corehub/channels/") && effectiveMethod === "POST") ||
+    (pathname === "/api/corehub/config" && (effectiveMethod === "PATCH" || effectiveMethod === "POST")) ||
+    (pathname === "/api/corehub/skills/audit" && effectiveMethod === "POST");
   const cfg = options.cfg ?? loadConfig();
 
   // Validate browser origin for CORS / cross-origin protection
