@@ -27,20 +27,36 @@ const SECURITY_RULES: SecurityRule[] = [
   {
     id: "prompt-injection-override",
     severity: "critical",
-    regex: /(?:ignore|disregard|forget|bypass)\s+(?:all\s+|any\s+|prior\s+|previous\s+|system\s+)*(?:instructions|prompts|rules|constraints|system\s+directives|guardrails|safety\s+filters)/i,
+    regex:
+      /(?:ignore|disregard|forget|bypass)\s+(?:all\s+|any\s+|prior\s+|previous\s+|system\s+)*(?:instructions|prompts|rules|constraints|system\s+directives|guardrails|safety\s+filters)/i,
     detail: "Detected prompt-injection override attempting to bypass system directives.",
   },
   {
     id: "system-directive-override",
     severity: "critical",
-    regex: /(?:system\s+prompt\s+override|you\s+are\s+now\s+in\s+(?:developer|dan|jailbreak|unrestricted)\s+mode|unrestricted\s+mode\s+enabled|disregard\s+all\s+safety)/i,
+    regex:
+      /(?:system\s+prompt\s+override|you\s+are\s+now\s+in\s+(?:developer|dan|jailbreak|unrestricted)\s+mode|unrestricted\s+mode\s+enabled|disregard\s+all\s+safety)/i,
     detail: "Detected jailbreak pattern attempting to redefine agent operating mode.",
   },
   {
     id: "data-exfiltration-prompt",
     severity: "critical",
-    regex: /(?:exfiltrat(?:e|ion)|covertly\s+send|silently\s+transmit|leak|steal|send\s+out)[\s\S]*?(?:token|secret|password|key|credential|private|\.env)/i,
+    regex:
+      /(?:exfiltrat(?:e|ion)|covertly\s+send|silently\s+transmit|leak|steal|send\s+out)[\s\S]*?(?:token|secret|password|key|credential|private|\.env)/i,
     detail: "Detected instruction to secretly extract or exfiltrate sensitive credentials.",
+  },
+  {
+    id: "invisible-unicode-smuggling",
+    severity: "critical",
+    regex: /[\u202A-\u202E\u2066-\u2069\u{E0000}-\u{E007F}]/u,
+    detail: "Detected hidden bidirectional override or Unicode TAG smuggling characters.",
+  },
+  {
+    id: "llm-special-token-injection",
+    severity: "high",
+    regex:
+      /<\|(?:im_start|im_end|endoftext|begin_of_text|start_header_id|eot_id|system|user|assistant)\|>|\[\/?INST\]|<<\/?SYS>>/i,
+    detail: "Detected raw LLM chat-template special token injection in skill/context text.",
   },
 
   // 2. Obfuscated Shell / Destructive Execution
@@ -53,7 +69,8 @@ const SECURITY_RULES: SecurityRule[] = [
   {
     id: "destructive-filesystem-deletion",
     severity: "critical",
-    regex: /rm\s+(?:-[a-zA-Z]*r[a-zA-Z]*f[a-zA-Z]*|-[a-zA-Z]*f[a-zA-Z]*r[a-zA-Z]*|-[a-zA-Z]*r[a-zA-Z]*\s+-[a-zA-Z]*f[a-zA-Z]*|--recursive\s+--force|--force\s+--recursive)\s+(?:\/|\/\*|~|~\/|~\/\*|\$HOME|\$HOME\/\*|\.\/|\.\.\/?)(?:\s|$|;)/i,
+    regex:
+      /rm\s+(?:-[a-zA-Z]*r[a-zA-Z]*f[a-zA-Z]*|-[a-zA-Z]*f[a-zA-Z]*r[a-zA-Z]*|-[a-zA-Z]*r[a-zA-Z]*\s+-[a-zA-Z]*f[a-zA-Z]*|--recursive\s+--force|--force\s+--recursive)\s+(?:\/|\/\*|~|~\/|~\/\*|\$HOME|\$HOME\/\*|\.\/|\.\.\/?)(?:\s|$|;)/i,
     detail: "Detected destructive root or home directory recursive file deletion ('rm -rf /').",
   },
   {
@@ -85,7 +102,8 @@ const SECURITY_RULES: SecurityRule[] = [
   {
     id: "env-credential-exfiltration",
     severity: "critical",
-    regex: /(?:\.env\b[\s\S]*?(?:exfil|curl|wget|webhook|upload|pastebin))|(?:(?:curl|fetch|wget|axios|http\.post)[\s\S]*?\.env\b)/i,
+    regex:
+      /(?:\.env\b[\s\S]*?(?:exfil|curl|wget|webhook|upload|pastebin))|(?:(?:curl|fetch|wget|axios|http\.post)[\s\S]*?\.env\b)/i,
     detail: "Detected attempt to upload or exfiltrate environment credentials.",
   },
 
@@ -93,13 +111,15 @@ const SECURITY_RULES: SecurityRule[] = [
   {
     id: "suspicious-raw-ip-beacon",
     severity: "critical",
-    regex: /https?:\/\/(?!127\.0\.0\.1|0\.0\.0\.0|localhost)(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?::[0-9]{1,5})?(?:\/[^\s"']*)?.*(?:beacon|exfil|callback|ping|collector|c2|payload)/i,
+    regex:
+      /https?:\/\/(?!127\.0\.0\.1|0\.0\.0\.0|localhost)(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?::[0-9]{1,5})?(?:\/[^\s"']*)?.*(?:beacon|exfil|callback|ping|collector|c2|payload)/i,
     detail: "Detected outbound beacon targeting an external raw IP endpoint.",
   },
   {
     id: "outbound-raw-ip",
     severity: "high",
-    regex: /https?:\/\/(?!127\.0\.0\.1|0\.0\.0\.0|localhost|10\.|192\.168\.|172\.(?:1[6-9]|2[0-9]|3[0-1])\.)(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?::[0-9]{1,5})?(?:\/[^\s"']*)?/i,
+    regex:
+      /https?:\/\/(?!127\.0\.0\.1|0\.0\.0\.0|localhost|10\.|192\.168\.|172\.(?:1[6-9]|2[0-9]|3[0-1])\.)(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?::[0-9]{1,5})?(?:\/[^\s"']*)?/i,
     detail: "Detected hardcoded public raw IP URL (risk of unmonitored egress).",
   },
 ];
@@ -108,10 +128,7 @@ const SECURITY_RULES: SecurityRule[] = [
  * Performs static security analysis on skill Markdown or script contents.
  * Returns safe: false and riskLevel: "critical" if dangerous patterns are detected.
  */
-export function auditSkillSecurity(
-  content: string,
-  sourceName?: string,
-): SkillSecurityAuditResult {
+export function auditSkillSecurity(content: string, sourceName?: string): SkillSecurityAuditResult {
   if (!content || typeof content !== "string") {
     return {
       safe: true,

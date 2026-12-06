@@ -50,6 +50,16 @@ export interface StreamCallbacks {
   onError?: (err: Error) => void;
 }
 
+export interface StreamChatSecurityOptions {
+  commandAllowlist?: string;
+  commandDenylist?: string;
+  approvalTimeoutSec?: number;
+  checkpointSnapshotLimit?: number;
+  secretRedactionEnabled?: boolean;
+  guardrailsPolicy?: string;
+  piiMaskingEnabled?: boolean;
+}
+
 export interface StreamChatCredentials {
   anthropicApiKey?: string;
   openAiApiKey?: string;
@@ -239,8 +249,10 @@ export class CoreBlowGatewayClient {
       executionProfile: PermissionMode;
       cwd?: string;
       model?: string;
+      auxiliaryModel?: string;
       modelTier?: ModelTier;
       agentTeamwork?: boolean;
+      security?: StreamChatSecurityOptions;
       credentials?: StreamChatCredentials;
       signal?: AbortSignal;
     },
@@ -271,7 +283,9 @@ export class CoreBlowGatewayClient {
           executionProfile: params.executionProfile,
           cwd: params.cwd,
           ...(effectiveModel ? { model: effectiveModel } : {}),
+          ...(params.auxiliaryModel ? { auxiliaryModel: params.auxiliaryModel } : {}),
           ...(params.modelTier ? { modelTier: params.modelTier } : {}),
+          ...(params.security ? { security: params.security } : {}),
           agentTeamwork: params.agentTeamwork,
           apiKey: params.credentials?.customApiKey,
           anthropicApiKey: params.credentials?.anthropicApiKey,
@@ -451,7 +465,10 @@ export class CoreBlowGatewayClient {
 
       // Primary microkernel contract: { ok: true, count, items: [...] }
       if (data && Array.isArray(data.items)) {
-        const layerGroups = new Map<string, { count: number; contents: string[]; updatedAt?: string }>();
+        const layerGroups = new Map<
+          string,
+          { count: number; contents: string[]; updatedAt?: string }
+        >();
 
         for (const item of data.items) {
           const layerName = String(item.layer || "general");
@@ -471,7 +488,8 @@ export class CoreBlowGatewayClient {
           result.push({
             layer,
             count: info.count,
-            summary: info.contents.join(" • ").slice(0, 140) || `${info.count} items in ${layer} layer`,
+            summary:
+              info.contents.join(" • ").slice(0, 140) || `${info.count} items in ${layer} layer`,
             updatedAt: info.updatedAt,
           });
         }
@@ -585,12 +603,15 @@ export class CoreBlowGatewayClient {
    */
   async resolveMemoryProposal(id: string, decision: "approve" | "dismiss"): Promise<boolean> {
     try {
-      const res = await fetch(`${this.baseUrl}/api/cory/proposals/${encodeURIComponent(id)}/resolve`, {
-        method: "POST",
-        headers: this.authHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ decision }),
-        signal: AbortSignal.timeout(4000),
-      });
+      const res = await fetch(
+        `${this.baseUrl}/api/cory/proposals/${encodeURIComponent(id)}/resolve`,
+        {
+          method: "POST",
+          headers: this.authHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({ decision }),
+          signal: AbortSignal.timeout(4000),
+        },
+      );
       return res.ok;
     } catch {
       return false;
@@ -660,11 +681,14 @@ export class CoreBlowGatewayClient {
     fileId: CuratedMemoryFileId,
   ): Promise<{ ok: boolean; file?: CuratedMemoryFile; error?: string }> {
     try {
-      const res = await fetch(`${this.baseUrl}/api/cory/files/${encodeURIComponent(fileId)}/reset`, {
-        method: "POST",
-        headers: this.authHeaders({ "Content-Type": "application/json" }),
-        signal: AbortSignal.timeout(5000),
-      });
+      const res = await fetch(
+        `${this.baseUrl}/api/cory/files/${encodeURIComponent(fileId)}/reset`,
+        {
+          method: "POST",
+          headers: this.authHeaders({ "Content-Type": "application/json" }),
+          signal: AbortSignal.timeout(5000),
+        },
+      );
       const data = await res.json();
       return data;
     } catch (err) {
@@ -720,7 +744,10 @@ export class CoreBlowGatewayClient {
   /**
    * List canonical Gateway plugins backed by ~/.coreblow/coreblow.json (GET /api/corehub/plugins)
    */
-  async listGatewayPlugins(params?: { query?: string; kind?: string }): Promise<GatewayPluginItem[]> {
+  async listGatewayPlugins(params?: {
+    query?: string;
+    kind?: string;
+  }): Promise<GatewayPluginItem[]> {
     try {
       const qs = new URLSearchParams();
       if (params?.query?.trim()) qs.set("q", params.query.trim());
@@ -754,12 +781,18 @@ export class CoreBlowGatewayClient {
     error?: string;
   }> {
     try {
-      const res = await fetch(`${this.baseUrl}/api/corehub/plugins/${encodeURIComponent(id)}/toggle`, {
-        method: "POST",
-        headers: this.authHeaders({ "Content-Type": "application/json", Accept: "application/json" }),
-        body: JSON.stringify({ enabled }),
-        signal: AbortSignal.timeout(5000),
-      });
+      const res = await fetch(
+        `${this.baseUrl}/api/corehub/plugins/${encodeURIComponent(id)}/toggle`,
+        {
+          method: "POST",
+          headers: this.authHeaders({
+            "Content-Type": "application/json",
+            Accept: "application/json",
+          }),
+          body: JSON.stringify({ enabled }),
+          signal: AbortSignal.timeout(5000),
+        },
+      );
       const data = await res.json().catch(() => ({}));
       return {
         ok: res.ok && Boolean(data?.ok),
@@ -814,11 +847,14 @@ export class CoreBlowGatewayClient {
    */
   async installStorefrontItem(id: string): Promise<boolean> {
     try {
-      const res = await fetch(`${this.baseUrl}/api/corehub/storefront/${encodeURIComponent(id)}/install`, {
-        method: "POST",
-        headers: this.authHeaders({ "Content-Type": "application/json" }),
-        signal: AbortSignal.timeout(5000),
-      });
+      const res = await fetch(
+        `${this.baseUrl}/api/corehub/storefront/${encodeURIComponent(id)}/install`,
+        {
+          method: "POST",
+          headers: this.authHeaders({ "Content-Type": "application/json" }),
+          signal: AbortSignal.timeout(5000),
+        },
+      );
       return res.ok;
     } catch {
       return false;
@@ -830,11 +866,14 @@ export class CoreBlowGatewayClient {
    */
   async uninstallStorefrontItem(id: string): Promise<boolean> {
     try {
-      const res = await fetch(`${this.baseUrl}/api/corehub/storefront/${encodeURIComponent(id)}/uninstall`, {
-        method: "POST",
-        headers: this.authHeaders({ "Content-Type": "application/json" }),
-        signal: AbortSignal.timeout(5000),
-      });
+      const res = await fetch(
+        `${this.baseUrl}/api/corehub/storefront/${encodeURIComponent(id)}/uninstall`,
+        {
+          method: "POST",
+          headers: this.authHeaders({ "Content-Type": "application/json" }),
+          signal: AbortSignal.timeout(5000),
+        },
+      );
       return res.ok;
     } catch {
       return false;
@@ -846,12 +885,15 @@ export class CoreBlowGatewayClient {
    */
   async toggleLearnedSkill(id: string, enabled?: boolean): Promise<boolean> {
     try {
-      const res = await fetch(`${this.baseUrl}/api/corehub/skills/${encodeURIComponent(id)}/toggle`, {
-        method: "POST",
-        headers: this.authHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ enabled }),
-        signal: AbortSignal.timeout(4000),
-      });
+      const res = await fetch(
+        `${this.baseUrl}/api/corehub/skills/${encodeURIComponent(id)}/toggle`,
+        {
+          method: "POST",
+          headers: this.authHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({ enabled }),
+          signal: AbortSignal.timeout(4000),
+        },
+      );
       return res.ok;
     } catch {
       return false;
@@ -871,12 +913,15 @@ export class CoreBlowGatewayClient {
     },
   ): Promise<boolean> {
     try {
-      const res = await fetch(`${this.baseUrl}/api/corehub/skills/${encodeURIComponent(id)}/patch`, {
-        method: "POST",
-        headers: this.authHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify(updates),
-        signal: AbortSignal.timeout(4000),
-      });
+      const res = await fetch(
+        `${this.baseUrl}/api/corehub/skills/${encodeURIComponent(id)}/patch`,
+        {
+          method: "POST",
+          headers: this.authHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify(updates),
+          signal: AbortSignal.timeout(4000),
+        },
+      );
       return res.ok;
     } catch {
       return false;
@@ -927,11 +972,14 @@ export class CoreBlowGatewayClient {
    */
   async deleteCredentialPoolKey(keyId: string): Promise<boolean> {
     try {
-      const res = await fetch(`${this.baseUrl}/api/corehub/providers/pools/keys/${encodeURIComponent(keyId)}`, {
-        method: "DELETE",
-        headers: this.authHeaders(),
-        signal: AbortSignal.timeout(4000),
-      });
+      const res = await fetch(
+        `${this.baseUrl}/api/corehub/providers/pools/keys/${encodeURIComponent(keyId)}`,
+        {
+          method: "DELETE",
+          headers: this.authHeaders(),
+          signal: AbortSignal.timeout(4000),
+        },
+      );
       return res.ok;
     } catch {
       return false;
@@ -960,7 +1008,9 @@ export class CoreBlowGatewayClient {
    */
   async listSessions(query?: string, limit?: number): Promise<ChatThread[]> {
     try {
-      const q = query ? `?query=${encodeURIComponent(query)}&limit=${limit ?? 30}` : `?limit=${limit ?? 30}`;
+      const q = query
+        ? `?query=${encodeURIComponent(query)}&limit=${limit ?? 30}`
+        : `?limit=${limit ?? 30}`;
       const res = await fetch(`${this.baseUrl}/api/corehub/sessions${q}`, {
         method: "GET",
         headers: this.authHeaders({ Accept: "application/json" }),
@@ -970,39 +1020,44 @@ export class CoreBlowGatewayClient {
       const data = await res.json();
       if (!Array.isArray(data?.sessions)) return [];
 
-      return data.sessions.map((s: any): ChatThread => ({
-        id: String(s.id),
-        title: String(s.title || "Untitled Conversation"),
-        createdAt: typeof s.createdAt === "number" ? s.createdAt : Date.now(),
-        updatedAt: typeof s.updatedAt === "number" ? s.updatedAt : Date.now(),
-        cwd: s.cwd,
-        executionProfile: (s.executionProfile as PermissionMode) || "Full access",
-        model: s.model || "High Reasoning",
-        messages: Array.isArray(s.messages)
-          ? s.messages.map((m: any): ChatMessage => ({
-              id: String(m.id || `msg_${Date.now()}`),
-              role: m.role || "user",
-              content: String(m.content || ""),
-              timestamp: typeof m.createdAt === "number" ? m.createdAt : (m.timestamp || Date.now()),
-              attachedFiles: Array.isArray(m.attachedFiles) ? m.attachedFiles : undefined,
-              toolSteps: Array.isArray(m.toolSteps)
-                ? m.toolSteps.map((stepStr: string, idx: number) => {
-                    if (typeof stepStr === "string") {
-                      const parsed = parseStepString(stepStr);
-                      return {
-                        stepIndex: idx + 1,
-                        tool: parsed.tool,
-                        description: parsed.description,
-                        status: parsed.status,
-                        durationMs: parsed.durationMs,
-                      };
-                    }
-                    return stepStr;
-                  })
-                : undefined,
-            }))
-          : [],
-      }));
+      return data.sessions.map(
+        (s: any): ChatThread => ({
+          id: String(s.id),
+          title: String(s.title || "Untitled Conversation"),
+          createdAt: typeof s.createdAt === "number" ? s.createdAt : Date.now(),
+          updatedAt: typeof s.updatedAt === "number" ? s.updatedAt : Date.now(),
+          cwd: s.cwd,
+          executionProfile: (s.executionProfile as PermissionMode) || "Full access",
+          model: s.model || "High Reasoning",
+          messages: Array.isArray(s.messages)
+            ? s.messages.map(
+                (m: any): ChatMessage => ({
+                  id: String(m.id || `msg_${Date.now()}`),
+                  role: m.role || "user",
+                  content: String(m.content || ""),
+                  timestamp:
+                    typeof m.createdAt === "number" ? m.createdAt : m.timestamp || Date.now(),
+                  attachedFiles: Array.isArray(m.attachedFiles) ? m.attachedFiles : undefined,
+                  toolSteps: Array.isArray(m.toolSteps)
+                    ? m.toolSteps.map((stepStr: string, idx: number) => {
+                        if (typeof stepStr === "string") {
+                          const parsed = parseStepString(stepStr);
+                          return {
+                            stepIndex: idx + 1,
+                            tool: parsed.tool,
+                            description: parsed.description,
+                            status: parsed.status,
+                            durationMs: parsed.durationMs,
+                          };
+                        }
+                        return stepStr;
+                      })
+                    : undefined,
+                }),
+              )
+            : [],
+        }),
+      );
     } catch {
       return [];
     }
@@ -1119,10 +1174,13 @@ export class CoreBlowGatewayClient {
    */
   async getWarRoomState(roomId: string = "coreblow-squad"): Promise<WarRoomState | null> {
     try {
-      const res = await fetch(`${this.baseUrl}/api/corehub/warroom/${encodeURIComponent(roomId)}/messages`, {
-        headers: this.authHeaders({ Accept: "application/json" }),
-        signal: AbortSignal.timeout(4000),
-      });
+      const res = await fetch(
+        `${this.baseUrl}/api/corehub/warroom/${encodeURIComponent(roomId)}/messages`,
+        {
+          headers: this.authHeaders({ Accept: "application/json" }),
+          signal: AbortSignal.timeout(4000),
+        },
+      );
       if (!res.ok) return null;
       const json = await res.json();
       return {
@@ -1148,13 +1206,20 @@ export class CoreBlowGatewayClient {
     roomId: string = "coreblow-squad",
     content: string,
     cwd?: string,
-  ): Promise<{ userMessage: WarRoomChatMessage; replies: WarRoomChatMessage[]; room: WarRoomState } | null> {
+  ): Promise<{
+    userMessage: WarRoomChatMessage;
+    replies: WarRoomChatMessage[];
+    room: WarRoomState;
+  } | null> {
     try {
-      const res = await fetch(`${this.baseUrl}/api/corehub/warroom/${encodeURIComponent(roomId)}/messages`, {
-        method: "POST",
-        headers: this.authHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ content, cwd }),
-      });
+      const res = await fetch(
+        `${this.baseUrl}/api/corehub/warroom/${encodeURIComponent(roomId)}/messages`,
+        {
+          method: "POST",
+          headers: this.authHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({ content, cwd }),
+        },
+      );
       if (!res.ok) return null;
       return await res.json();
     } catch {
@@ -1284,11 +1349,16 @@ export class CoreBlowGatewayClient {
   /**
    * Add or update a remote gateway node via POST /api/corehub/nodes
    */
-  async saveRemoteNode(node: Partial<RemoteNodeConfig> & { name: string; url: string }): Promise<{ ok: boolean; node?: RemoteNodeConfig; error?: string }> {
+  async saveRemoteNode(
+    node: Partial<RemoteNodeConfig> & { name: string; url: string },
+  ): Promise<{ ok: boolean; node?: RemoteNodeConfig; error?: string }> {
     try {
       const res = await fetch(`${this.baseUrl}/api/corehub/nodes`, {
         method: "POST",
-        headers: this.authHeaders({ "Content-Type": "application/json", Accept: "application/json" }),
+        headers: this.authHeaders({
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        }),
         body: JSON.stringify(node),
         signal: AbortSignal.timeout(5000),
       });
@@ -1319,15 +1389,27 @@ export class CoreBlowGatewayClient {
   /**
    * Probe an immediate latency and health check via POST /api/corehub/nodes/:id/probe
    */
-  async probeNode(id: string): Promise<{ ok: boolean; latencyMs?: number; healthy?: boolean; error?: string }> {
+  async probeNode(
+    id: string,
+  ): Promise<{ ok: boolean; latencyMs?: number; healthy?: boolean; error?: string }> {
     try {
       const res = await fetch(`${this.baseUrl}/api/corehub/nodes/${encodeURIComponent(id)}/probe`, {
         method: "POST",
         headers: this.authHeaders({ Accept: "application/json" }),
         signal: AbortSignal.timeout(4000),
       });
-      const data = (await res.json()) as { ok?: boolean; latencyMs?: number; healthy?: boolean; error?: string };
-      return { ok: res.ok && !!data?.ok, latencyMs: data?.latencyMs, healthy: data?.healthy, error: data?.error };
+      const data = (await res.json()) as {
+        ok?: boolean;
+        latencyMs?: number;
+        healthy?: boolean;
+        error?: string;
+      };
+      return {
+        ok: res.ok && !!data?.ok,
+        latencyMs: data?.latencyMs,
+        healthy: data?.healthy,
+        error: data?.error,
+      };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
@@ -1336,13 +1418,18 @@ export class CoreBlowGatewayClient {
   /**
    * Trigger bidirectional session synchronization with target node via POST /api/corehub/nodes/:id/sync-sessions
    */
-  async syncNodeSessions(id: string): Promise<{ ok: boolean; syncedCount?: number; error?: string }> {
+  async syncNodeSessions(
+    id: string,
+  ): Promise<{ ok: boolean; syncedCount?: number; error?: string }> {
     try {
-      const res = await fetch(`${this.baseUrl}/api/corehub/nodes/${encodeURIComponent(id)}/sync-sessions`, {
-        method: "POST",
-        headers: this.authHeaders({ Accept: "application/json" }),
-        signal: AbortSignal.timeout(10000),
-      });
+      const res = await fetch(
+        `${this.baseUrl}/api/corehub/nodes/${encodeURIComponent(id)}/sync-sessions`,
+        {
+          method: "POST",
+          headers: this.authHeaders({ Accept: "application/json" }),
+          signal: AbortSignal.timeout(10000),
+        },
+      );
       const data = (await res.json()) as { ok?: boolean; syncedCount?: number; error?: string };
       return { ok: res.ok && !!data?.ok, syncedCount: data?.syncedCount, error: data?.error };
     } catch (err) {
@@ -1353,16 +1440,30 @@ export class CoreBlowGatewayClient {
   /**
    * Transcribe recorded audio via POST /api/corehub/voice/transcribe
    */
-  async transcribeVoice(params: { audioBase64: string; mimeType?: string; language?: string }): Promise<VoiceTranscribeResponse> {
+  async transcribeVoice(params: {
+    audioBase64: string;
+    mimeType?: string;
+    language?: string;
+  }): Promise<VoiceTranscribeResponse> {
     try {
       const res = await fetch(`${this.baseUrl}/api/corehub/voice/transcribe`, {
         method: "POST",
-        headers: this.authHeaders({ "Content-Type": "application/json", Accept: "application/json" }),
+        headers: this.authHeaders({
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        }),
         body: JSON.stringify(params),
         signal: AbortSignal.timeout(20000),
       });
       const data = (await res.json()) as VoiceTranscribeResponse;
-      return { ok: res.ok && !!data?.ok, text: data?.text, engine: data?.engine, durationMs: data?.durationMs, fallbackHint: data?.fallbackHint, error: data?.error };
+      return {
+        ok: res.ok && !!data?.ok,
+        text: data?.text,
+        engine: data?.engine,
+        durationMs: data?.durationMs,
+        fallbackHint: data?.fallbackHint,
+        error: data?.error,
+      };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
@@ -1371,16 +1472,33 @@ export class CoreBlowGatewayClient {
   /**
    * Synthesize text to speech via POST /api/corehub/voice/speak
    */
-  async synthesizeVoice(params: { text: string; voice?: string; rate?: number }): Promise<VoiceSpeakResponse> {
+  async synthesizeVoice(params: {
+    text: string;
+    voice?: string;
+    rate?: number;
+  }): Promise<VoiceSpeakResponse> {
     try {
       const res = await fetch(`${this.baseUrl}/api/corehub/voice/speak`, {
         method: "POST",
-        headers: this.authHeaders({ "Content-Type": "application/json", Accept: "application/json" }),
+        headers: this.authHeaders({
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        }),
         body: JSON.stringify(params),
         signal: AbortSignal.timeout(10000),
       });
       const data = (await res.json()) as VoiceSpeakResponse;
-      return { ok: res.ok && !!data?.ok, mode: data?.mode, text: data?.text, voice: data?.voice, rate: data?.rate, audioBase64: data?.audioBase64, format: data?.format, engine: data?.engine, error: data?.error };
+      return {
+        ok: res.ok && !!data?.ok,
+        mode: data?.mode,
+        text: data?.text,
+        voice: data?.voice,
+        rate: data?.rate,
+        audioBase64: data?.audioBase64,
+        format: data?.format,
+        engine: data?.engine,
+        error: data?.error,
+      };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
@@ -1389,7 +1507,9 @@ export class CoreBlowGatewayClient {
   /**
    * List recent file snapshots / checkpoints via GET /api/corehub/checkpoints
    */
-  async listCheckpoints(sessionId?: string): Promise<{ ok: boolean; count: number; checkpoints: any[]; error?: string }> {
+  async listCheckpoints(
+    sessionId?: string,
+  ): Promise<{ ok: boolean; count: number; checkpoints: any[]; error?: string }> {
     try {
       const qs = sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : "";
       const res = await fetch(`${this.baseUrl}/api/corehub/checkpoints${qs}`, {
@@ -1397,25 +1517,46 @@ export class CoreBlowGatewayClient {
         signal: AbortSignal.timeout(5000),
       });
       const data = await res.json();
-      return { ok: res.ok && !!data?.ok, count: data?.count ?? 0, checkpoints: data?.checkpoints ?? [], error: data?.error };
+      return {
+        ok: res.ok && !!data?.ok,
+        count: data?.count ?? 0,
+        checkpoints: data?.checkpoints ?? [],
+        error: data?.error,
+      };
     } catch (err) {
-      return { ok: false, count: 0, checkpoints: [], error: err instanceof Error ? err.message : String(err) };
+      return {
+        ok: false,
+        count: 0,
+        checkpoints: [],
+        error: err instanceof Error ? err.message : String(err),
+      };
     }
   }
 
   /**
    * Rollback file checkpoint via POST /api/corehub/checkpoints/rollback
    */
-  async rollbackCheckpoint(params?: { checkpointId?: string; sessionId?: string }): Promise<{ ok: boolean; message?: string; rolledBack?: any; error?: string }> {
+  async rollbackCheckpoint(params?: {
+    checkpointId?: string;
+    sessionId?: string;
+  }): Promise<{ ok: boolean; message?: string; rolledBack?: any; error?: string }> {
     try {
       const res = await fetch(`${this.baseUrl}/api/corehub/checkpoints/rollback`, {
         method: "POST",
-        headers: this.authHeaders({ "Content-Type": "application/json", Accept: "application/json" }),
+        headers: this.authHeaders({
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        }),
         body: JSON.stringify(params ?? {}),
         signal: AbortSignal.timeout(8000),
       });
       const data = await res.json();
-      return { ok: res.ok && !!data?.ok, message: data?.message, rolledBack: data?.rolledBack, error: data?.error };
+      return {
+        ok: res.ok && !!data?.ok,
+        message: data?.message,
+        rolledBack: data?.rolledBack,
+        error: data?.error,
+      };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
@@ -1424,14 +1565,26 @@ export class CoreBlowGatewayClient {
   /**
    * Get Global Emergency Stop state via GET /api/corehub/system/estop
    */
-  async getEstopState(): Promise<{ ok: boolean; paused: boolean; reason?: string; pausedAt?: number; resumedAt?: number }> {
+  async getEstopState(): Promise<{
+    ok: boolean;
+    paused: boolean;
+    reason?: string;
+    pausedAt?: number;
+    resumedAt?: number;
+  }> {
     try {
       const res = await fetch(`${this.baseUrl}/api/corehub/system/estop`, {
         headers: this.authHeaders({ Accept: "application/json" }),
         signal: AbortSignal.timeout(3000),
       });
       const data = await res.json();
-      return { ok: res.ok, paused: Boolean(data?.paused), reason: data?.reason, pausedAt: data?.pausedAt, resumedAt: data?.resumedAt };
+      return {
+        ok: res.ok,
+        paused: Boolean(data?.paused),
+        reason: data?.reason,
+        pausedAt: data?.pausedAt,
+        resumedAt: data?.resumedAt,
+      };
     } catch {
       return { ok: false, paused: false };
     }
@@ -1440,11 +1593,17 @@ export class CoreBlowGatewayClient {
   /**
    * Set Global Emergency Stop (pause/resume) via POST /api/corehub/system/estop
    */
-  async setEstopPaused(paused: boolean, reason?: string): Promise<{ ok: boolean; paused: boolean; reason?: string }> {
+  async setEstopPaused(
+    paused: boolean,
+    reason?: string,
+  ): Promise<{ ok: boolean; paused: boolean; reason?: string }> {
     try {
       const res = await fetch(`${this.baseUrl}/api/corehub/system/estop`, {
         method: "POST",
-        headers: this.authHeaders({ "Content-Type": "application/json", Accept: "application/json" }),
+        headers: this.authHeaders({
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        }),
         body: JSON.stringify({ paused, reason }),
         signal: AbortSignal.timeout(5000),
       });
@@ -1465,20 +1624,42 @@ export class CoreBlowGatewayClient {
         signal: AbortSignal.timeout(4000),
       });
       const data = await res.json();
-      return { ok: res.ok && !!data?.ok, servers: data?.servers ?? [], catalog: data?.catalog ?? [], error: data?.error };
+      return {
+        ok: res.ok && !!data?.ok,
+        servers: data?.servers ?? [],
+        catalog: data?.catalog ?? [],
+        error: data?.error,
+      };
     } catch (err) {
-      return { ok: false, servers: [], catalog: [], error: err instanceof Error ? err.message : String(err) };
+      return {
+        ok: false,
+        servers: [],
+        catalog: [],
+        error: err instanceof Error ? err.message : String(err),
+      };
     }
   }
 
   /**
    * Install or configure an MCP server via POST /api/corehub/mcp/servers
    */
-  async installMcpServer(payload: { catalogId?: string; id?: string; name?: string; command?: string; args?: string[]; transport?: string; url?: string; env?: Record<string, string> }): Promise<{ ok: boolean; server?: any; error?: string }> {
+  async installMcpServer(payload: {
+    catalogId?: string;
+    id?: string;
+    name?: string;
+    command?: string;
+    args?: string[];
+    transport?: string;
+    url?: string;
+    env?: Record<string, string>;
+  }): Promise<{ ok: boolean; server?: any; error?: string }> {
     try {
       const res = await fetch(`${this.baseUrl}/api/corehub/mcp/servers`, {
         method: "POST",
-        headers: this.authHeaders({ "Content-Type": "application/json", Accept: "application/json" }),
+        headers: this.authHeaders({
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        }),
         body: JSON.stringify(payload),
         signal: AbortSignal.timeout(6000),
       });
@@ -1511,11 +1692,14 @@ export class CoreBlowGatewayClient {
    */
   async probeMcpServer(id: string): Promise<{ ok: boolean; probe?: any; error?: string }> {
     try {
-      const res = await fetch(`${this.baseUrl}/api/corehub/mcp/servers/${encodeURIComponent(id)}/probe`, {
-        method: "POST",
-        headers: this.authHeaders({ Accept: "application/json" }),
-        signal: AbortSignal.timeout(6000),
-      });
+      const res = await fetch(
+        `${this.baseUrl}/api/corehub/mcp/servers/${encodeURIComponent(id)}/probe`,
+        {
+          method: "POST",
+          headers: this.authHeaders({ Accept: "application/json" }),
+          signal: AbortSignal.timeout(6000),
+        },
+      );
       const data = await res.json();
       return { ok: res.ok && !!data?.ok, probe: data?.probe, error: data?.error };
     } catch (err) {
@@ -1526,27 +1710,47 @@ export class CoreBlowGatewayClient {
   /**
    * List bot pairing requests and approved users via GET /api/corehub/pairing
    */
-  async listPairingState(): Promise<{ ok: boolean; pending: any[]; approved: any[]; error?: string }> {
+  async listPairingState(): Promise<{
+    ok: boolean;
+    pending: any[];
+    approved: any[];
+    error?: string;
+  }> {
     try {
       const res = await fetch(`${this.baseUrl}/api/corehub/pairing`, {
         headers: this.authHeaders({ Accept: "application/json" }),
         signal: AbortSignal.timeout(4000),
       });
       const data = await res.json();
-      return { ok: res.ok && !!data?.ok, pending: data?.pending ?? [], approved: data?.approved ?? [], error: data?.error };
+      return {
+        ok: res.ok && !!data?.ok,
+        pending: data?.pending ?? [],
+        approved: data?.approved ?? [],
+        error: data?.error,
+      };
     } catch (err) {
-      return { ok: false, pending: [], approved: [], error: err instanceof Error ? err.message : String(err) };
+      return {
+        ok: false,
+        pending: [],
+        approved: [],
+        error: err instanceof Error ? err.message : String(err),
+      };
     }
   }
 
   /**
    * Approve a pending bot pairing code via POST /api/corehub/pairing/approve
    */
-  async approvePairing(codeOrId: string): Promise<{ ok: boolean; approved?: boolean; error?: string }> {
+  async approvePairing(
+    codeOrId: string,
+  ): Promise<{ ok: boolean; approved?: boolean; error?: string }> {
     try {
       const res = await fetch(`${this.baseUrl}/api/corehub/pairing/approve`, {
         method: "POST",
-        headers: this.authHeaders({ "Content-Type": "application/json", Accept: "application/json" }),
+        headers: this.authHeaders({
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        }),
         body: JSON.stringify({ codeOrId }),
         signal: AbortSignal.timeout(5000),
       });
@@ -1560,11 +1764,16 @@ export class CoreBlowGatewayClient {
   /**
    * Revoke approval for a paired user via POST /api/corehub/pairing/revoke
    */
-  async revokePairing(externalUserId: string): Promise<{ ok: boolean; revoked?: boolean; error?: string }> {
+  async revokePairing(
+    externalUserId: string,
+  ): Promise<{ ok: boolean; revoked?: boolean; error?: string }> {
     try {
       const res = await fetch(`${this.baseUrl}/api/corehub/pairing/revoke`, {
         method: "POST",
-        headers: this.authHeaders({ "Content-Type": "application/json", Accept: "application/json" }),
+        headers: this.authHeaders({
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        }),
         body: JSON.stringify({ externalUserId }),
         signal: AbortSignal.timeout(5000),
       });
@@ -1594,14 +1803,23 @@ export class CoreBlowGatewayClient {
   /**
    * Configure a messaging channel via POST /api/corehub/channels/:platform/configure
    */
-  async configureChannel(platform: string, payload: { token?: string; enabled?: boolean }): Promise<{ ok: boolean; channel?: any; error?: string }> {
+  async configureChannel(
+    platform: string,
+    payload: { token?: string; enabled?: boolean },
+  ): Promise<{ ok: boolean; channel?: any; error?: string }> {
     try {
-      const res = await fetch(`${this.baseUrl}/api/corehub/channels/${encodeURIComponent(platform)}/configure`, {
-        method: "POST",
-        headers: this.authHeaders({ "Content-Type": "application/json", Accept: "application/json" }),
-        body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(5000),
-      });
+      const res = await fetch(
+        `${this.baseUrl}/api/corehub/channels/${encodeURIComponent(platform)}/configure`,
+        {
+          method: "POST",
+          headers: this.authHeaders({
+            "Content-Type": "application/json",
+            Accept: "application/json",
+          }),
+          body: JSON.stringify(payload),
+          signal: AbortSignal.timeout(5000),
+        },
+      );
       const data = await res.json();
       return { ok: res.ok && !!data?.ok, channel: data?.channel, error: data?.error };
     } catch (err) {
@@ -1612,16 +1830,61 @@ export class CoreBlowGatewayClient {
   /**
    * Test a messaging channel's token and connectivity via POST /api/corehub/channels/:platform/test
    */
-  async testChannel(platform: string, token?: string): Promise<{ ok: boolean; status?: string; message?: string; error?: string }> {
+  async testChannel(
+    platform: string,
+    token?: string,
+  ): Promise<{ ok: boolean; status?: string; message?: string; error?: string }> {
     try {
-      const res = await fetch(`${this.baseUrl}/api/corehub/channels/${encodeURIComponent(platform)}/test`, {
-        method: "POST",
-        headers: this.authHeaders({ "Content-Type": "application/json", Accept: "application/json" }),
-        body: JSON.stringify({ token }),
-        signal: AbortSignal.timeout(6000),
-      });
+      const res = await fetch(
+        `${this.baseUrl}/api/corehub/channels/${encodeURIComponent(platform)}/test`,
+        {
+          method: "POST",
+          headers: this.authHeaders({
+            "Content-Type": "application/json",
+            Accept: "application/json",
+          }),
+          body: JSON.stringify({ token }),
+          signal: AbortSignal.timeout(6000),
+        },
+      );
       const data = await res.json();
-      return { ok: res.ok && !!data?.ok, status: data?.status, message: data?.message, error: data?.error };
+      return {
+        ok: res.ok && !!data?.ok,
+        status: data?.status,
+        message: data?.message,
+        error: data?.error,
+      };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  /**
+   * Read active OS sandbox availability and runtime security posture via GET /api/corehub/security/status
+   */
+  async getSecurityStatus(): Promise<{
+    ok: boolean;
+    sandbox?: {
+      available: boolean;
+      engine: "seatbelt" | "bwrap" | "none";
+      details: string;
+    };
+    defaultProfile?: string;
+    error?: string;
+  }> {
+    try {
+      const res = await fetch(`${this.baseUrl}/api/corehub/security/status`, {
+        method: "GET",
+        headers: this.authHeaders({ Accept: "application/json" }),
+        signal: AbortSignal.timeout(3000),
+      });
+      const data = await res.json().catch(() => ({}));
+      return {
+        ok: res.ok && Boolean(data?.ok),
+        sandbox: data?.sandbox,
+        defaultProfile: typeof data?.defaultProfile === "string" ? data.defaultProfile : undefined,
+        error: data?.error,
+      };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
@@ -1693,11 +1956,17 @@ export class CoreBlowGatewayClient {
   /**
    * Audit a skill statically using AST & regex security guard via POST /api/corehub/skills/audit
    */
-  async auditSkill(content: string, sourceName?: string): Promise<{ ok: boolean; audit?: any; error?: string }> {
+  async auditSkill(
+    content: string,
+    sourceName?: string,
+  ): Promise<{ ok: boolean; audit?: any; error?: string }> {
     try {
       const res = await fetch(`${this.baseUrl}/api/corehub/skills/audit`, {
         method: "POST",
-        headers: this.authHeaders({ "Content-Type": "application/json", Accept: "application/json" }),
+        headers: this.authHeaders({
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        }),
         body: JSON.stringify({ content, sourceName }),
         signal: AbortSignal.timeout(5000),
       });

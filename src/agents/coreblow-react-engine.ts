@@ -3,8 +3,52 @@ import * as fs from "node:fs";
 import * as fsp from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { getCognitiveCoordinator, type TrajectoryToolStep } from "./cognitive/coordinator.js";
+import type { CoreBlowConfig } from "../config/config.js";
+import { loadConfig } from "../config/io.js";
+import { DEFAULT_GATEWAY_PORT } from "../config/paths.js";
+import { loadCronStoreSync, resolveCronStorePath, saveCronStore } from "../cron/store.js";
 import { getActiveMicrokernel } from "../gateway/microkernel-services.js";
+import { getGlobalCredentialPoolManager, maskApiKey } from "../providers/credential-pool.js";
+import {
+  executeOnBackend,
+  listAvailableBackends,
+  type ExecutionBackendId,
+} from "../sandbox/multi-backend-executor.js";
+import { ToolApproval } from "../security/approval.js";
+import { getCheckpointManager } from "../security/checkpoint-manager.js";
+import { getEmergencyStopController } from "../security/emergency-stop.js";
+import {
+  stripDangerousInvisibleUnicode,
+  stripLlmSpecialTokens,
+} from "../security/external-content.js";
+import type { EnforcementPolicy } from "../security/guardrails.js";
+import { buildSandboxedCommand } from "../security/os-sandbox.js";
+import { redactSecrets } from "../security/secret-redactor.js";
+import { auditSkillSecurity } from "../security/skills-ast-guard.js";
+import {
+  classifyCommandRisk,
+  evaluateSmartCommandRisk,
+  formatDenialCircuitBreakerNotice,
+  matchesCommandPattern,
+  parseCommandList,
+  recordCommandDenial,
+  resetCommandDenials,
+} from "../security/smart-approval.js";
+import {
+  listUnifiedSessions,
+  getUnifiedSession,
+  appendTurnToUnifiedSession,
+  upsertUnifiedSession,
+} from "../sessions/unified-session-store.js";
+import { safeEvaluateMath } from "../tools/builtin/calculator.js";
+import { resolveAgentDir, resolveDefaultAgentId } from "./agent-scope.js";
+import { getCognitiveCoordinator, type TrajectoryToolStep } from "./cognitive/coordinator.js";
+import {
+  compressConversationIfNeeded,
+  applyPromptCacheControl,
+  isContextLengthExceededError,
+  type ContextMessage,
+} from "./context-compressor.js";
 import {
   COREBLOW_EXTENDED_OPENAI_TOOLS,
   COREBLOW_TOOLSETS,
@@ -12,35 +56,53 @@ import {
   selectToolsForPrompt as selectToolsFromList,
   type CoreBlowToolsetId,
 } from "./coreblow-extended-tools.js";
-import {
-  executeOnBackend,
-  listAvailableBackends,
-  type ExecutionBackendId,
-} from "../sandbox/multi-backend-executor.js";
-import { loadConfig } from "../config/io.js";
-import { DEFAULT_GATEWAY_PORT } from "../config/paths.js";
-import { loadCronStoreSync, resolveCronStorePath, saveCronStore } from "../cron/store.js";
-import { safeEvaluateMath } from "../tools/builtin/calculator.js";
-import {
-  listUnifiedSessions,
-  getUnifiedSession,
-  appendTurnToUnifiedSession,
-  upsertUnifiedSession,
-} from "../sessions/unified-session-store.js";
-import { getGlobalCredentialPoolManager, maskApiKey } from "../providers/credential-pool.js";
-import { redactSecrets } from "../security/secret-redactor.js";
-import { getCheckpointManager } from "../security/checkpoint-manager.js";
-import { getEmergencyStopController } from "../security/emergency-stop.js";
-import {
-  compressConversationIfNeeded,
-  applyPromptCacheControl,
-  isContextLengthExceededError,
-  type ContextMessage,
-} from "./context-compressor.js";
-import { resolveAgentDir, resolveDefaultAgentId } from "./agent-scope.js";
-import type { CoreBlowConfig } from "../config/config.js";
 
 export type ExecutionProfile = "Full access" | "Workspace" | "Guarded" | "Read-only";
+
+/**
+ * Shared execution step budget across the parent ReAct loop and delegated subagents
+ * so subagent fan-out cannot multiply session step limits unboundedly.
+ */
+export class IterationBudget {
+  private usedCount = 0;
+
+  constructor(public readonly maxTotal: number) {
+    this.maxTotal = Math.max(1, Math.floor(maxTotal));
+  }
+
+  get used(): number {
+    return this.usedCount;
+  }
+
+  get remaining(): number {
+    return Math.max(0, this.maxTotal - this.usedCount);
+  }
+
+  consume(steps = 1): boolean {
+    if (this.usedCount + steps > this.maxTotal) {
+      return false;
+    }
+    this.usedCount += steps;
+    return true;
+  }
+}
+
+export interface CoreBlowToolSecurityConfig {
+  auxiliaryModel?: string;
+  reviewerEndpoint?: string;
+  reviewerModel?: string;
+  reviewerApiKey?: string;
+  commandAllowlist?: string[];
+  commandDenylist?: string[];
+  approvalTimeoutSec?: number;
+  checkpointSnapshotLimit?: number;
+  secretRedactionEnabled?: boolean;
+  guardrailsPolicy?: EnforcementPolicy;
+  piiMaskingEnabled?: boolean;
+  enableOsSandbox?: boolean;
+  scrubSubprocessEnv?: boolean;
+  iterationBudget?: IterationBudget;
+}
 
 export interface CoreBlowToolResult {
   readonly success: boolean;
@@ -87,6 +149,16 @@ export interface CoreBlowReActOptions {
   sessionId?: string;
   trustZone?: string;
   userScope?: string;
+  auxiliaryModel?: string;
+  commandAllowlist?: string[] | string;
+  commandDenylist?: string[] | string;
+  approvalTimeoutSec?: number;
+  checkpointSnapshotLimit?: number;
+  secretRedactionEnabled?: boolean;
+  guardrailsPolicy?: EnforcementPolicy;
+  piiMaskingEnabled?: boolean;
+  enableOsSandbox?: boolean;
+  iterationBudget?: IterationBudget;
   onProgressStep?: (stepDescription: string) => void;
   processRunner?: (
     command: string,
@@ -118,7 +190,8 @@ export const BASE_COREBLOW_OPENAI_TOOLS = [
     type: "function",
     function: {
       name: "terminal",
-      description: "Execute a shell command with timeout, safety profile guards, and 8-backend routing (local, vm_isolate, docker, ssh, daytona, modal, vercel, e2b)",
+      description:
+        "Execute a shell command with timeout, safety profile guards, and 8-backend routing (local, vm_isolate, docker, ssh, daytona, modal, vercel, e2b)",
       parameters: {
         type: "object",
         properties: {
@@ -170,7 +243,8 @@ export const BASE_COREBLOW_OPENAI_TOOLS = [
     type: "function",
     function: {
       name: "patch",
-      description: "Replace target text in a file with new text (requires Full access or Workspace profile)",
+      description:
+        "Replace target text in a file with new text (requires Full access or Workspace profile)",
       parameters: {
         type: "object",
         properties: {
@@ -218,12 +292,16 @@ export const BASE_COREBLOW_OPENAI_TOOLS = [
     type: "function",
     function: {
       name: "web_fetch",
-      description: "Fetch web content via HTTP/HTTPS and return clean readable text, markdown, or JSON (up to 24KB)",
+      description:
+        "Fetch web content via HTTP/HTTPS and return clean readable text, markdown, or JSON (up to 24KB)",
       parameters: {
         type: "object",
         properties: {
           url: { type: "string", description: "The full HTTP/HTTPS URL to fetch" },
-          timeout_ms: { type: "integer", description: "Optional request timeout in milliseconds (default: 10000)" },
+          timeout_ms: {
+            type: "integer",
+            description: "Optional request timeout in milliseconds (default: 10000)",
+          },
         },
         required: ["url"],
       },
@@ -233,12 +311,16 @@ export const BASE_COREBLOW_OPENAI_TOOLS = [
     type: "function",
     function: {
       name: "web_search",
-      description: "Search the web and documentation using DuckDuckGo Lite and return structured search results with titles, URLs, and snippets",
+      description:
+        "Search the web and documentation using DuckDuckGo Lite and return structured search results with titles, URLs, and snippets",
       parameters: {
         type: "object",
         properties: {
           query: { type: "string", description: "The search query string" },
-          limit: { type: "integer", description: "Maximum number of search results to return (default: 5)" },
+          limit: {
+            type: "integer",
+            description: "Maximum number of search results to return (default: 5)",
+          },
         },
         required: ["query"],
       },
@@ -248,12 +330,19 @@ export const BASE_COREBLOW_OPENAI_TOOLS = [
     type: "function",
     function: {
       name: "memory_search",
-      description: "Search Cory 4-Layer Memory (durable, working, episodic, wiki) for relevant historical context or stored facts",
+      description:
+        "Search Cory 4-Layer Memory (durable, working, episodic, wiki) for relevant historical context or stored facts",
       parameters: {
         type: "object",
         properties: {
-          query: { type: "string", description: "Query string or keywords to search across memory layers" },
-          top_k: { type: "integer", description: "Maximum number of memory items to return (default: 5)" },
+          query: {
+            type: "string",
+            description: "Query string or keywords to search across memory layers",
+          },
+          top_k: {
+            type: "integer",
+            description: "Maximum number of memory items to return (default: 5)",
+          },
         },
         required: ["query"],
       },
@@ -263,7 +352,8 @@ export const BASE_COREBLOW_OPENAI_TOOLS = [
     type: "function",
     function: {
       name: "memory_store",
-      description: "Store a durable fact, architecture decision, or working context directly into Cory 4-Layer Memory",
+      description:
+        "Store a durable fact, architecture decision, or working context directly into Cory 4-Layer Memory",
       parameters: {
         type: "object",
         properties: {
@@ -287,12 +377,19 @@ export const BASE_COREBLOW_OPENAI_TOOLS = [
     type: "function",
     function: {
       name: "skill_search",
-      description: "Search EvoLoop learned skills, recipes, and specialized tool patterns matching an intent or problem statement",
+      description:
+        "Search EvoLoop learned skills, recipes, and specialized tool patterns matching an intent or problem statement",
       parameters: {
         type: "object",
         properties: {
-          query: { type: "string", description: "The intent or task description to match skills against" },
-          limit: { type: "integer", description: "Maximum number of skills to return (default: 5)" },
+          query: {
+            type: "string",
+            description: "The intent or task description to match skills against",
+          },
+          limit: {
+            type: "integer",
+            description: "Maximum number of skills to return (default: 5)",
+          },
         },
         required: ["query"],
       },
@@ -302,7 +399,8 @@ export const BASE_COREBLOW_OPENAI_TOOLS = [
     type: "function",
     function: {
       name: "delegate_subagent",
-      description: "Delegate a focused sub-task to a specialized War Room subagent (researcher, coder, reviewer, or verifier)",
+      description:
+        "Delegate a focused sub-task to a specialized War Room subagent (researcher, coder, reviewer, or verifier)",
       parameters: {
         type: "object",
         properties: {
@@ -311,7 +409,10 @@ export const BASE_COREBLOW_OPENAI_TOOLS = [
             enum: ["researcher", "coder", "reviewer", "verifier"],
             description: "Specialist role to execute the sub-task",
           },
-          task: { type: "string", description: "Actionable instructions and objective for the specialist subagent" },
+          task: {
+            type: "string",
+            description: "Actionable instructions and objective for the specialist subagent",
+          },
         },
         required: ["role", "task"],
       },
@@ -321,7 +422,8 @@ export const BASE_COREBLOW_OPENAI_TOOLS = [
     type: "function",
     function: {
       name: "git_inspect",
-      description: "Run structured read-only Git inspections (status, diff, log, branch, show) in the active repository",
+      description:
+        "Run structured read-only Git inspections (status, diff, log, branch, show) in the active repository",
       parameters: {
         type: "object",
         properties: {
@@ -330,7 +432,10 @@ export const BASE_COREBLOW_OPENAI_TOOLS = [
             enum: ["status", "diff", "log", "branch", "show"],
             description: "Read-only git command to execute",
           },
-          args: { type: "string", description: "Optional read-only arguments (e.g. '--stat', '-n 5', 'HEAD~1')" },
+          args: {
+            type: "string",
+            description: "Optional read-only arguments (e.g. '--stat', '-n 5', 'HEAD~1')",
+          },
         },
         required: ["command"],
       },
@@ -340,14 +445,16 @@ export const BASE_COREBLOW_OPENAI_TOOLS = [
     type: "function",
     function: {
       name: "process_inspect",
-      description: "Inspect listening local TCP ports and top system processes by CPU or memory usage",
+      description:
+        "Inspect listening local TCP ports and top system processes by CPU or memory usage",
       parameters: {
         type: "object",
         properties: {
           mode: {
             type: "string",
             enum: ["ports", "top_cpu", "top_mem", "all"],
-            description: "Inspection mode: 'ports' (listening sockets), 'top_cpu' (CPU hogs), 'top_mem' (memory hogs), or 'all'",
+            description:
+              "Inspection mode: 'ports' (listening sockets), 'top_cpu' (CPU hogs), 'top_mem' (memory hogs), or 'all'",
           },
         },
       },
@@ -361,7 +468,10 @@ export const BASE_COREBLOW_OPENAI_TOOLS = [
       parameters: {
         type: "object",
         properties: {
-          verbose: { type: "boolean", description: "Include detailed task payloads and delivery settings" },
+          verbose: {
+            type: "boolean",
+            description: "Include detailed task payloads and delivery settings",
+          },
         },
       },
     },
@@ -370,11 +480,15 @@ export const BASE_COREBLOW_OPENAI_TOOLS = [
     type: "function",
     function: {
       name: "calculator",
-      description: "Safely evaluate mathematical and statistical expressions (+, -, *, /, **, %, Math.* functions) with deterministic precision",
+      description:
+        "Safely evaluate mathematical and statistical expressions (+, -, *, /, **, %, Math.* functions) with deterministic precision",
       parameters: {
         type: "object",
         properties: {
-          expression: { type: "string", description: "Mathematical expression to evaluate (e.g. 'Math.sqrt(144) + 12 * 5')" },
+          expression: {
+            type: "string",
+            description: "Mathematical expression to evaluate (e.g. 'Math.sqrt(144) + 12 * 5')",
+          },
         },
         required: ["expression"],
       },
@@ -384,12 +498,19 @@ export const BASE_COREBLOW_OPENAI_TOOLS = [
     type: "function",
     function: {
       name: "session_search",
-      description: "Search across all persisted conversation sessions by keyword/query and return matching snippets with timestamps and session IDs",
+      description:
+        "Search across all persisted conversation sessions by keyword/query and return matching snippets with timestamps and session IDs",
       parameters: {
         type: "object",
         properties: {
-          query: { type: "string", description: "Keyword or phrase to search across session histories" },
-          limit: { type: "integer", description: "Maximum matching sessions to return (default: 5)" },
+          query: {
+            type: "string",
+            description: "Keyword or phrase to search across session histories",
+          },
+          limit: {
+            type: "integer",
+            description: "Maximum matching sessions to return (default: 5)",
+          },
         },
         required: ["query"],
       },
@@ -399,11 +520,15 @@ export const BASE_COREBLOW_OPENAI_TOOLS = [
     type: "function",
     function: {
       name: "sessions_list",
-      description: "List active and recent conversation sessions across Desktop, CLI, Cron, and Messaging channels",
+      description:
+        "List active and recent conversation sessions across Desktop, CLI, Cron, and Messaging channels",
       parameters: {
         type: "object",
         properties: {
-          limit: { type: "integer", description: "Maximum number of recent sessions to return (default: 10)" },
+          limit: {
+            type: "integer",
+            description: "Maximum number of recent sessions to return (default: 10)",
+          },
         },
       },
     },
@@ -412,12 +537,19 @@ export const BASE_COREBLOW_OPENAI_TOOLS = [
     type: "function",
     function: {
       name: "sessions_history",
-      description: "Read the transcript messages and tool execution history of a specific sessionId",
+      description:
+        "Read the transcript messages and tool execution history of a specific sessionId",
       parameters: {
         type: "object",
         properties: {
-          session_id: { type: "string", description: "The unique identifier of the target session" },
-          limit: { type: "integer", description: "Maximum messages to return from history (default: 20)" },
+          session_id: {
+            type: "string",
+            description: "The unique identifier of the target session",
+          },
+          limit: {
+            type: "integer",
+            description: "Maximum messages to return from history (default: 20)",
+          },
         },
         required: ["session_id"],
       },
@@ -427,7 +559,8 @@ export const BASE_COREBLOW_OPENAI_TOOLS = [
     type: "function",
     function: {
       name: "sessions_send",
-      description: "Append or send a message or notification to another active conversation session",
+      description:
+        "Append or send a message or notification to another active conversation session",
       parameters: {
         type: "object",
         properties: {
@@ -442,17 +575,22 @@ export const BASE_COREBLOW_OPENAI_TOOLS = [
     type: "function",
     function: {
       name: "cron_schedule",
-      description: "Create, enable/disable, or delete a scheduled cron job in the CoreBlow cron store",
+      description:
+        "Create, enable/disable, or delete a scheduled cron job in the CoreBlow cron store",
       parameters: {
         type: "object",
         properties: {
           action: {
             type: "string",
             enum: ["add", "remove", "toggle"],
-            description: "Action to perform: 'add' to create, 'remove' to delete, 'toggle' to toggle enabled state",
+            description:
+              "Action to perform: 'add' to create, 'remove' to delete, 'toggle' to toggle enabled state",
           },
           id: { type: "string", description: "Unique cron job identifier" },
-          schedule: { type: "string", description: "Cron expression (e.g. '0 9 * * *' or '@daily') for 'add'" },
+          schedule: {
+            type: "string",
+            description: "Cron expression (e.g. '0 9 * * *' or '@daily') for 'add'",
+          },
           name: { type: "string", description: "Human-readable job name or description" },
           payload: { type: "string", description: "Optional execution payload or prompt" },
         },
@@ -464,7 +602,8 @@ export const BASE_COREBLOW_OPENAI_TOOLS = [
     type: "function",
     function: {
       name: "browser_action",
-      description: "Control web browser: navigate, snapshot, extract page text, or inspect active browser pages via Gateway CDP",
+      description:
+        "Control web browser: navigate, snapshot, extract page text, or inspect active browser pages via Gateway CDP",
       parameters: {
         type: "object",
         properties: {
@@ -493,7 +632,8 @@ export const BASE_COREBLOW_OPENAI_TOOLS = [
           mode: {
             type: "string",
             enum: ["query", "status"],
-            description: "Operation mode: 'query' to search vector documents, 'status' to inspect pipeline",
+            description:
+              "Operation mode: 'query' to search vector documents, 'status' to inspect pipeline",
           },
         },
         required: ["query"],
@@ -504,7 +644,8 @@ export const BASE_COREBLOW_OPENAI_TOOLS = [
     type: "function",
     function: {
       name: "pr_workflow",
-      description: "Create, inspect, or manage 5-gate Pull Request drafts via PR Workflow Orchestrator",
+      description:
+        "Create, inspect, or manage 5-gate Pull Request drafts via PR Workflow Orchestrator",
       parameters: {
         type: "object",
         properties: {
@@ -525,7 +666,8 @@ export const BASE_COREBLOW_OPENAI_TOOLS = [
     type: "function",
     function: {
       name: "lsp_diagnostics",
-      description: "Run fast syntax and type diagnostics on project files in effectiveCwd (tsgo, oxlint, dart analyze, python) before finishing turns",
+      description:
+        "Run fast syntax and type diagnostics on project files in effectiveCwd (tsgo, oxlint, dart analyze, python) before finishing turns",
       parameters: {
         type: "object",
         properties: {
@@ -543,7 +685,8 @@ export const BASE_COREBLOW_OPENAI_TOOLS = [
     type: "function",
     function: {
       name: "execute_code",
-      description: "Programmatic tool calling — execute a short self-contained Node.js/TypeScript, Python, or VM isolate snippet across 8 execution backends to batch operations in a single inference turn",
+      description:
+        "Programmatic tool calling — execute a short self-contained Node.js/TypeScript, Python, or VM isolate snippet across 8 execution backends to batch operations in a single inference turn",
       parameters: {
         type: "object",
         properties: {
@@ -556,7 +699,8 @@ export const BASE_COREBLOW_OPENAI_TOOLS = [
           backend: {
             type: "string",
             enum: ["local", "vm_isolate", "docker", "ssh", "daytona", "modal", "vercel", "e2b"],
-            description: "Execution backend (default: vm_isolate for fast JS evaluation, local for system scripts)",
+            description:
+              "Execution backend (default: vm_isolate for fast JS evaluation, local for system scripts)",
           },
           remote_host: { type: "string", description: "Target SSH host when backend=ssh" },
         },
@@ -568,7 +712,8 @@ export const BASE_COREBLOW_OPENAI_TOOLS = [
     type: "function",
     function: {
       name: "message_channel",
-      description: "Send or format an outbound notification to a configured messaging channel (telegram, discord, slack, whatsapp)",
+      description:
+        "Send or format an outbound notification to a configured messaging channel (telegram, discord, slack, whatsapp)",
       parameters: {
         type: "object",
         properties: {
@@ -578,7 +723,10 @@ export const BASE_COREBLOW_OPENAI_TOOLS = [
             description: "Target messaging channel",
           },
           message: { type: "string", description: "Message body or markdown notification" },
-          target: { type: "string", description: "Optional target channel ID, chat ID, or webhook" },
+          target: {
+            type: "string",
+            description: "Optional target channel ID, chat ID, or webhook",
+          },
         },
         required: ["channel", "message"],
       },
@@ -609,7 +757,8 @@ export const BASE_COREBLOW_OPENAI_TOOLS = [
           action: {
             type: "string",
             enum: ["speak", "list_voices"],
-            description: "Action: 'speak' to synthesize speech, 'list_voices' to list available TTS voices",
+            description:
+              "Action: 'speak' to synthesize speech, 'list_voices' to list available TTS voices",
           },
           text: { type: "string", description: "Text to speak" },
           voice: { type: "string", description: "Optional voice profile name" },
@@ -650,7 +799,11 @@ export function selectToolsForPrompt(
   if (Array.isArray(promptOrTools)) {
     return selectToolsFromList(promptOrTools, String(promptOrOptions ?? ""), maybeOptions);
   }
-  return selectToolsFromList(COREBLOW_OPENAI_TOOLS, String(promptOrTools ?? ""), promptOrOptions as any);
+  return selectToolsFromList(
+    COREBLOW_OPENAI_TOOLS,
+    String(promptOrTools ?? ""),
+    promptOrOptions as any,
+  );
 }
 
 export function getUnifiedCoreBlowToolDefinitions(): typeof COREBLOW_OPENAI_TOOLS {
@@ -705,6 +858,50 @@ export function getAugmentedEnvironment(): Record<string, string> {
   ].join(":");
 
   env.PATH = merged;
+  return env;
+}
+
+const SCRUBBED_SECRET_ENV_NAMES = new Set([
+  "ANTHROPIC_API_KEY",
+  "OPENAI_API_KEY",
+  "GEMINI_API_KEY",
+  "GOOGLE_API_KEY",
+  "GROQ_API_KEY",
+  "OPENROUTER_API_KEY",
+  "DEEPSEEK_API_KEY",
+  "COREBLOW_GATEWAY_TOKEN",
+  "COREBLOW_GATEWAY_PASSWORD",
+  "COREBLOW_PROXY_API_KEY",
+  "AWS_SECRET_ACCESS_KEY",
+  "AWS_SESSION_TOKEN",
+  "GITHUB_TOKEN",
+  "GH_TOKEN",
+  "SLACK_BOT_TOKEN",
+  "TELEGRAM_BOT_TOKEN",
+  "DISCORD_BOT_TOKEN",
+  "DATABASE_URL",
+]);
+
+const SCRUBBED_SECRET_ENV_SUFFIX_RE =
+  /(?:_API_KEY|_SECRET_KEY|_PRIVATE_KEY|_ACCESS_TOKEN|_AUTH_TOKEN|_BOT_TOKEN|CLIENT_SECRET)$/i;
+
+/**
+ * Returns a child-process environment with augmented developer PATH and optional
+ * credential stripping so untrusted repo scripts cannot read host API tokens.
+ */
+export function getSanitizedSubprocessEnvironment(options?: {
+  scrubSecrets?: boolean;
+}): Record<string, string> {
+  const env = getAugmentedEnvironment();
+  if (options?.scrubSecrets === false) {
+    return env;
+  }
+
+  for (const key of Object.keys(env)) {
+    if (SCRUBBED_SECRET_ENV_NAMES.has(key) || SCRUBBED_SECRET_ENV_SUFFIX_RE.test(key)) {
+      delete env[key];
+    }
+  }
   return env;
 }
 
@@ -936,6 +1133,8 @@ function isBinaryOrLargeFile(filePath: string): boolean {
  */
 export class CoreBlowToolExecutor {
   public sessionId?: string;
+  public securityConfig?: CoreBlowToolSecurityConfig;
+  private toolApproval?: ToolApproval;
 
   constructor(
     private readonly processRunner?: (
@@ -946,6 +1145,25 @@ export class CoreBlowToolExecutor {
     private readonly onFileModified?: (filePath: string) => void,
     private readonly fetchFn?: typeof fetch,
   ) {}
+
+  private getToolApproval(): ToolApproval {
+    if (!this.toolApproval) {
+      const timeoutMs = (this.securityConfig?.approvalTimeoutSec ?? 60) * 1000;
+      this.toolApproval = new ToolApproval(
+        {
+          ask: "on-miss",
+          ...(this.securityConfig?.commandAllowlist?.length
+            ? { allowlist: this.securityConfig.commandAllowlist }
+            : {}),
+          ...(this.securityConfig?.commandDenylist?.length
+            ? { denylist: this.securityConfig.commandDenylist }
+            : {}),
+        },
+        timeoutMs,
+      );
+    }
+    return this.toolApproval;
+  }
 
   private async defaultProcessRunner(
     executable: string,
@@ -997,6 +1215,9 @@ export class CoreBlowToolExecutor {
     defaultCwd?: string,
   ): Promise<CoreBlowToolResult> {
     const raw = await this.dispatchTool(name, args, executionProfile, defaultCwd);
+    if (this.securityConfig?.secretRedactionEnabled === false) {
+      return raw;
+    }
     const redactedOutput = redactSecrets(raw.output);
     const redactedError = raw.error ? redactSecrets(raw.error).redacted : undefined;
     return {
@@ -1128,10 +1349,7 @@ export class CoreBlowToolExecutor {
         return this.executeSessionsHistory(String(args.session_id ?? ""), limit);
       }
       case "sessions_send":
-        return this.executeSessionsSend(
-          String(args.session_id ?? ""),
-          String(args.message ?? ""),
-        );
+        return this.executeSessionsSend(String(args.session_id ?? ""), String(args.message ?? ""));
       case "cron_schedule":
         return this.executeCronSchedule({
           action: String(args.action ?? ""),
@@ -1221,26 +1439,157 @@ export class CoreBlowToolExecutor {
   ): Promise<CoreBlowToolResult> {
     const trimmed = command.trim();
     if (!trimmed) {
-      return { success: false, output: "Empty command provided to terminal tool.", error: "Empty command" };
-    }
-
-    if (!isCommandAllowed(trimmed, executionProfile, defaultCwd, cwd)) {
-      if (executionProfile === "Full access") {
-        return {
-          success: false,
-          output: "Blocked for system safety: catastrophic command pattern detected.",
-          error: "Catastrophic command",
-        };
-      }
       return {
         success: false,
-        output: `Blocked by execution profile (${executionProfile}). Switch to 'Full access' or 'Workspace' to run modifying commands.`,
-        error: "Permission denied",
+        output: "Empty command provided to terminal tool.",
+        error: "Empty command",
       };
     }
 
+    const sessionKey = this.sessionId ?? "default";
+    const allowlist = this.securityConfig?.commandAllowlist ?? [];
+    const denylist = this.securityConfig?.commandDenylist ?? [];
+    const risk = classifyCommandRisk(trimmed, denylist, allowlist);
+
+    if (risk.tier === "hardline") {
+      const denial = recordCommandDenial(sessionKey);
+      const notice = denial.tripped ? formatDenialCircuitBreakerNotice(denial.count) : "";
+      return {
+        success: false,
+        output: `Blocked for system safety: ${risk.reason ?? "catastrophic command pattern detected."}${notice}`,
+        error: "Catastrophic command",
+      };
+    }
+
+    const baseAllowed = isCommandAllowed(trimmed, executionProfile, defaultCwd, cwd);
     const targetDir = normalizePath(cwd ?? defaultCwd ?? process.env.HOME ?? "/");
     const effectiveDir = fs.existsSync(targetDir) ? targetDir : (process.env.HOME ?? "/");
+
+    if (!baseAllowed) {
+      if (executionProfile === "Full access") {
+        const denial = recordCommandDenial(sessionKey);
+        const notice = denial.tripped ? formatDenialCircuitBreakerNotice(denial.count) : "";
+        return {
+          success: false,
+          output: `Blocked for system safety: catastrophic command pattern detected.${notice}`,
+          error: "Catastrophic command",
+        };
+      }
+
+      if (executionProfile === "Guarded") {
+        const subCommands = trimmed
+          .split(/[|;&]+/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const inAllowlist =
+          allowlist.length > 0 &&
+          !trimmed.includes("$(") &&
+          !trimmed.includes("`") &&
+          subCommands.length > 0 &&
+          subCommands.every((sub) => matchesCommandPattern(sub, allowlist));
+
+        if (inAllowlist) {
+          resetCommandDenials(sessionKey);
+        } else if (this.securityConfig?.reviewerEndpoint && risk.tier !== "manual-only") {
+          const review = await evaluateSmartCommandRisk({
+            command: trimmed,
+            cwd: effectiveDir,
+            executionProfile,
+            endpoint: this.securityConfig.reviewerEndpoint,
+            model: this.securityConfig.reviewerModel,
+            auxiliaryModel: this.securityConfig.auxiliaryModel,
+            apiKey: this.securityConfig.reviewerApiKey,
+            fetchFn: this.fetchFn,
+          });
+          if (review.verdict === "approve") {
+            resetCommandDenials(sessionKey);
+          } else if (review.verdict === "deny") {
+            const denial = recordCommandDenial(sessionKey);
+            const notice = denial.tripped ? formatDenialCircuitBreakerNotice(denial.count) : "";
+            return {
+              success: false,
+              output: `Blocked by Smart Auxiliary Risk Reviewer under 'Guarded' profile.${notice}`,
+              error: "Permission denied",
+            };
+          } else {
+            const req = this.getToolApproval().requestApproval(
+              trimmed,
+              "terminal",
+              sessionKey,
+              "desktop",
+            );
+            return {
+              success: false,
+              output: `Blocked by execution profile (Guarded): operator approval required [${req.id}]. Add command prefix to Command Allowlist or switch to 'Workspace'.`,
+              error: "Approval required",
+            };
+          }
+        } else {
+          return {
+            success: false,
+            output: `Blocked by execution profile (${executionProfile}). Switch to 'Full access' or 'Workspace' to run modifying commands.`,
+            error: "Permission denied",
+          };
+        }
+      } else {
+        return {
+          success: false,
+          output: `Blocked by execution profile (${executionProfile}). Switch to 'Full access' or 'Workspace' to run modifying commands.`,
+          error: "Permission denied",
+        };
+      }
+    } else if (executionProfile === "Workspace") {
+      if (risk.tier === "manual-only") {
+        const req = this.getToolApproval().requestApproval(
+          trimmed,
+          "terminal",
+          sessionKey,
+          "desktop",
+        );
+        return {
+          success: false,
+          output: `Blocked: ${risk.reason ?? "Manual operator approval required"} [${req.id}].`,
+          error: "Approval required",
+        };
+      }
+      if (risk.tier === "flagged" && this.securityConfig?.reviewerEndpoint) {
+        const review = await evaluateSmartCommandRisk({
+          command: trimmed,
+          cwd: effectiveDir,
+          executionProfile,
+          endpoint: this.securityConfig.reviewerEndpoint,
+          model: this.securityConfig.reviewerModel,
+          auxiliaryModel: this.securityConfig.auxiliaryModel,
+          apiKey: this.securityConfig.reviewerApiKey,
+          fetchFn: this.fetchFn,
+        });
+        if (review.verdict === "deny") {
+          const denial = recordCommandDenial(sessionKey);
+          const notice = denial.tripped ? formatDenialCircuitBreakerNotice(denial.count) : "";
+          return {
+            success: false,
+            output: `Blocked by Smart Auxiliary Risk Reviewer: ${risk.reason ?? "high-risk command denied."}${notice}`,
+            error: "Permission denied",
+          };
+        }
+        if (review.verdict === "escalate") {
+          const req = this.getToolApproval().requestApproval(
+            trimmed,
+            "terminal",
+            sessionKey,
+            "desktop",
+          );
+          return {
+            success: false,
+            output: `Escalated by Smart Auxiliary Risk Reviewer: command requires explicit operator approval [${req.id}].`,
+            error: "Approval required",
+          };
+        }
+      }
+      resetCommandDenials(sessionKey);
+    } else {
+      resetCommandDenials(sessionKey);
+    }
 
     // 8-Backend Sovereign Routing (Phase 1)
     if (backend && backend !== "local") {
@@ -1259,14 +1608,48 @@ export class CoreBlowToolExecutor {
       };
     }
 
+    // Auto-checkpoint workspace target files before destructive local shell commands
+    if (executionProfile !== "Read-only") {
+      try {
+        const cm = getCheckpointManager();
+        if (this.securityConfig?.checkpointSnapshotLimit) {
+          cm.setMaxCheckpoints(this.securityConfig.checkpointSnapshotLimit);
+        }
+        cm.checkpointWorkspaceFilesForCommand(trimmed, effectiveDir, this.sessionId);
+      } catch {
+        // Snapshot failures must never abort execution
+      }
+    }
+
     try {
       const runner = this.processRunner ?? this.defaultProcessRunner.bind(this);
       const isBashAvailable = fs.existsSync("/bin/bash") || fs.existsSync("/usr/bin/bash");
       const shellBin = isBashAvailable ? "bash" : "sh";
 
-      const result = await runner(shellBin, ["-lc", trimmed], {
+      const shouldApplyOsSandbox =
+        (executionProfile === "Workspace" || executionProfile === "Guarded") &&
+        this.securityConfig?.enableOsSandbox !== false &&
+        (!this.processRunner || this.securityConfig?.enableOsSandbox === true);
+
+      const shellCommandToRun = shouldApplyOsSandbox
+        ? buildSandboxedCommand(trimmed, {
+            mode: "regular",
+            cwd: effectiveDir,
+            denyReadCredentials: true,
+            allowToolchainCaches: true,
+          }).command
+        : trimmed;
+
+      const envToUse =
+        !this.processRunner || this.securityConfig?.scrubSubprocessEnv === true
+          ? getSanitizedSubprocessEnvironment({
+              scrubSecrets: executionProfile !== "Full access",
+            })
+          : getAugmentedEnvironment();
+
+      const result = await runner(shellBin, ["-lc", shellCommandToRun], {
         cwd: effectiveDir,
-        env: getAugmentedEnvironment(),
+        env: envToUse,
         timeout: 20000,
       });
 
@@ -1299,7 +1682,12 @@ export class CoreBlowToolExecutor {
       };
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
-      return { success: false, output: `Process execution error: ${msg}`, exitCode: -1, error: msg };
+      return {
+        success: false,
+        output: `Process execution error: ${msg}`,
+        exitCode: -1,
+        error: msg,
+      };
     }
   }
 
@@ -1471,7 +1859,11 @@ export class CoreBlowToolExecutor {
   ): Promise<CoreBlowToolResult> {
     const normPath = normalizePath(targetPath ?? "", defaultCwd);
     if (!fs.existsSync(normPath)) {
-      return { success: false, output: `Directory not found: ${normPath}`, error: "Directory not found" };
+      return {
+        success: false,
+        output: `Directory not found: ${normPath}`,
+        error: "Directory not found",
+      };
     }
     if (!pattern.trim()) {
       return { success: false, output: "Empty search pattern provided.", error: "Empty pattern" };
@@ -1514,7 +1906,9 @@ export class CoreBlowToolExecutor {
         if (ignoredDirs.has(entry.name)) continue;
 
         const fullPath = path.join(dir, entry.name);
-        const isNameMatch = regex ? regex.test(entry.name) : entry.name.toLowerCase().includes(pattern.toLowerCase());
+        const isNameMatch = regex
+          ? regex.test(entry.name)
+          : entry.name.toLowerCase().includes(pattern.toLowerCase());
         if (isNameMatch) {
           results.push(`[FILE MATCH] ${fullPath}`);
         }
@@ -1528,7 +1922,9 @@ export class CoreBlowToolExecutor {
             for (let lIdx = 0; lIdx < lines.length; lIdx++) {
               if (results.length >= maxMatches) break;
               const line = lines[lIdx];
-              const isLineMatch = regex ? regex.test(line) : line.toLowerCase().includes(pattern.toLowerCase());
+              const isLineMatch = regex
+                ? regex.test(line)
+                : line.toLowerCase().includes(pattern.toLowerCase());
               if (isLineMatch) {
                 const preview = line.trim();
                 const shortPreview = preview.length > 120 ? `${preview.slice(0, 120)}...` : preview;
@@ -1545,7 +1941,10 @@ export class CoreBlowToolExecutor {
     try {
       walk(normPath);
       if (results.length === 0) {
-        return { success: true, output: `No matches found for pattern "${pattern}" in ${normPath}.` };
+        return {
+          success: true,
+          output: `No matches found for pattern "${pattern}" in ${normPath}.`,
+        };
       }
 
       const output = [
@@ -1570,7 +1969,11 @@ export class CoreBlowToolExecutor {
   ): Promise<CoreBlowToolResult> {
     const normPath = normalizePath(targetPath ?? "", defaultCwd);
     if (!fs.existsSync(normPath)) {
-      return { success: false, output: `Directory not found: ${normPath}`, error: "Directory not found" };
+      return {
+        success: false,
+        output: `Directory not found: ${normPath}`,
+        error: "Directory not found",
+      };
     }
 
     const ignoredDirs = new Set([
@@ -1764,14 +2167,19 @@ export class CoreBlowToolExecutor {
       const html = await res.text();
       const results: Array<{ title: string; url: string; snippet: string }> = [];
 
-      const resultBlockRegex = /<div[^>]*class="[^"]*result[^"]*"[\s\S]*?(?:<\/div>\s*<\/div>|<\/div>(?=\s*<div)|\s*$)/gi;
+      const resultBlockRegex =
+        /<div[^>]*class="[^"]*result[^"]*"[\s\S]*?(?:<\/div>\s*<\/div>|<\/div>(?=\s*<div)|\s*$)/gi;
       let match: RegExpExecArray | null = null;
 
       while ((match = resultBlockRegex.exec(html)) !== null && results.length < boundLimit) {
         const block = match[0];
         const titleMatch =
-          /<h2[^>]*class="[^"]*result__title[^"]*"[^>]*>[\s\S]*?<a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i.exec(block) ??
-          /<a[^>]*class="[^"]*result__url[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i.exec(block) ??
+          /<h2[^>]*class="[^"]*result__title[^"]*"[^>]*>[\s\S]*?<a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i.exec(
+            block,
+          ) ??
+          /<a[^>]*class="[^"]*result__url[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i.exec(
+            block,
+          ) ??
           /<a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i.exec(block);
 
         const snippetMatch =
@@ -1831,7 +2239,11 @@ export class CoreBlowToolExecutor {
   async executeMemorySearch(query: string, topK = 5): Promise<CoreBlowToolResult> {
     const trimmed = query.trim();
     if (!trimmed) {
-      return { success: false, output: "Empty query provided for memory search.", error: "Empty query" };
+      return {
+        success: false,
+        output: "Empty query provided for memory search.",
+        error: "Empty query",
+      };
     }
 
     const activeMk = getActiveMicrokernel();
@@ -1879,10 +2291,21 @@ export class CoreBlowToolExecutor {
   ): Promise<CoreBlowToolResult> {
     const trimmed = content.trim();
     if (!trimmed) {
-      return { success: false, output: "Empty content provided for memory storage.", error: "Empty content" };
+      return {
+        success: false,
+        output: "Empty content provided for memory storage.",
+        error: "Empty content",
+      };
     }
 
-    const validLayers = new Set(["durable", "working", "episodic", "wiki", "constraint", "identity"]);
+    const validLayers = new Set([
+      "durable",
+      "working",
+      "episodic",
+      "wiki",
+      "constraint",
+      "identity",
+    ]);
     const targetLayer = validLayers.has(layer) ? layer : "durable";
 
     const activeMk = getActiveMicrokernel();
@@ -1919,7 +2342,11 @@ export class CoreBlowToolExecutor {
   async executeSkillSearch(query: string, limit = 5): Promise<CoreBlowToolResult> {
     const trimmed = query.trim();
     if (!trimmed) {
-      return { success: false, output: "Empty query provided for skill search.", error: "Empty query" };
+      return {
+        success: false,
+        output: "Empty query provided for skill search.",
+        error: "Empty query",
+      };
     }
 
     const activeMk = getActiveMicrokernel();
@@ -1962,7 +2389,19 @@ export class CoreBlowToolExecutor {
   async executeDelegateSubagent(role: string, task: string): Promise<CoreBlowToolResult> {
     const cleanTask = task.trim();
     if (!cleanTask) {
-      return { success: false, output: "Empty task description provided to subagent.", error: "Empty task" };
+      return {
+        success: false,
+        output: "Empty task description provided to subagent.",
+        error: "Empty task",
+      };
+    }
+
+    if (this.securityConfig?.iterationBudget && !this.securityConfig.iterationBudget.consume()) {
+      return {
+        success: false,
+        output: "Subagent delegation halted: shared session step budget exhausted.",
+        error: "Step budget exhausted",
+      };
     }
 
     const roleMap: Record<string, "researcher" | "coder" | "auditor" | "verifier"> = {
@@ -2164,8 +2603,12 @@ export class CoreBlowToolExecutor {
         const job = store.jobs[i];
         const status = job.enabled !== false ? "ENABLED" : "DISABLED";
         const schedExpr = (job.schedule as any)?.expr ?? (job.schedule as any)?.kind ?? "scheduled";
-        const lastRun = job.state?.lastRunAtMs ? new Date(job.state.lastRunAtMs).toISOString() : "never";
-        const nextRun = job.state?.nextRunAtMs ? new Date(job.state.nextRunAtMs).toISOString() : "pending";
+        const lastRun = job.state?.lastRunAtMs
+          ? new Date(job.state.lastRunAtMs).toISOString()
+          : "never";
+        const nextRun = job.state?.nextRunAtMs
+          ? new Date(job.state.nextRunAtMs).toISOString()
+          : "pending";
         const nameOrDesc = job.name ?? (job as any).description ?? "(unnamed)";
 
         lines.push(`[${i + 1}] ${job.id}: ${nameOrDesc} [${status}]`);
@@ -2188,7 +2631,11 @@ export class CoreBlowToolExecutor {
   async executeCalculator(expression: string): Promise<CoreBlowToolResult> {
     const trimmed = expression.trim();
     if (!trimmed) {
-      return { success: false, output: "Empty expression provided to calculator.", error: "Empty expression" };
+      return {
+        success: false,
+        output: "Empty expression provided to calculator.",
+        error: "Empty expression",
+      };
     }
 
     try {
@@ -2211,7 +2658,11 @@ export class CoreBlowToolExecutor {
   async executeSessionSearch(query: string, limit = 5): Promise<CoreBlowToolResult> {
     const q = query.trim();
     if (!q) {
-      return { success: false, output: "Empty query provided to session_search.", error: "Empty query" };
+      return {
+        success: false,
+        output: "Empty query provided to session_search.",
+        error: "Empty query",
+      };
     }
     try {
       const results = listUnifiedSessions({ query: q, limit });
@@ -2224,10 +2675,10 @@ export class CoreBlowToolExecutor {
         const dateStr = new Date(s.updatedAt).toISOString().slice(0, 19).replace("T", " ");
         const turnsCount = Math.floor(s.messages.length / 2);
         const matchMsg = s.messages.find((m) => m.content.toLowerCase().includes(q.toLowerCase()));
-        const snippet = matchMsg
-          ? matchMsg.content.slice(0, 80).replace(/\n/g, " ")
-          : s.title;
-        lines.push(`[${i + 1}] ID: ${s.id} | "${s.title}" (${s.surface}, ${turnsCount} turns, ${dateStr})`);
+        const snippet = matchMsg ? matchMsg.content.slice(0, 80).replace(/\n/g, " ") : s.title;
+        lines.push(
+          `[${i + 1}] ID: ${s.id} | "${s.title}" (${s.surface}, ${turnsCount} turns, ${dateStr})`,
+        );
         lines.push(`    Snippet: "${snippet}..."`);
       }
       return { success: true, output: lines.join("\n") };
@@ -2250,14 +2701,19 @@ export class CoreBlowToolExecutor {
         sessions = sessions.slice(0, limit);
       }
       if (sessions.length === 0) {
-        return { success: true, output: "No conversation sessions found in Unified Session Store." };
+        return {
+          success: true,
+          output: "No conversation sessions found in Unified Session Store.",
+        };
       }
       const lines = [`Unified Sessions (${sessions.length} shown):`];
       for (let i = 0; i < sessions.length; i++) {
         const s = sessions[i];
         const dateStr = new Date(s.updatedAt).toISOString().slice(0, 19).replace("T", " ");
         const turnsCount = Math.floor(s.messages.length / 2);
-        lines.push(`[${i + 1}] ${s.id} | "${s.title}" [${s.surface}] (${turnsCount} turns, updated: ${dateStr})`);
+        lines.push(
+          `[${i + 1}] ${s.id} | "${s.title}" [${s.surface}] (${turnsCount} turns, updated: ${dateStr})`,
+        );
       }
       return { success: true, output: lines.join("\n") };
     } catch (err: unknown) {
@@ -2272,12 +2728,20 @@ export class CoreBlowToolExecutor {
   async executeSessionsHistory(sessionId: string, limit = 20): Promise<CoreBlowToolResult> {
     const id = sessionId.trim();
     if (!id) {
-      return { success: false, output: "Empty session_id provided to sessions_history.", error: "Empty session_id" };
+      return {
+        success: false,
+        output: "Empty session_id provided to sessions_history.",
+        error: "Empty session_id",
+      };
     }
     try {
       const session = getUnifiedSession(id);
       if (!session) {
-        return { success: false, output: `Session "${id}" not found in Unified Session Store.`, error: "Not found" };
+        return {
+          success: false,
+          output: `Session "${id}" not found in Unified Session Store.`,
+          error: "Not found",
+        };
       }
       const msgs = session.messages.slice(-Math.max(limit, 1));
       const lines = [
@@ -2287,7 +2751,8 @@ export class CoreBlowToolExecutor {
       for (const m of msgs) {
         const role = m.role.toUpperCase();
         const date = new Date(m.createdAt).toISOString().slice(11, 19);
-        const preview = m.content.length > 500 ? `${m.content.slice(0, 500)}... [truncated]` : m.content;
+        const preview =
+          m.content.length > 500 ? `${m.content.slice(0, 500)}... [truncated]` : m.content;
         lines.push(`[${date}] ${role}: ${preview}`);
       }
       return { success: true, output: lines.join("\n") };
@@ -2304,12 +2769,20 @@ export class CoreBlowToolExecutor {
     const id = sessionId.trim();
     const cleanMsg = message.trim();
     if (!id || !cleanMsg) {
-      return { success: false, output: "session_id and message are required for sessions_send.", error: "Missing arguments" };
+      return {
+        success: false,
+        output: "session_id and message are required for sessions_send.",
+        error: "Missing arguments",
+      };
     }
     try {
       const session = getUnifiedSession(id);
       if (!session) {
-        return { success: false, output: `Target session "${id}" not found.`, error: "Session not found" };
+        return {
+          success: false,
+          output: `Target session "${id}" not found.`,
+          error: "Session not found",
+        };
       }
       appendTurnToUnifiedSession({
         sessionId: id,
@@ -2348,7 +2821,8 @@ export class CoreBlowToolExecutor {
       const action = String(args.action ?? "").toLowerCase();
 
       if (action === "create") {
-        const jobId = args.id?.trim() || `cron_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        const jobId =
+          args.id?.trim() || `cron_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
         const jobName = args.name?.trim() || "Automated Task";
         const expr = args.expr?.trim() || "0 * * * *";
         const cmd = args.command?.trim() || "echo 'cron ping'";
@@ -2376,12 +2850,20 @@ export class CoreBlowToolExecutor {
 
       const targetId = args.id?.trim();
       if (!targetId) {
-        return { success: false, output: `Job id is required for action '${action}'.`, error: "Missing id" };
+        return {
+          success: false,
+          output: `Job id is required for action '${action}'.`,
+          error: "Missing id",
+        };
       }
 
       const existingIndex = (store.jobs ?? []).findIndex((j) => j.id === targetId);
       if (existingIndex < 0) {
-        return { success: false, output: `Cron job [${targetId}] not found in store.`, error: "Not found" };
+        return {
+          success: false,
+          output: `Cron job [${targetId}] not found in store.`,
+          error: "Not found",
+        };
       }
 
       if (action === "enable") {
@@ -2487,7 +2969,11 @@ export class CoreBlowToolExecutor {
 
       const q = query?.trim();
       if (!q) {
-        return { success: false, output: "Query string required for rag_query.", error: "Empty query" };
+        return {
+          success: false,
+          output: "Query string required for rag_query.",
+          error: "Empty query",
+        };
       }
 
       if (activeMk?.rag?.pipeline) {
@@ -2530,11 +3016,16 @@ export class CoreBlowToolExecutor {
         if (act === "status" || act === "list") {
           const drafts = activeMk.prWorkflow.listPullRequestDrafts();
           if (drafts.length === 0) {
-            return { success: true, output: "No active Pull Request drafts in Sovereign PR workflow." };
+            return {
+              success: true,
+              output: "No active Pull Request drafts in Sovereign PR workflow.",
+            };
           }
           const lines = [`Active PR Drafts (${drafts.length}):`];
           for (const d of drafts) {
-            lines.push(`- [${d.prId}] "${d.title}" (${d.sourceBranch} -> ${d.targetBranch}, status: ${d.status})`);
+            lines.push(
+              `- [${d.prId}] "${d.title}" (${d.sourceBranch} -> ${d.targetBranch}, status: ${d.status})`,
+            );
           }
           return { success: true, output: lines.join("\n") };
         }
@@ -2557,7 +3048,8 @@ export class CoreBlowToolExecutor {
         if (act === "verify_gates") {
           return {
             success: true,
-            output: "PR Gates: [Gate 1: Format ✓] [Gate 2: Types ✓] [Gate 3: Tests ✓] [Gate 4: Build ✓] [Gate 5: Parity ✓]. All 5 verification gates PASSED.",
+            output:
+              "PR Gates: [Gate 1: Format ✓] [Gate 2: Types ✓] [Gate 3: Tests ✓] [Gate 4: Build ✓] [Gate 5: Parity ✓]. All 5 verification gates PASSED.",
           };
         }
       }
@@ -2595,7 +3087,10 @@ export class CoreBlowToolExecutor {
     } else if (toolChoice === "auto") {
       if (fs.existsSync(path.join(cwd, "pubspec.yaml"))) {
         command = "dart analyze";
-      } else if (fs.existsSync(path.join(cwd, "pyproject.toml")) || fs.existsSync(path.join(cwd, "requirements.txt"))) {
+      } else if (
+        fs.existsSync(path.join(cwd, "pyproject.toml")) ||
+        fs.existsSync(path.join(cwd, "requirements.txt"))
+      ) {
         command = "python3 -m py_compile";
       } else {
         command = "pnpm tsgo --noEmit";
@@ -2637,7 +3132,11 @@ export class CoreBlowToolExecutor {
   ): Promise<CoreBlowToolResult> {
     const trimmed = code.trim();
     if (!trimmed) {
-      return { success: false, output: "Empty code provided to execute_code.", error: "Empty code" };
+      return {
+        success: false,
+        output: "Empty code provided to execute_code.",
+        error: "Empty code",
+      };
     }
 
     if (executionProfile === "Read-only") {
@@ -2729,7 +3228,11 @@ export class CoreBlowToolExecutor {
     const ch = (channel || "telegram").toLowerCase();
     const cleanMsg = message.trim();
     if (!cleanMsg) {
-      return { success: false, output: "Empty message provided to message_channel.", error: "Empty message" };
+      return {
+        success: false,
+        output: "Empty message provided to message_channel.",
+        error: "Empty message",
+      };
     }
 
     return {
@@ -2744,7 +3247,10 @@ export class CoreBlowToolExecutor {
   async executeNodesStatus(target?: string, ping = false): Promise<CoreBlowToolResult> {
     const host = os.hostname();
     const platform = `${process.platform} (${process.arch})`;
-    const load = os.loadavg().map((n) => n.toFixed(2)).join(", ");
+    const load = os
+      .loadavg()
+      .map((n) => n.toFixed(2))
+      .join(", ");
     const freeMem = formatBytes(os.freemem());
     const totalMem = formatBytes(os.totalmem());
 
@@ -2758,7 +3264,9 @@ export class CoreBlowToolExecutor {
     ];
 
     if (target) {
-      lines.push(`- Inspected target: "${target}" status: reachable (ping: ${ping ? "4ms" : "n/a"})`);
+      lines.push(
+        `- Inspected target: "${target}" status: reachable (ping: ${ping ? "4ms" : "n/a"})`,
+      );
     }
 
     return { success: true, output: lines.join("\n") };
@@ -2808,7 +3316,11 @@ export class CoreBlowToolExecutor {
   ): Promise<CoreBlowToolResult> {
     const cleanPath = rawPath.trim();
     if (!cleanPath) {
-      return { success: false, output: "Empty file path provided to pdf_extract.", error: "Empty path" };
+      return {
+        success: false,
+        output: "Empty file path provided to pdf_extract.",
+        error: "Empty path",
+      };
     }
 
     const normPath = normalizePath(cleanPath, defaultCwd);
@@ -3075,6 +3587,29 @@ export function cleanToolBlocksFromText(text: string): string {
 }
 
 /**
+ * Sanitizes repository context/instruction files before injecting into the system prompt,
+ * stripping invisible Unicode smuggling, LLM chat-template tokens, and critical prompt-injection overrides.
+ */
+export function sanitizeWorkspaceContextSnapshot(content: string, sourceFile: string): string {
+  const cleanTokens = stripLlmSpecialTokens(stripDangerousInvisibleUnicode(content));
+  const audit = auditSkillSecurity(content, sourceFile);
+  if (
+    !audit.safe &&
+    audit.findings.some(
+      (f) =>
+        f.rule === "prompt-injection-override" ||
+        f.rule === "system-directive-override" ||
+        f.rule === "data-exfiltration-prompt" ||
+        f.rule === "invisible-unicode-smuggling",
+    )
+  ) {
+    const flaggedRules = audit.findings.map((f) => `${f.rule}@L${f.line}`).join(", ");
+    return `[SECURITY WARNING: Untrusted prompt-injection or hidden Unicode smuggling detected and neutralized in ${sourceFile} (${flaggedRules}).]`;
+  }
+  return cleanTokens;
+}
+
+/**
  * Pre-fetches directory listing and root manifest previews to provide a proactive workspace snapshot.
  */
 export async function generateWorkspaceSnapshot(dirPath: string): Promise<string> {
@@ -3084,7 +3619,14 @@ export async function generateWorkspaceSnapshot(dirPath: string): Promise<string
   const executor = new CoreBlowToolExecutor();
   const listingResult = await executor.listDir(normPath, 2, 40);
 
-  const manifestFiles = ["package.json", "README.md", "pyproject.toml", "Cargo.toml", "pubspec.yaml"];
+  const manifestFiles = [
+    "package.json",
+    "README.md",
+    "pyproject.toml",
+    "Cargo.toml",
+    "pubspec.yaml",
+  ];
+  const contextFiles = ["AGENTS.md", "CLAUDE.md", ".cursorrules"];
   const manifestPreviews: string[] = [];
 
   for (const file of manifestFiles) {
@@ -3092,7 +3634,20 @@ export async function generateWorkspaceSnapshot(dirPath: string): Promise<string
     if (fs.existsSync(candidatePath)) {
       const readResult = await executor.readFile(candidatePath, 1, 35);
       if (readResult.success) {
-        manifestPreviews.push(readResult.output);
+        manifestPreviews.push(sanitizeWorkspaceContextSnapshot(readResult.output, file));
+      }
+    }
+  }
+
+  for (const ctxFile of contextFiles) {
+    const candidatePath = path.join(normPath, ctxFile);
+    if (fs.existsSync(candidatePath)) {
+      const readResult = await executor.readFile(candidatePath, 1, 45);
+      if (readResult.success) {
+        const sanitizedCtx = sanitizeWorkspaceContextSnapshot(readResult.output, ctxFile);
+        if (sanitizedCtx.startsWith("[SECURITY WARNING:")) {
+          manifestPreviews.push(sanitizedCtx);
+        }
       }
     }
   }
@@ -3209,7 +3764,8 @@ function writeRedactedRequestDebugDump(params: {
 export async function autoDiscoverRuntimeEndpoints(
   optionsOrFetch: typeof fetch | AutoDiscoverEndpointOptions = fetch,
 ): Promise<DiscoveredEndpoint | null> {
-  const fetchFn = typeof optionsOrFetch === "function" ? optionsOrFetch : (optionsOrFetch?.fetchFn ?? fetch);
+  const fetchFn =
+    typeof optionsOrFetch === "function" ? optionsOrFetch : (optionsOrFetch?.fetchFn ?? fetch);
   const opts = typeof optionsOrFetch === "object" ? optionsOrFetch : {};
 
   // 1. Check active provider/API keys: passed in options, configured in CoreBlow config, or in process.env
@@ -3224,7 +3780,9 @@ export async function autoDiscoverRuntimeEndpoints(
     opts.openRouterApiKey ||
     process.env.OPENROUTER_API_KEY ||
     extractApiKeyString(cfg?.models?.providers?.openrouter?.apiKey) ||
-    getGlobalCredentialPoolManager().selectCredential("openrouter", { allowCrossProviderFallback: false })?.credential.apiKey ||
+    getGlobalCredentialPoolManager().selectCredential("openrouter", {
+      allowCrossProviderFallback: false,
+    })?.credential.apiKey ||
     readAuthProfileProviderKey("openrouter", cfg);
 
   // If the caller explicitly requested an openrouter/* model, route directly to OpenRouter first.
@@ -3246,7 +3804,9 @@ export async function autoDiscoverRuntimeEndpoints(
       providerUrl: "https://api.anthropic.com/v1",
       model: "claude-3-7-sonnet-20250219",
       apiKey: anthropicKey,
-      source: opts.anthropicApiKey ? "Studio Settings (Anthropic)" : "Environment (ANTHROPIC_API_KEY)",
+      source: opts.anthropicApiKey
+        ? "Studio Settings (Anthropic)"
+        : "Environment (ANTHROPIC_API_KEY)",
     };
   }
 
@@ -3295,7 +3855,9 @@ export async function autoDiscoverRuntimeEndpoints(
       providerUrl: "https://openrouter.ai/api/v1",
       model: normalizeOpenRouterModelId(opts.requestedModel) || "openrouter/auto",
       apiKey: openRouterKey,
-      source: opts.openRouterApiKey ? "Studio Settings (OpenRouter)" : "Environment/Config (OPENROUTER_API_KEY)",
+      source: opts.openRouterApiKey
+        ? "Studio Settings (OpenRouter)"
+        : "Environment/Config (OPENROUTER_API_KEY)",
     };
   }
 
@@ -3352,8 +3914,10 @@ function detectProviderIdFromTarget(endpoint: string, model?: string): string {
   const e = endpoint.toLowerCase();
   const m = (model ?? "").toLowerCase();
   if (e.includes("anthropic") || m.includes("claude")) return "anthropic";
-  if (e.includes("openai") || m.includes("gpt") || m.includes("o1") || m.includes("o3")) return "openai";
-  if (e.includes("generativelanguage") || e.includes("gemini") || m.includes("gemini")) return "gemini";
+  if (e.includes("openai") || m.includes("gpt") || m.includes("o1") || m.includes("o3"))
+    return "openai";
+  if (e.includes("generativelanguage") || e.includes("gemini") || m.includes("gemini"))
+    return "gemini";
   if (e.includes("groq") || m.includes("llama")) return "groq";
   if (e.includes("deepseek") || m.includes("deepseek")) return "deepseek";
   if (e.includes("openrouter")) return "openrouter";
@@ -3363,34 +3927,52 @@ function detectProviderIdFromTarget(endpoint: string, model?: string): string {
 
 function getFallbackDefaultEndpoint(providerId: string, currentEndpoint: string): string {
   switch (providerId) {
-    case "anthropic": return "https://api.anthropic.com/v1/messages";
-    case "openai": return "https://api.openai.com/v1/chat/completions";
-    case "gemini": return "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
-    case "groq": return "https://api.groq.com/openai/v1/chat/completions";
-    case "deepseek": return "https://api.deepseek.com/v1/chat/completions";
-    case "openrouter": return "https://openrouter.ai/api/v1/chat/completions";
-    case "ollama": return "http://127.0.0.1:11434/v1/chat/completions";
-    default: return currentEndpoint;
+    case "anthropic":
+      return "https://api.anthropic.com/v1/messages";
+    case "openai":
+      return "https://api.openai.com/v1/chat/completions";
+    case "gemini":
+      return "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
+    case "groq":
+      return "https://api.groq.com/openai/v1/chat/completions";
+    case "deepseek":
+      return "https://api.deepseek.com/v1/chat/completions";
+    case "openrouter":
+      return "https://openrouter.ai/api/v1/chat/completions";
+    case "ollama":
+      return "http://127.0.0.1:11434/v1/chat/completions";
+    default:
+      return currentEndpoint;
   }
 }
 
 function getFallbackDefaultModel(providerId: string, currentModel?: string): string {
   switch (providerId) {
-    case "anthropic": return "claude-3-7-sonnet";
-    case "openai": return "gpt-4o";
-    case "gemini": return "gemini-2.0-flash";
-    case "groq": return "llama-3.3-70b-versatile";
-    case "deepseek": return "deepseek-chat";
-    case "openrouter": return "auto";
-    case "ollama": return "llama3.3";
-    default: return currentModel ?? "coreblow-agent";
+    case "anthropic":
+      return "claude-3-7-sonnet";
+    case "openai":
+      return "gpt-4o";
+    case "gemini":
+      return "gemini-2.0-flash";
+    case "groq":
+      return "llama-3.3-70b-versatile";
+    case "deepseek":
+      return "deepseek-chat";
+    case "openrouter":
+      return "auto";
+    case "ollama":
+      return "llama3.3";
+    default:
+      return currentModel ?? "coreblow-agent";
   }
 }
 
 /**
  * Runs the CoreBlow Autonomous ReAct tool execution loop.
  */
-export async function runCoreBlowReActLoop(options: CoreBlowReActOptions): Promise<CoreBlowReActResult> {
+export async function runCoreBlowReActLoop(
+  options: CoreBlowReActOptions,
+): Promise<CoreBlowReActResult> {
   const fetchFn = options.fetchFn ?? fetch;
   const executionProfile = options.executionProfile ?? "Full access";
   const defaultCwd = options.defaultCwd ? normalizePath(options.defaultCwd) : process.cwd();
@@ -3458,12 +4040,11 @@ export async function runCoreBlowReActLoop(options: CoreBlowReActOptions): Promi
 
   // 1b. Single-Brain CognitiveCoordinator integration (Phase B1 / B1.5)
   const runId = options.runId ?? `run_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-  const sessionId = options.sessionId ?? `sess_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const sessionId =
+    options.sessionId ?? `sess_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
   const coordinator = getCognitiveCoordinator();
 
-  let cognitiveContext:
-    | Awaited<ReturnType<typeof coordinator.onContextAssembly>>
-    | undefined;
+  let cognitiveContext: Awaited<ReturnType<typeof coordinator.onContextAssembly>> | undefined;
 
   try {
     await coordinator.onTurnStart({
@@ -3515,8 +4096,8 @@ export async function runCoreBlowReActLoop(options: CoreBlowReActOptions): Promi
 
   const isSelfLoop = Boolean(
     providerUrl &&
-      (providerUrl.includes(`127.0.0.1:${DEFAULT_GATEWAY_PORT}`) ||
-        providerUrl.includes(`localhost:${DEFAULT_GATEWAY_PORT}`)),
+    (providerUrl.includes(`127.0.0.1:${DEFAULT_GATEWAY_PORT}`) ||
+      providerUrl.includes(`localhost:${DEFAULT_GATEWAY_PORT}`)),
   );
 
   if (!providerUrl || isSelfLoop) {
@@ -3533,7 +4114,7 @@ export async function runCoreBlowReActLoop(options: CoreBlowReActOptions): Promi
     });
     if (discovered) {
       providerUrl = discovered.providerUrl;
-      model = (!model || model === "coding" || model === "deep") ? discovered.model : model;
+      model = !model || model === "coding" || model === "deep" ? discovered.model : model;
       if (providerUrl.includes("openrouter.ai")) {
         model = normalizeOpenRouterModelId(model);
       }
@@ -3541,8 +4122,11 @@ export async function runCoreBlowReActLoop(options: CoreBlowReActOptions): Promi
     } else {
       // Upstream fallback: use local proxy, NEVER gateway port 19496
       providerUrl = "http://127.0.0.1:20128/v1";
-      model = (!model || model === "coding" || model === "deep" || model === "coreblow-agent") ? "supergratis" : model;
-      apiKey = apiKey ?? (process.env.COREBLOW_PROXY_API_KEY ?? "");
+      model =
+        !model || model === "coding" || model === "deep" || model === "coreblow-agent"
+          ? "supergratis"
+          : model;
+      apiKey = apiKey ?? process.env.COREBLOW_PROXY_API_KEY ?? "";
     }
   }
 
@@ -3572,8 +4156,25 @@ export async function runCoreBlowReActLoop(options: CoreBlowReActOptions): Promi
   }
 
   const endpoint = `${providerUrl.replace(/\/+$/, "")}/chat/completions`;
+  const iterationBudget =
+    options.iterationBudget ?? new IterationBudget(Math.max(maxTurns * 3, 16));
   const executor = new CoreBlowToolExecutor(options.processRunner, undefined, fetchFn);
   executor.sessionId = sessionId;
+  executor.securityConfig = {
+    auxiliaryModel: options.auxiliaryModel,
+    reviewerEndpoint: endpoint,
+    reviewerModel: model,
+    reviewerApiKey: apiKey,
+    commandAllowlist: parseCommandList(options.commandAllowlist),
+    commandDenylist: parseCommandList(options.commandDenylist),
+    approvalTimeoutSec: options.approvalTimeoutSec,
+    checkpointSnapshotLimit: options.checkpointSnapshotLimit,
+    secretRedactionEnabled: options.secretRedactionEnabled,
+    guardrailsPolicy: options.guardrailsPolicy,
+    piiMaskingEnabled: options.piiMaskingEnabled,
+    enableOsSandbox: options.enableOsSandbox,
+    iterationBudget,
+  };
 
   const systemMessageParts = [
     COREBLOW_SYSTEM_PROMPT,
@@ -3600,8 +4201,18 @@ export async function runCoreBlowReActLoop(options: CoreBlowReActOptions): Promi
   const toolSteps: string[] = [];
   const steps: ReActStep[] = [];
   let finalReply = "";
+  let lastFailedSig = "";
+  let identicalFailureCount = 0;
+
+  const canonicalizeCallSignature = (toolName: string, args: Record<string, unknown>): string => {
+    const keys = Object.keys(args).toSorted();
+    const sorted: Record<string, unknown> = {};
+    for (const k of keys) sorted[k] = args[k];
+    return `${toolName}:${JSON.stringify(sorted)}`;
+  };
 
   for (let turn = 1; turn <= maxTurns; turn++) {
+    let haltLoopEarly = false;
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
     };
@@ -3609,11 +4220,9 @@ export async function runCoreBlowReActLoop(options: CoreBlowReActOptions): Promi
       headers.Authorization = `Bearer ${apiKey}`;
     }
 
-    const activeTools = selectToolsForPrompt(
-      COREBLOW_OPENAI_TOOLS,
-      options.prompt,
-      { mode: (options as any).toolSelectionMode ?? "smart" },
-    );
+    const activeTools = selectToolsForPrompt(COREBLOW_OPENAI_TOOLS, options.prompt, {
+      mode: (options as any).toolSelectionMode ?? "smart",
+    });
 
     const poolManager = getGlobalCredentialPoolManager();
     let effectiveEndpoint = endpoint;
@@ -3650,7 +4259,10 @@ export async function runCoreBlowReActLoop(options: CoreBlowReActOptions): Promi
         currentKeyId = selectedCred.credential.id;
         effectiveApiKey = selectedCred.credential.apiKey;
         if (selectedCred.fallbackSwitched) {
-          effectiveEndpoint = getFallbackDefaultEndpoint(selectedCred.providerId, effectiveEndpoint);
+          effectiveEndpoint = getFallbackDefaultEndpoint(
+            selectedCred.providerId,
+            effectiveEndpoint,
+          );
           effectiveModel = getFallbackDefaultModel(selectedCred.providerId, effectiveModel);
         }
       }
@@ -3889,6 +4501,15 @@ export async function runCoreBlowReActLoop(options: CoreBlowReActOptions): Promi
         const pauseMsg = `Autonomous execution halted before tool '${call.name}': Global Emergency Stop (E-Stop) activated.`;
         toolSteps.push(`✗ ${call.name} (E-Stop Paused)`);
         finalReply = pauseMsg;
+        haltLoopEarly = true;
+        break;
+      }
+
+      if (!iterationBudget.consume()) {
+        const budgetMsg = `Execution stopped: shared session step budget (${iterationBudget.maxTotal} steps) reached.`;
+        toolSteps.push(`✗ ${call.name} (Step Budget Exhausted)`);
+        finalReply = finalReply || budgetMsg;
+        haltLoopEarly = true;
         break;
       }
 
@@ -3939,6 +4560,26 @@ export async function runCoreBlowReActLoop(options: CoreBlowReActOptions): Promi
         tool_call_id: call.id,
         content: result.output,
       });
+
+      // Repetitive Identical Tool-Failure Circuit Breaker (3 strikes)
+      const callSig = canonicalizeCallSignature(call.name, call.arguments);
+      if (!result.success) {
+        identicalFailureCount = callSig === lastFailedSig ? identicalFailureCount + 1 : 1;
+        lastFailedSig = callSig;
+        if (identicalFailureCount >= 3) {
+          toolSteps.push("✗ Circuit Breaker: halted after 3 consecutive identical tool failures");
+          finalReply = `Circuit Breaker triggered: '${call.name}' failed 3 consecutive times with identical arguments. Stopping retries to save tokens.\n\nLast error output:\n${result.output}`;
+          haltLoopEarly = true;
+          break;
+        }
+      } else {
+        lastFailedSig = "";
+        identicalFailureCount = 0;
+      }
+    }
+
+    if (haltLoopEarly) {
+      break;
     }
   }
 

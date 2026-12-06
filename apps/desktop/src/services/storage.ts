@@ -97,6 +97,8 @@ export interface UiPreferences {
   commandDenylist?: string;
   secretRedactionEnabled?: boolean;
   checkpointSnapshotLimit?: number;
+  guardrailsPolicy?: "coding-safe" | "standard" | "strict" | "permissive" | "monitor";
+  piiMaskingEnabled?: boolean;
 
   // External Tool API Keys
   tavilyApiKey?: string;
@@ -119,7 +121,7 @@ export interface UiPreferences {
 }
 
 export const DEFAULT_PREFERENCES: UiPreferences = {
-  permissionMode: "Guarded",
+  permissionMode: "Workspace",
   modelTier: "High Reasoning",
   activeModel: "Auto (DecisionRouter)",
   agentTeamwork: false,
@@ -170,6 +172,8 @@ export const DEFAULT_PREFERENCES: UiPreferences = {
   commandDenylist: "rm -rf /, sudo rm, mkfs",
   secretRedactionEnabled: true,
   checkpointSnapshotLimit: 20,
+  guardrailsPolicy: "coding-safe",
+  piiMaskingEnabled: false,
 
   connectionMode: "local",
   activeRemoteNodeId: "local",

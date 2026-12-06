@@ -16,13 +16,19 @@ import fs from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { resolveAgentWorkspaceDir, resolveDefaultAgentId } from "../agents/agent-scope.js";
+import {
+  runCoreBlowReActLoop,
+  autoDiscoverRuntimeEndpoints,
+  type ExecutionProfile,
+  type CoreBlowReActResult,
+} from "../agents/coreblow-react-engine.js";
 import { PrWorkflowOrchestratorService } from "../agents/pr-workflow/index.js";
 import {
   WarRoomOrchestratorService,
   type WarRoomMember,
   type WarRoomSession,
 } from "../agents/war-room/index.js";
-import { resolveAgentWorkspaceDir, resolveDefaultAgentId } from "../agents/agent-scope.js";
 import { cleanupBrowserSessionsForLifecycleEnd } from "../browser-lifecycle-cleanup.js";
 import {
   loadConfig,
@@ -41,19 +47,13 @@ import {
   restoreRedactedValues,
 } from "../config/redact-snapshot.js";
 import { buildConfigSchema } from "../config/schema.js";
+import { compileSovereignReleaseManifest } from "../infra/release/index.js";
 import {
-  applyTestPluginDefaults,
-  normalizePluginsConfig,
-  resolveEffectiveEnableState,
-} from "../plugins/config-state.js";
-import { enablePluginInConfig } from "../plugins/enable.js";
-import { clearPluginLoaderCache } from "../plugins/loader.js";
-import {
-  clearPluginManifestRegistryCache,
-  loadPluginManifestRegistry,
-  type PluginManifestRecord,
-} from "../plugins/manifest-registry.js";
-import { setPluginEnabledInConfig } from "../plugins/toggle-config.js";
+  CorySkillSynthesizerService,
+  type SkillIngestOptions,
+  type SkillLifecycleStatus,
+  type TurnTrajectoryRecord,
+} from "../learning/index.js";
 import {
   deleteMcpServer,
   getMcpCatalog,
@@ -63,15 +63,6 @@ import {
   probeMcpServer,
   upsertMcpServer,
 } from "../mcp/mcp-registry.js";
-import { auditSkillSecurity } from "../security/skills-ast-guard.js";
-import { approvePairing, listPairingState, revokePairing } from "./pairing-store.js";
-import { compileSovereignReleaseManifest } from "../infra/release/index.js";
-import {
-  CorySkillSynthesizerService,
-  type SkillIngestOptions,
-  type SkillLifecycleStatus,
-  type TurnTrajectoryRecord,
-} from "../learning/index.js";
 import {
   CoryBootstrapService,
   CoryKnowledgeScribeService,
@@ -79,28 +70,7 @@ import {
   getGlobalDialecticUserModel,
   getGlobalMemoryProposalStore,
 } from "../memory/index.js";
-import {
-  getGlobalCredentialPoolManager,
-  maskApiKey,
-} from "../providers/credential-pool.js";
 import { UniversalAgentImporterService, type ExternalAgentSource } from "../migration/index.js";
-import {
-  upsertUnifiedSession,
-  appendTurnToUnifiedSession,
-} from "../sessions/unified-session-store.js";
-import {
-  deleteMergedUnifiedSession,
-  getMergedUnifiedSession,
-  listMergedUnifiedSessions,
-  syncUnifiedSessionToCanonicalGateway,
-} from "./session-unification-bridge.js";
-import {
-  getGlobalRemoteNodeRegistry,
-  type RemoteNodeConfig,
-  type RemoteNodeKind,
-} from "./remote-nodes.js";
-import { getCheckpointManager } from "../security/checkpoint-manager.js";
-import { getEmergencyStopController } from "../security/emergency-stop.js";
 import {
   isCoreHubCapability,
   type CoreHubAppManifest,
@@ -109,39 +79,49 @@ import {
 import { CoreHubAppStoreRuntime } from "../plugins/app-store-runtime.js";
 import { renderChatNativeView, type ChatNativePluginView } from "../plugins/chat-views/index.js";
 import {
-  compileDesktopStudioSnapshot,
-  executeDesktopQuickLaunch,
-  evaluateDesktopWorktreeDiff,
-  type PairedDesktopAppContext,
-} from "./macos-codex-companion-bridge.js";
-import {
-  runCoreBlowReActLoop,
-  autoDiscoverRuntimeEndpoints,
-  type ExecutionProfile,
-  type CoreBlowReActResult,
-} from "../agents/coreblow-react-engine.js";
-import {
   buildStorefrontCatalogView,
   BUILTIN_KERNEL_CAPABILITY_ENTRIES,
   type StorefrontAppCard,
   type StorefrontCatalogEntry,
 } from "../plugins/cockpit-storefront-model.js";
+import {
+  applyTestPluginDefaults,
+  normalizePluginsConfig,
+  resolveEffectiveEnableState,
+} from "../plugins/config-state.js";
+import { enablePluginInConfig } from "../plugins/enable.js";
 import { ExtensionTierPolicy } from "../plugins/extension-tier-policy.js";
+import { clearPluginLoaderCache } from "../plugins/loader.js";
+import {
+  clearPluginManifestRegistryCache,
+  loadPluginManifestRegistry,
+  type PluginManifestRecord,
+} from "../plugins/manifest-registry.js";
 import {
   listOfficialExternalPluginCatalogEntries,
   resolveOfficialExternalPluginId,
   resolveOfficialExternalPluginLabel,
   resolveOfficialExternalPluginInstall,
 } from "../plugins/official-external-plugin-catalog.js";
+import { setPluginEnabledInConfig } from "../plugins/toggle-config.js";
+import { getGlobalCredentialPoolManager, maskApiKey } from "../providers/credential-pool.js";
 import { ProviderRegistry } from "../providers/provider-registry.js";
 import { RAGPipeline } from "../rag/rag-pipeline.js";
+import { getCheckpointManager } from "../security/checkpoint-manager.js";
+import { getEmergencyStopController } from "../security/emergency-stop.js";
+import { GuardrailsEngine, type EnforcementPolicy } from "../security/guardrails.js";
+import { checkSandboxAvailability } from "../security/os-sandbox.js";
+import { auditSkillSecurity } from "../security/skills-ast-guard.js";
+import {
+  upsertUnifiedSession,
+  appendTurnToUnifiedSession,
+} from "../sessions/unified-session-store.js";
 import { BrowserTool } from "../tools/builtin/browser.js";
 import { ToolExecutor } from "../tools/tool-executor.js";
 import { ToolRegistry } from "../tools/tool-registry.js";
 import { TtsEngine } from "../tts/engine.js";
 import type { AuthRateLimiter } from "./auth-rate-limit.js";
 import { isLocalDirectRequest, resolveGatewayAuth, type ResolvedGatewayAuth } from "./auth.js";
-import { resolveBaseHashParam } from "./server-methods/base-hash.js";
 import {
   authorizeScopedGatewayHttpRequestOrReply,
   resolveTrustedHttpOperatorScopes,
@@ -149,9 +129,28 @@ import {
   type AuthorizedGatewayHttpRequest,
 } from "./http-auth-utils.js";
 import { sendJson } from "./http-common.js";
+import {
+  compileDesktopStudioSnapshot,
+  executeDesktopQuickLaunch,
+  evaluateDesktopWorktreeDiff,
+  type PairedDesktopAppContext,
+} from "./macos-codex-companion-bridge.js";
 import { CLI_DEFAULT_OPERATOR_SCOPES } from "./method-scopes.js";
 import { checkBrowserOrigin } from "./origin-check.js";
+import { approvePairing, listPairingState, revokePairing } from "./pairing-store.js";
+import {
+  getGlobalRemoteNodeRegistry,
+  type RemoteNodeConfig,
+  type RemoteNodeKind,
+} from "./remote-nodes.js";
+import { resolveBaseHashParam } from "./server-methods/base-hash.js";
 import { ServiceRegistry, type GatewayService, type ServiceHealth } from "./service-registry.js";
+import {
+  deleteMergedUnifiedSession,
+  getMergedUnifiedSession,
+  listMergedUnifiedSessions,
+  syncUnifiedSessionToCanonicalGateway,
+} from "./session-unification-bridge.js";
 
 // ── Native Kernel Capability Services (OOP GatewayService Adapters) ──
 
@@ -459,9 +458,7 @@ export type MicrokernelServiceRegistry = MicrokernelServicesResult;
 let activeMicrokernel: MicrokernelServicesResult | null = null;
 
 /** Bind the microkernel booted by the gateway so HTTP routes and shutdown can reach it. */
-export function setActiveMicrokernel(
-  microkernel: MicrokernelServicesResult | null,
-): void {
+export function setActiveMicrokernel(microkernel: MicrokernelServicesResult | null): void {
   activeMicrokernel = microkernel;
 }
 
@@ -739,7 +736,10 @@ export async function handleCoreHubRoute(
 
   if (normalizedPath === "/quick-launch" || normalizedPath === "/api/corehub/quick-launch") {
     normalizedPath = "/api/corehub/desktop/quick-launch";
-  } else if (normalizedPath === "/diff-inspector" || normalizedPath === "/api/corehub/diff-inspector") {
+  } else if (
+    normalizedPath === "/diff-inspector" ||
+    normalizedPath === "/api/corehub/diff-inspector"
+  ) {
     normalizedPath = "/api/corehub/desktop/diff-inspector";
   } else if (normalizedPath === "/chat/react" || normalizedPath === "/api/corehub/chat/react") {
     normalizedPath = "/api/corehub/chat/react";
@@ -765,7 +765,7 @@ export async function handleCoreHubRoute(
 
   const effectiveMethod =
     method === "OPTIONS"
-      ? (getHeader(req, "access-control-request-method")?.trim().toUpperCase() || method)
+      ? getHeader(req, "access-control-request-method")?.trim().toUpperCase() || method
       : method;
   const isMutation =
     pathname === "/api/corehub/consent" ||
@@ -793,21 +793,26 @@ export async function handleCoreHubRoute(
     (pathname.startsWith("/api/cory/items/") && effectiveMethod === "DELETE") ||
     (pathname.startsWith("/api/cory/proposals/") && effectiveMethod === "POST") ||
     pathname === "/api/cory/wiki/compile" ||
-    (pathname.startsWith("/api/cory/files/") && (effectiveMethod === "PUT" || effectiveMethod === "POST")) ||
+    (pathname.startsWith("/api/cory/files/") &&
+      (effectiveMethod === "PUT" || effectiveMethod === "POST")) ||
     (pathname === "/api/cory/files" && (effectiveMethod === "PUT" || effectiveMethod === "POST")) ||
     (pathname.startsWith("/api/corehub/storefront/") && effectiveMethod === "POST") ||
     (pathname.startsWith("/api/corehub/plugins/") && effectiveMethod === "POST") ||
     (pathname.startsWith("/api/corehub/skills/") && effectiveMethod === "POST") ||
-    (pathname.startsWith("/api/corehub/providers/") && (effectiveMethod === "POST" || effectiveMethod === "DELETE")) ||
+    (pathname.startsWith("/api/corehub/providers/") &&
+      (effectiveMethod === "POST" || effectiveMethod === "DELETE")) ||
     (pathname === "/api/corehub/nodes" && effectiveMethod === "POST") ||
-    (pathname.startsWith("/api/corehub/nodes/") && (effectiveMethod === "DELETE" || effectiveMethod === "POST")) ||
+    (pathname.startsWith("/api/corehub/nodes/") &&
+      (effectiveMethod === "DELETE" || effectiveMethod === "POST")) ||
     (pathname.startsWith("/api/corehub/voice/") && effectiveMethod === "POST") ||
     (pathname === "/api/corehub/checkpoints/rollback" && effectiveMethod === "POST") ||
     (pathname === "/api/corehub/system/estop" && effectiveMethod === "POST") ||
-    (pathname.startsWith("/api/corehub/mcp/servers") && (effectiveMethod === "POST" || effectiveMethod === "DELETE")) ||
+    (pathname.startsWith("/api/corehub/mcp/servers") &&
+      (effectiveMethod === "POST" || effectiveMethod === "DELETE")) ||
     (pathname.startsWith("/api/corehub/pairing/") && effectiveMethod === "POST") ||
     (pathname.startsWith("/api/corehub/channels/") && effectiveMethod === "POST") ||
-    (pathname === "/api/corehub/config" && (effectiveMethod === "PATCH" || effectiveMethod === "POST")) ||
+    (pathname === "/api/corehub/config" &&
+      (effectiveMethod === "PATCH" || effectiveMethod === "POST")) ||
     (pathname === "/api/corehub/skills/audit" && effectiveMethod === "POST");
   const cfg = options.cfg ?? loadConfig();
 
@@ -1023,7 +1028,9 @@ export async function handleCoreHubRoute(
         });
       }
     } else {
-      const serviceList: Array<[string, { health(): { status: string; detail?: string } } | undefined]> = [
+      const serviceList: Array<
+        [string, { health(): { status: string; detail?: string } } | undefined]
+      > = [
         ["provider-runtime", services.provider],
         ["rag-runtime", services.rag],
         ["tool-runtime", services.tool],
@@ -1087,12 +1094,17 @@ export async function handleCoreHubRoute(
 
   // GET /api/corehub/plugins (canonical plugin status backed by coreblow.json & manifest registry)
   if (method === "GET" && pathname === "/api/corehub/plugins") {
-    const query = (url.searchParams.get("q") ?? url.searchParams.get("query") ?? "").trim().toLowerCase();
+    const query = (url.searchParams.get("q") ?? url.searchParams.get("query") ?? "")
+      .trim()
+      .toLowerCase();
     const kind = (url.searchParams.get("kind") ?? "").trim().toLowerCase();
     const workspaceDir = resolveAgentWorkspaceDir(cfg, resolveDefaultAgentId(cfg));
     const effectiveCfg = applyTestPluginDefaults(cfg);
     const normalizedPlugins = normalizePluginsConfig(effectiveCfg.plugins);
-    const manifestRecords = loadPluginManifestRegistry({ config: effectiveCfg, workspaceDir }).plugins;
+    const manifestRecords = loadPluginManifestRegistry({
+      config: effectiveCfg,
+      workspaceDir,
+    }).plugins;
     const collectEnv = (record?: PluginManifestRecord): string[] => {
       if (!record) return [];
       const vars = new Set<string>();
@@ -1181,12 +1193,24 @@ export async function handleCoreHubRoute(
 
     // Enrich storefront cards with live canonical plugin state from coreblow.json & JSON manifests
     // without triggering full jiti module compilation of all bundled plugins.
-    let livePluginsById = new Map<string, { enabled: boolean; origin?: string; channels: string[]; providers: string[]; requiresEnv: string[] }>();
+    let livePluginsById = new Map<
+      string,
+      {
+        enabled: boolean;
+        origin?: string;
+        channels: string[];
+        providers: string[];
+        requiresEnv: string[];
+      }
+    >();
     try {
       const workspaceDir = resolveAgentWorkspaceDir(cfg, resolveDefaultAgentId(cfg));
       const effectiveCfg = applyTestPluginDefaults(cfg);
       const normalizedPlugins = normalizePluginsConfig(effectiveCfg.plugins);
-      const manifestRecords = loadPluginManifestRegistry({ config: effectiveCfg, workspaceDir }).plugins;
+      const manifestRecords = loadPluginManifestRegistry({
+        config: effectiveCfg,
+        workspaceDir,
+      }).plugins;
       for (const rec of manifestRecords) {
         const enableState = resolveEffectiveEnableState({
           id: rec.id,
@@ -1217,7 +1241,11 @@ export async function handleCoreHubRoute(
     }
 
     const cards = rawCards.map((card) => {
-      const normalizedId = card.id.trim().toLowerCase().replace(/^corehub:/, "").replace(/^@coreblow\//, "");
+      const normalizedId = card.id
+        .trim()
+        .toLowerCase()
+        .replace(/^corehub:/, "")
+        .replace(/^@coreblow\//, "");
       const live = livePluginsById.get(normalizedId);
       if (!live) return card;
       return {
@@ -1335,7 +1363,10 @@ export async function handleCoreHubRoute(
     res.setHeader("Access-Control-Allow-Origin", "*");
     res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
     let rooms = services.warRoom.listWarRooms();
-    if (rooms.length === 0 && (pathname === "/api/corehub/warroom/rooms" || url.searchParams.get("autoCreate") === "true")) {
+    if (
+      rooms.length === 0 &&
+      (pathname === "/api/corehub/warroom/rooms" || url.searchParams.get("autoCreate") === "true")
+    ) {
       services.warRoom.createWarRoom({
         roomId: "coreblow-squad",
         title: "CoreBlow Squad",
@@ -1352,7 +1383,8 @@ export async function handleCoreHubRoute(
   }
 
   // GET /api/corehub/coreflow/:roomId/messages, /api/corehub/warroom/:roomId/messages, or /api/corehub/war-room/:roomId/messages
-  const warRoomMessagesGetMatch = /^\/api\/corehub\/(?:war-room|warroom|coreflow)\/([^/]+)\/messages$/.exec(pathname);
+  const warRoomMessagesGetMatch =
+    /^\/api\/corehub\/(?:war-room|warroom|coreflow)\/([^/]+)\/messages$/.exec(pathname);
   if (method === "GET" && warRoomMessagesGetMatch) {
     const roomId = decodeURIComponent(warRoomMessagesGetMatch[1]);
     if (!services.warRoom) {
@@ -1411,7 +1443,8 @@ export async function handleCoreHubRoute(
   }
 
   // GET /api/corehub/coreflow/:roomId/screen/stream, /api/corehub/warroom/:roomId/screen/stream, or /api/corehub/war-room/:roomId/screen/stream
-  const warRoomScreenStreamMatch = /^\/api\/corehub\/(?:war-room|warroom|coreflow)\/([^/]+)\/screen\/stream$/.exec(pathname);
+  const warRoomScreenStreamMatch =
+    /^\/api\/corehub\/(?:war-room|warroom|coreflow)\/([^/]+)\/screen\/stream$/.exec(pathname);
   if (method === "GET" && warRoomScreenStreamMatch) {
     const roomId = decodeURIComponent(warRoomScreenStreamMatch[1]);
     if (!services.warRoom) {
@@ -1527,7 +1560,10 @@ export async function handleCoreHubRoute(
   }
 
   // GET /api/cory/search (and /api/corehub/cory/search)
-  if (method === "GET" && (pathname === "/api/cory/search" || pathname === "/api/corehub/cory/search")) {
+  if (
+    method === "GET" &&
+    (pathname === "/api/cory/search" || pathname === "/api/corehub/cory/search")
+  ) {
     const auth =
       options.auth ?? resolveGatewayAuth({ authConfig: cfg.gateway?.auth, env: process.env });
 
@@ -1573,7 +1609,10 @@ export async function handleCoreHubRoute(
   }
 
   // GET /api/cory/layers (and /api/corehub/cory/layers)
-  if (method === "GET" && (pathname === "/api/cory/layers" || pathname === "/api/corehub/cory/layers")) {
+  if (
+    method === "GET" &&
+    (pathname === "/api/cory/layers" || pathname === "/api/corehub/cory/layers")
+  ) {
     const auth =
       options.auth ?? resolveGatewayAuth({ authConfig: cfg.gateway?.auth, env: process.env });
 
@@ -1613,7 +1652,10 @@ export async function handleCoreHubRoute(
   }
 
   // GET /api/cory/profile (and /api/corehub/cory/profile)
-  if (method === "GET" && (pathname === "/api/cory/profile" || pathname === "/api/corehub/cory/profile")) {
+  if (
+    method === "GET" &&
+    (pathname === "/api/cory/profile" || pathname === "/api/corehub/cory/profile")
+  ) {
     const auth =
       options.auth ?? resolveGatewayAuth({ authConfig: cfg.gateway?.auth, env: process.env });
 
@@ -1675,7 +1717,10 @@ export async function handleCoreHubRoute(
   }
 
   // POST /api/cory/remember (and /api/corehub/cory/remember)
-  if (method === "POST" && (pathname === "/api/cory/remember" || pathname === "/api/corehub/cory/remember")) {
+  if (
+    method === "POST" &&
+    (pathname === "/api/cory/remember" || pathname === "/api/corehub/cory/remember")
+  ) {
     const auth =
       options.auth ?? resolveGatewayAuth({ authConfig: cfg.gateway?.auth, env: process.env });
 
@@ -1702,7 +1747,8 @@ export async function handleCoreHubRoute(
       const content = typeof body.content === "string" ? body.content.trim() : "";
       const layer = typeof body.layer === "string" ? (body.layer as CoryMemoryLayer) : "durable";
       const tags = Array.isArray(body.tags) ? (body.tags as string[]) : undefined;
-      const workspaceId = typeof body.workspaceId === "string" ? body.workspaceId.trim() : undefined;
+      const workspaceId =
+        typeof body.workspaceId === "string" ? body.workspaceId.trim() : undefined;
 
       if (!content) {
         sendJson(res, 400, { ok: false, error: "Missing required 'content' field." });
@@ -1758,7 +1804,8 @@ export async function handleCoreHubRoute(
   }
 
   // POST /api/cory/proposals/:id/resolve (and /api/corehub/cory/proposals/:id/resolve)
-  const coryProposalResolveMatch = /^\/api\/(?:cory|corehub\/cory)\/proposals\/([^/]+)\/resolve$/.exec(pathname);
+  const coryProposalResolveMatch =
+    /^\/api\/(?:cory|corehub\/cory)\/proposals\/([^/]+)\/resolve$/.exec(pathname);
   if (method === "POST" && coryProposalResolveMatch) {
     const proposalId = decodeURIComponent(coryProposalResolveMatch[1]);
     const auth =
@@ -1784,7 +1831,8 @@ export async function handleCoreHubRoute(
 
     try {
       const body = (await parseJsonBody(req)) as Record<string, unknown>;
-      const decision = body.decision === "approve" || body.decision === "dismiss" ? body.decision : undefined;
+      const decision =
+        body.decision === "approve" || body.decision === "dismiss" ? body.decision : undefined;
       if (!decision) {
         sendJson(res, 400, {
           ok: false,
@@ -1794,7 +1842,11 @@ export async function handleCoreHubRoute(
       }
 
       const proposalStore = getGlobalMemoryProposalStore(services.cory.getStateDir());
-      const resolved = proposalStore.resolveProposal(proposalId, decision, services.cory.memoryStore);
+      const resolved = proposalStore.resolveProposal(
+        proposalId,
+        decision,
+        services.cory.memoryStore,
+      );
       if (!resolved) {
         sendJson(res, 404, { ok: false, error: `Proposal "${proposalId}" not found.` });
         return true;
@@ -1809,7 +1861,10 @@ export async function handleCoreHubRoute(
   }
 
   // POST /api/cory/wiki/compile (and /api/corehub/cory/wiki/compile)
-  if (method === "POST" && (pathname === "/api/cory/wiki/compile" || pathname === "/api/corehub/cory/wiki/compile")) {
+  if (
+    method === "POST" &&
+    (pathname === "/api/cory/wiki/compile" || pathname === "/api/corehub/cory/wiki/compile")
+  ) {
     const auth =
       options.auth ?? resolveGatewayAuth({ authConfig: cfg.gateway?.auth, env: process.env });
 
@@ -1851,17 +1906,26 @@ export async function handleCoreHubRoute(
         `Total Canonical Items: ${allItems.length}`,
         "",
         "## 1. Identity & Persona",
-        ...(identityItems.length > 0 ? identityItems.map((i) => `- ${i.content}`) : ["_No identity records._"]),
+        ...(identityItems.length > 0
+          ? identityItems.map((i) => `- ${i.content}`)
+          : ["_No identity records._"]),
         "",
         "## 2. System Constraints & Invariants",
-        ...(constraintItems.length > 0 ? constraintItems.map((i) => `- ${i.content}`) : ["_No active constraints._"]),
+        ...(constraintItems.length > 0
+          ? constraintItems.map((i) => `- ${i.content}`)
+          : ["_No active constraints._"]),
         "",
         "## 3. Durable Knowledge & Architecture",
-        ...(durableItems.length > 0 ? durableItems.map((i) => `- ${i.content}`) : ["_No durable notes._"]),
+        ...(durableItems.length > 0
+          ? durableItems.map((i) => `- ${i.content}`)
+          : ["_No durable notes._"]),
         "",
         "## 4. User Profile (Dialectic Traits)",
         ...(activeTraits.length > 0
-          ? activeTraits.map((t) => `- **[${t.dimension}]** ${t.key}: ${t.value} _(confidence: ${(t.confidence * 100).toFixed(0)}%)_`)
+          ? activeTraits.map(
+              (t) =>
+                `- **[${t.dimension}]** ${t.key}: ${t.value} _(confidence: ${(t.confidence * 100).toFixed(0)}%)_`,
+            )
           : ["_No active dialectic traits._"]),
         "",
       ];
@@ -1883,7 +1947,10 @@ export async function handleCoreHubRoute(
   }
 
   // GET /api/cory/files (and /api/corehub/cory/files)
-  if (method === "GET" && (pathname === "/api/cory/files" || pathname === "/api/corehub/cory/files")) {
+  if (
+    method === "GET" &&
+    (pathname === "/api/cory/files" || pathname === "/api/corehub/cory/files")
+  ) {
     const auth =
       options.auth ?? resolveGatewayAuth({ authConfig: cfg.gateway?.auth, env: process.env });
 
@@ -1916,7 +1983,9 @@ export async function handleCoreHubRoute(
   }
 
   // POST /api/cory/files/:fileId/reset (and /api/corehub/cory/files/:fileId/reset)
-  const coryFileResetMatch = /^\/api\/(?:cory|corehub\/cory)\/files\/([^/]+)\/reset$/.exec(pathname);
+  const coryFileResetMatch = /^\/api\/(?:cory|corehub\/cory)\/files\/([^/]+)\/reset$/.exec(
+    pathname,
+  );
   if (method === "POST" && coryFileResetMatch) {
     const fileId = decodeURIComponent(coryFileResetMatch[1] ?? "");
     const auth =
@@ -2060,7 +2129,9 @@ export async function handleCoreHubRoute(
     res.setHeader("Access-Control-Allow-Origin", "*");
     res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
     const q = url.searchParams.get("q") ?? url.searchParams.get("query") ?? undefined;
-    const limit = url.searchParams.get("limit") ? parseInt(url.searchParams.get("limit")!, 10) : undefined;
+    const limit = url.searchParams.get("limit")
+      ? parseInt(url.searchParams.get("limit")!, 10)
+      : undefined;
     const sessions = listMergedUnifiedSessions({ query: q, limit, cfg });
     sendJson(res, 200, {
       ok: true,
@@ -2153,6 +2224,20 @@ export async function handleCoreHubRoute(
     return true;
   }
 
+  // GET /api/corehub/security/status (OS Sandbox availability & default security contract)
+  if (method === "GET" && pathname === "/api/corehub/security/status") {
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
+    const sandbox = checkSandboxAvailability();
+    sendJson(res, 200, {
+      ok: true,
+      sandbox,
+      defaultProfile: "Workspace",
+      supportedPolicies: ["coding-safe", "standard", "strict", "permissive", "monitor"],
+    });
+    return true;
+  }
+
   // GET /api/corehub/mcp/servers
   if (method === "GET" && pathname === "/api/corehub/mcp/servers") {
     res.setHeader("Access-Control-Allow-Origin", "*");
@@ -2183,15 +2268,51 @@ export async function handleCoreHubRoute(
         saved = JSON.parse(fs.readFileSync(channelsFilePath, "utf8"));
       } catch {}
     }
-    const canonicalChannels = (cfg.channels ?? {}) as Record<string, Record<string, unknown> | undefined>;
-    const canonicalPlugins = (cfg.plugins?.entries ?? {}) as Record<string, { enabled?: boolean } | undefined>;
+    const canonicalChannels = (cfg.channels ?? {}) as Record<
+      string,
+      Record<string, unknown> | undefined
+    >;
+    const canonicalPlugins = (cfg.plugins?.entries ?? {}) as Record<
+      string,
+      { enabled?: boolean } | undefined
+    >;
     const known = [
-      { platform: "telegram", name: "Telegram", desc: "Interact with CoreBlow via your private Telegram bot.", tokenLabel: "Bot Token" },
-      { platform: "discord", name: "Discord", desc: "Two-way bot and slash commands inside your Discord servers.", tokenLabel: "Bot Token" },
-      { platform: "slack", name: "Slack", desc: "Workspace bot with threads and channel mentions.", tokenLabel: "App Token / Signing Secret" },
-      { platform: "whatsapp", name: "WhatsApp (Web)", desc: "Direct pairing via Web multi-device session.", tokenLabel: "Pairing Auth Key" },
-      { platform: "signal", name: "Signal", desc: "End-to-end encrypted messaging via local Signal CLI daemon.", tokenLabel: "Account Number / ID" },
-      { platform: "imessage", name: "iMessage", desc: "macOS local iMessage CLI bridge with auto-reply dispatch.", tokenLabel: "Service Target" },
+      {
+        platform: "telegram",
+        name: "Telegram",
+        desc: "Interact with CoreBlow via your private Telegram bot.",
+        tokenLabel: "Bot Token",
+      },
+      {
+        platform: "discord",
+        name: "Discord",
+        desc: "Two-way bot and slash commands inside your Discord servers.",
+        tokenLabel: "Bot Token",
+      },
+      {
+        platform: "slack",
+        name: "Slack",
+        desc: "Workspace bot with threads and channel mentions.",
+        tokenLabel: "App Token / Signing Secret",
+      },
+      {
+        platform: "whatsapp",
+        name: "WhatsApp (Web)",
+        desc: "Direct pairing via Web multi-device session.",
+        tokenLabel: "Pairing Auth Key",
+      },
+      {
+        platform: "signal",
+        name: "Signal",
+        desc: "End-to-end encrypted messaging via local Signal CLI daemon.",
+        tokenLabel: "Account Number / ID",
+      },
+      {
+        platform: "imessage",
+        name: "iMessage",
+        desc: "macOS local iMessage CLI bridge with auto-reply dispatch.",
+        tokenLabel: "Service Target",
+      },
     ];
     const channels = known.map((ch) => {
       const custom = saved[ch.platform] || {};
@@ -2217,8 +2338,19 @@ export async function handleCoreHubRoute(
             : custom.enabled !== undefined
               ? Boolean(custom.enabled)
               : false;
-      const masked = rawToken ? (rawToken.length > 8 ? `${rawToken.slice(0, 3)}...${rawToken.slice(-4)}` : "********") : "";
-      const status = rawToken && enabled ? "active" : enabled ? "standby" : rawToken ? "configured" : "unconfigured";
+      const masked = rawToken
+        ? rawToken.length > 8
+          ? `${rawToken.slice(0, 3)}...${rawToken.slice(-4)}`
+          : "********"
+        : "";
+      const status =
+        rawToken && enabled
+          ? "active"
+          : enabled
+            ? "standby"
+            : rawToken
+              ? "configured"
+              : "unconfigured";
       return {
         ...ch,
         enabled,
@@ -2285,7 +2417,7 @@ export async function handleCoreHubRoute(
           pathname.startsWith("/api/corehub/import-agent") ||
           pathname === "/api/corehub/pr-workflow/drafts" ||
           pathname === "/api/corehub/pr-workflow/approve" ||
-    pathname === "/api/corehub/pr-workflow/commit" ||
+          pathname === "/api/corehub/pr-workflow/commit" ||
           pathname.startsWith("/api/corehub/desktop/")
         ? "agents.create"
         : pathname === "/api/corehub/chat-views/render"
@@ -2355,7 +2487,13 @@ export async function handleCoreHubRoute(
       try {
         const body = await parseJsonBody(req);
         const pluginId = typeof body.pluginId === "string" ? body.pluginId.trim() : "";
-        if (!pluginId || !/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(pluginId) || pluginId.includes("..") || pluginId.includes("/") || pluginId.includes("\\")) {
+        if (
+          !pluginId ||
+          !/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(pluginId) ||
+          pluginId.includes("..") ||
+          pluginId.includes("/") ||
+          pluginId.includes("\\")
+        ) {
           sendJson(res, 400, {
             ok: false,
             error: `Invalid pluginId "${pluginId}": must be a safe alphanumeric identifier without path traversal characters.`,
@@ -2400,7 +2538,12 @@ export async function handleCoreHubRoute(
           return true;
         }
         const pluginId = manifest.id.trim();
-        if (!/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(pluginId) || pluginId.includes("..") || pluginId.includes("/") || pluginId.includes("\\")) {
+        if (
+          !/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(pluginId) ||
+          pluginId.includes("..") ||
+          pluginId.includes("/") ||
+          pluginId.includes("\\")
+        ) {
           sendJson(res, 400, {
             ok: false,
             error: `Invalid pluginId "${pluginId}": must be a safe alphanumeric identifier without path traversal characters.`,
@@ -2434,7 +2577,14 @@ export async function handleCoreHubRoute(
         const body = await parseJsonBody(req);
         const pluginId = typeof body.pluginId === "string" ? body.pluginId.trim() : "";
         const manifest = body.manifest as CoreHubAppManifest;
-        if (!pluginId || !manifest || !/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(pluginId) || pluginId.includes("..") || pluginId.includes("/") || pluginId.includes("\\")) {
+        if (
+          !pluginId ||
+          !manifest ||
+          !/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(pluginId) ||
+          pluginId.includes("..") ||
+          pluginId.includes("/") ||
+          pluginId.includes("\\")
+        ) {
           sendJson(res, 400, {
             ok: false,
             error: `Invalid pluginId "${pluginId}": must be a safe alphanumeric identifier without path traversal characters.`,
@@ -2634,11 +2784,14 @@ export async function handleCoreHubRoute(
       const pluginId = decodeURIComponent(storefrontInstallMatch[1]);
       try {
         const body = (await parseJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
-        const catalogEntries = options.catalogEntries ?? loadStorefrontCatalogEntries(options.catalogPath);
+        const catalogEntries =
+          options.catalogEntries ?? loadStorefrontCatalogEntries(options.catalogPath);
         const entry = catalogEntries.find((e) => e.id === pluginId);
 
         // Security Guard audit
-        const contentToAudit = String(body.content ?? body.instructions ?? entry?.description ?? entry?.summary ?? "");
+        const contentToAudit = String(
+          body.content ?? body.instructions ?? entry?.description ?? entry?.summary ?? "",
+        );
         if (contentToAudit) {
           const audit = auditSkillSecurity(contentToAudit, pluginId);
           if (!audit.safe && audit.riskLevel === "critical") {
@@ -2677,9 +2830,19 @@ export async function handleCoreHubRoute(
         // Sync canonical coreblow.json when pluginId matches a known bundled/installed manifest
         try {
           const currentCfg = loadConfig();
-          const workspaceDir = resolveAgentWorkspaceDir(currentCfg, resolveDefaultAgentId(currentCfg));
-          const manifestRecords = loadPluginManifestRegistry({ config: currentCfg, workspaceDir }).plugins;
-          const normalizedId = pluginId.trim().toLowerCase().replace(/^corehub:/, "").replace(/^@coreblow\//, "");
+          const workspaceDir = resolveAgentWorkspaceDir(
+            currentCfg,
+            resolveDefaultAgentId(currentCfg),
+          );
+          const manifestRecords = loadPluginManifestRegistry({
+            config: currentCfg,
+            workspaceDir,
+          }).plugins;
+          const normalizedId = pluginId
+            .trim()
+            .toLowerCase()
+            .replace(/^corehub:/, "")
+            .replace(/^@coreblow\//, "");
           const matchedManifest = manifestRecords.find(
             (r) =>
               r.id.toLowerCase() === normalizedId ||
@@ -2707,7 +2870,9 @@ export async function handleCoreHubRoute(
     }
 
     // POST /api/corehub/storefront/:id/uninstall
-    const storefrontUninstallMatch = /^\/api\/corehub\/storefront\/([^/]+)\/uninstall$/.exec(pathname);
+    const storefrontUninstallMatch = /^\/api\/corehub\/storefront\/([^/]+)\/uninstall$/.exec(
+      pathname,
+    );
     if (method === "POST" && storefrontUninstallMatch) {
       const pluginId = decodeURIComponent(storefrontUninstallMatch[1]);
       try {
@@ -2719,9 +2884,19 @@ export async function handleCoreHubRoute(
         // Sync canonical coreblow.json when pluginId matches a known bundled/installed manifest
         try {
           const currentCfg = loadConfig();
-          const workspaceDir = resolveAgentWorkspaceDir(currentCfg, resolveDefaultAgentId(currentCfg));
-          const manifestRecords = loadPluginManifestRegistry({ config: currentCfg, workspaceDir }).plugins;
-          const normalizedId = pluginId.trim().toLowerCase().replace(/^corehub:/, "").replace(/^@coreblow\//, "");
+          const workspaceDir = resolveAgentWorkspaceDir(
+            currentCfg,
+            resolveDefaultAgentId(currentCfg),
+          );
+          const manifestRecords = loadPluginManifestRegistry({
+            config: currentCfg,
+            workspaceDir,
+          }).plugins;
+          const normalizedId = pluginId
+            .trim()
+            .toLowerCase()
+            .replace(/^corehub:/, "")
+            .replace(/^@coreblow\//, "");
           const matchedManifest = manifestRecords.find(
             (r) =>
               r.id.toLowerCase() === normalizedId ||
@@ -2756,9 +2931,19 @@ export async function handleCoreHubRoute(
           return true;
         }
         const currentCfg = loadConfig();
-        const workspaceDir = resolveAgentWorkspaceDir(currentCfg, resolveDefaultAgentId(currentCfg));
-        const manifestRecords = loadPluginManifestRegistry({ config: currentCfg, workspaceDir }).plugins;
-        const normalizedId = rawPluginId.trim().toLowerCase().replace(/^corehub:/, "").replace(/^@coreblow\//, "");
+        const workspaceDir = resolveAgentWorkspaceDir(
+          currentCfg,
+          resolveDefaultAgentId(currentCfg),
+        );
+        const manifestRecords = loadPluginManifestRegistry({
+          config: currentCfg,
+          workspaceDir,
+        }).plugins;
+        const normalizedId = rawPluginId
+          .trim()
+          .toLowerCase()
+          .replace(/^corehub:/, "")
+          .replace(/^@coreblow\//, "");
         const matched = manifestRecords.find(
           (r) =>
             r.id.toLowerCase() === normalizedId ||
@@ -2812,7 +2997,12 @@ export async function handleCoreHubRoute(
         const body = (await parseJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
         const enabled = typeof body.enabled === "boolean" ? body.enabled : undefined;
         const updated = await services.skillSynthesizer.toggleSkill(skillId, enabled);
-        sendJson(res, 200, { ok: true, skillId: updated.id, status: updated.status, skill: updated });
+        sendJson(res, 200, {
+          ok: true,
+          skillId: updated.id,
+          status: updated.status,
+          skill: updated,
+        });
         return true;
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -2832,7 +3022,8 @@ export async function handleCoreHubRoute(
       const skillId = decodeURIComponent(skillPatchMatch[1]);
       try {
         const body = (await parseJsonBody(req)) as Record<string, unknown>;
-        const description = typeof body.description === "string" ? body.description.trim() : undefined;
+        const description =
+          typeof body.description === "string" ? body.description.trim() : undefined;
         const triggers = Array.isArray(body.triggers) ? (body.triggers as string[]) : undefined;
         const procedure = Array.isArray(body.procedure) ? (body.procedure as string[]) : undefined;
         const updated = await services.skillSynthesizer.patchSkill(skillId, {
@@ -2840,7 +3031,12 @@ export async function handleCoreHubRoute(
           triggers,
           procedure,
         });
-        sendJson(res, 200, { ok: true, skillId: updated.id, version: updated.version, skill: updated });
+        sendJson(res, 200, {
+          ok: true,
+          skillId: updated.id,
+          version: updated.version,
+          skill: updated,
+        });
         return true;
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -2859,7 +3055,10 @@ export async function handleCoreHubRoute(
         const label = typeof body.label === "string" ? body.label.trim() : undefined;
         const priority = typeof body.priority === "number" ? body.priority : undefined;
         if (!providerId || !apiKey) {
-          sendJson(res, 400, { ok: false, error: "Missing required 'providerId' or 'apiKey' field." });
+          sendJson(res, 400, {
+            ok: false,
+            error: "Missing required 'providerId' or 'apiKey' field.",
+          });
           return true;
         }
         const poolManager = getGlobalCredentialPoolManager();
@@ -2949,7 +3148,8 @@ export async function handleCoreHubRoute(
     }
 
     // POST /api/corehub/coreflow/:roomId/messages, /api/corehub/warroom/:roomId/messages, or /api/corehub/war-room/:roomId/messages
-    const warRoomMessagesPostMatch = /^\/api\/corehub\/(?:war-room|warroom|coreflow)\/([^/]+)\/messages$/.exec(pathname);
+    const warRoomMessagesPostMatch =
+      /^\/api\/corehub\/(?:war-room|warroom|coreflow)\/([^/]+)\/messages$/.exec(pathname);
     if (method === "POST" && warRoomMessagesPostMatch) {
       const roomId = decodeURIComponent(warRoomMessagesPostMatch[1]);
       if (!services.warRoom) {
@@ -2965,7 +3165,8 @@ export async function handleCoreHubRoute(
         }
         const senderName = typeof body.senderName === "string" ? body.senderName.trim() : undefined;
         const cwd = typeof body.cwd === "string" ? body.cwd : undefined;
-        const maxHandoffDepth = typeof body.maxHandoffDepth === "number" ? body.maxHandoffDepth : undefined;
+        const maxHandoffDepth =
+          typeof body.maxHandoffDepth === "number" ? body.maxHandoffDepth : undefined;
 
         let room = services.warRoom.getWarRoom(roomId);
         if (!room && (roomId === "coreblow-squad" || roomId === "default")) {
@@ -3002,7 +3203,8 @@ export async function handleCoreHubRoute(
     }
 
     // POST /api/corehub/coreflow/:roomId/approvals/:approvalId, /api/corehub/warroom/:roomId/approvals/:approvalId, or /api/corehub/war-room/:roomId/approvals/:approvalId
-    const warRoomApprovalPostMatch = /^\/api\/corehub\/(?:war-room|warroom|coreflow)\/([^/]+)\/approvals\/([^/]+)$/.exec(pathname);
+    const warRoomApprovalPostMatch =
+      /^\/api\/corehub\/(?:war-room|warroom|coreflow)\/([^/]+)\/approvals\/([^/]+)$/.exec(pathname);
     if (method === "POST" && warRoomApprovalPostMatch) {
       const roomId = decodeURIComponent(warRoomApprovalPostMatch[1]);
       const approvalId = decodeURIComponent(warRoomApprovalPostMatch[2]);
@@ -3012,9 +3214,13 @@ export async function handleCoreHubRoute(
       }
       try {
         const body = (await parseJsonBody(req)) as Record<string, unknown>;
-        const decision = body.decision === "approved" || body.decision === "denied" ? body.decision : undefined;
+        const decision =
+          body.decision === "approved" || body.decision === "denied" ? body.decision : undefined;
         if (!decision) {
-          sendJson(res, 400, { ok: false, error: "Missing or invalid 'decision' (expected 'approved' | 'denied')." });
+          sendJson(res, 400, {
+            ok: false,
+            error: "Missing or invalid 'decision' (expected 'approved' | 'denied').",
+          });
           return true;
         }
 
@@ -3259,7 +3465,8 @@ export async function handleCoreHubRoute(
             ? body.approverId.trim()
             : operator;
         const cwd = typeof body.cwd === "string" ? body.cwd : undefined;
-        const commitMessage = typeof body.commitMessage === "string" ? body.commitMessage : undefined;
+        const commitMessage =
+          typeof body.commitMessage === "string" ? body.commitMessage : undefined;
         const createBranch = body.createBranch === true;
         const branchName = typeof body.branchName === "string" ? body.branchName : undefined;
 
@@ -3342,7 +3549,10 @@ export async function handleCoreHubRoute(
     // POST /api/corehub/chat/react (supports real-time SSE streaming for Desktop Studio)
     if (pathname === "/api/corehub/chat/react") {
       try {
-        const acceptHeader = (Array.isArray(req.headers.accept) ? req.headers.accept.join(", ") : req.headers.accept) || "";
+        const acceptHeader =
+          (Array.isArray(req.headers.accept)
+            ? req.headers.accept.join(", ")
+            : req.headers.accept) || "";
         const isSse = acceptHeader.toLowerCase().includes("text/event-stream");
 
         const body = (await parseJsonBody(req)) as Record<string, unknown>;
@@ -3361,17 +3571,126 @@ export async function handleCoreHubRoute(
         const apiKey = typeof body.apiKey === "string" ? body.apiKey : undefined;
         const customApiKey = typeof body.customApiKey === "string" ? body.customApiKey : undefined;
         const effectiveApiKey = apiKey ?? customApiKey;
-        const anthropicApiKey = typeof body.anthropicApiKey === "string" ? body.anthropicApiKey : undefined;
+        const anthropicApiKey =
+          typeof body.anthropicApiKey === "string" ? body.anthropicApiKey : undefined;
         const openAiApiKey = typeof body.openAiApiKey === "string" ? body.openAiApiKey : undefined;
         const geminiApiKey = typeof body.geminiApiKey === "string" ? body.geminiApiKey : undefined;
         const groqApiKey = typeof body.groqApiKey === "string" ? body.groqApiKey : undefined;
-        const localOllamaUrl = typeof body.localOllamaUrl === "string" ? body.localOllamaUrl : undefined;
+        const localOllamaUrl =
+          typeof body.localOllamaUrl === "string" ? body.localOllamaUrl : undefined;
         const maxTurns = typeof body.maxTurns === "number" ? body.maxTurns : undefined;
         const messages = Array.isArray(body.messages) ? (body.messages as any[]) : undefined;
         const trustZone = typeof body.trustZone === "string" ? body.trustZone : undefined;
         const userScope = typeof body.userScope === "string" ? body.userScope : undefined;
         const runId = typeof body.runId === "string" ? body.runId : undefined;
         const sessionId = typeof body.sessionId === "string" ? body.sessionId : undefined;
+        const securityObj =
+          body.security && typeof body.security === "object"
+            ? (body.security as Record<string, unknown>)
+            : undefined;
+        const auxiliaryModel =
+          typeof body.auxiliaryModel === "string" ? body.auxiliaryModel : undefined;
+        const commandAllowlist = (
+          typeof body.commandAllowlist === "string" || Array.isArray(body.commandAllowlist)
+            ? body.commandAllowlist
+            : typeof securityObj?.commandAllowlist === "string" ||
+                Array.isArray(securityObj?.commandAllowlist)
+              ? securityObj.commandAllowlist
+              : undefined
+        ) as string | string[] | undefined;
+        const commandDenylist = (
+          typeof body.commandDenylist === "string" || Array.isArray(body.commandDenylist)
+            ? body.commandDenylist
+            : typeof securityObj?.commandDenylist === "string" ||
+                Array.isArray(securityObj?.commandDenylist)
+              ? securityObj.commandDenylist
+              : undefined
+        ) as string | string[] | undefined;
+        const approvalTimeoutSec =
+          typeof body.approvalTimeoutSec === "number"
+            ? body.approvalTimeoutSec
+            : typeof securityObj?.approvalTimeoutSec === "number"
+              ? securityObj.approvalTimeoutSec
+              : undefined;
+        const checkpointSnapshotLimit =
+          typeof body.checkpointSnapshotLimit === "number"
+            ? body.checkpointSnapshotLimit
+            : typeof securityObj?.checkpointSnapshotLimit === "number"
+              ? securityObj.checkpointSnapshotLimit
+              : undefined;
+        const secretRedactionEnabled =
+          typeof body.secretRedactionEnabled === "boolean"
+            ? body.secretRedactionEnabled
+            : typeof securityObj?.secretRedactionEnabled === "boolean"
+              ? securityObj.secretRedactionEnabled
+              : undefined;
+        const requestedPolicyRaw =
+          typeof body.guardrailsPolicy === "string"
+            ? body.guardrailsPolicy
+            : typeof securityObj?.guardrailsPolicy === "string"
+              ? securityObj.guardrailsPolicy
+              : undefined;
+        const validPolicies = new Set<EnforcementPolicy>([
+          "coding-safe",
+          "standard",
+          "strict",
+          "permissive",
+          "monitor",
+        ]);
+        const defaultPolicyForZone: EnforcementPolicy =
+          trustZone === "zone0" || trustZone === "public" ? "standard" : "coding-safe";
+        const effectivePolicy: EnforcementPolicy =
+          requestedPolicyRaw && validPolicies.has(requestedPolicyRaw as EnforcementPolicy)
+            ? (requestedPolicyRaw as EnforcementPolicy)
+            : defaultPolicyForZone;
+        const piiMaskingEnabled =
+          typeof body.piiMaskingEnabled === "boolean"
+            ? body.piiMaskingEnabled
+            : typeof securityObj?.piiMaskingEnabled === "boolean"
+              ? securityObj.piiMaskingEnabled
+              : effectivePolicy === "standard" || effectivePolicy === "strict";
+
+        const guardrails = new GuardrailsEngine({
+          policy: effectivePolicy,
+          pii: {
+            enabled: true,
+            mask: piiMaskingEnabled,
+            skipPrivateIps: effectivePolicy === "coding-safe",
+            validateCreditCardLuhn: effectivePolicy === "coding-safe",
+          },
+        });
+        const inputScan = guardrails.scan(prompt);
+        if (inputScan.blocked) {
+          const blockedReply = `Request blocked by CoreBlow Safety Guardrails (${effectivePolicy}): ${inputScan.enforcements.join("; ")}`;
+          if (isSse && body.stream !== false) {
+            res.writeHead(200, {
+              "Content-Type": "text/event-stream; charset=utf-8",
+              "Cache-Control": "no-cache, no-transform",
+              Connection: "keep-alive",
+            });
+            res.write(
+              `data: ${JSON.stringify({
+                choices: [{ delta: { content: blockedReply }, finish_reason: "stop" }],
+                reply: blockedReply,
+                ok: false,
+                error: "GUARDRAILS_BLOCKED",
+              })}\n\n`,
+            );
+            res.write("data: [DONE]\n\n");
+            res.end();
+            return true;
+          }
+          sendJson(res, 200, {
+            ok: false,
+            reply: blockedReply,
+            toolSteps: [],
+            steps: [],
+            executionProfile,
+            error: "GUARDRAILS_BLOCKED",
+          });
+          return true;
+        }
+        const effectivePrompt = inputScan.filteredText ?? prompt;
 
         if (isSse && body.stream !== false) {
           res.writeHead(200, {
@@ -3380,8 +3699,8 @@ export async function handleCoreHubRoute(
             Connection: "keep-alive",
           });
 
-          const result = await runCoreBlowReActLoop({
-            prompt,
+          const rawResult = await runCoreBlowReActLoop({
+            prompt: effectivePrompt,
             messages,
             executionProfile,
             defaultCwd,
@@ -3398,12 +3717,26 @@ export async function handleCoreHubRoute(
             sessionId,
             trustZone,
             userScope,
+            auxiliaryModel,
+            commandAllowlist,
+            commandDenylist,
+            approvalTimeoutSec,
+            checkpointSnapshotLimit,
+            secretRedactionEnabled,
+            guardrailsPolicy: effectivePolicy,
+            piiMaskingEnabled,
             onProgressStep: (step) => {
               res.write(`data: ${JSON.stringify({ step })}\n\n`);
             },
           });
 
-          for (const step of result.toolSteps) {
+          const outputScan =
+            effectivePolicy !== "coding-safe" || piiMaskingEnabled
+              ? guardrails.scan(rawResult.reply)
+              : undefined;
+          const safeReply = outputScan?.filteredText ?? rawResult.reply;
+
+          for (const step of rawResult.toolSteps) {
             res.write(`data: ${JSON.stringify({ toolStep: step, step })}\n\n`);
           }
 
@@ -3411,22 +3744,22 @@ export async function handleCoreHubRoute(
             `data: ${JSON.stringify({
               choices: [
                 {
-                  delta: { content: result.reply },
-                  finish_reason: result.ok ? "stop" : "error",
+                  delta: { content: safeReply },
+                  finish_reason: rawResult.ok ? "stop" : "error",
                 },
               ],
-              toolSteps: result.toolSteps,
-              reply: result.reply,
-              ok: result.ok,
+              toolSteps: rawResult.toolSteps,
+              reply: safeReply,
+              ok: rawResult.ok,
             })}\n\n`,
           );
 
           try {
             const savedTurn = appendTurnToUnifiedSession({
               sessionId,
-              prompt,
-              reply: result.reply,
-              toolSteps: result.toolSteps,
+              prompt: effectivePrompt,
+              reply: safeReply,
+              toolSteps: rawResult.toolSteps,
               cwd: defaultCwd,
               executionProfile,
               model,
@@ -3440,8 +3773,8 @@ export async function handleCoreHubRoute(
           return true;
         }
 
-        const result = await runCoreBlowReActLoop({
-          prompt,
+        const rawResult = await runCoreBlowReActLoop({
+          prompt: effectivePrompt,
           messages,
           executionProfile,
           defaultCwd,
@@ -3458,12 +3791,28 @@ export async function handleCoreHubRoute(
           sessionId,
           trustZone,
           userScope,
+          auxiliaryModel,
+          commandAllowlist,
+          commandDenylist,
+          approvalTimeoutSec,
+          checkpointSnapshotLimit,
+          secretRedactionEnabled,
+          guardrailsPolicy: effectivePolicy,
+          piiMaskingEnabled,
         });
+
+        const outputScan =
+          effectivePolicy !== "coding-safe" || piiMaskingEnabled
+            ? guardrails.scan(rawResult.reply)
+            : undefined;
+        const result = outputScan?.filteredText
+          ? { ...rawResult, reply: outputScan.filteredText }
+          : rawResult;
 
         try {
           const savedTurn = appendTurnToUnifiedSession({
             sessionId,
-            prompt,
+            prompt: effectivePrompt,
             reply: result.reply,
             toolSteps: result.toolSteps,
             cwd: defaultCwd,
@@ -3503,7 +3852,8 @@ export async function handleCoreHubRoute(
           title: typeof body.title === "string" ? body.title : undefined,
           messages: Array.isArray(body.messages) ? body.messages : undefined,
           cwd: typeof body.cwd === "string" ? body.cwd : undefined,
-          executionProfile: typeof body.executionProfile === "string" ? body.executionProfile : undefined,
+          executionProfile:
+            typeof body.executionProfile === "string" ? body.executionProfile : undefined,
           model: typeof body.model === "string" ? body.model : undefined,
           surface: typeof body.surface === "string" ? (body.surface as any) : "desktop",
         });
@@ -3562,7 +3912,11 @@ export async function handleCoreHubRoute(
     }
 
     // POST /api/corehub/nodes/:id/probe (Immediate live latency/health check)
-    if (method === "POST" && pathname.startsWith("/api/corehub/nodes/") && pathname.endsWith("/probe")) {
+    if (
+      method === "POST" &&
+      pathname.startsWith("/api/corehub/nodes/") &&
+      pathname.endsWith("/probe")
+    ) {
       const id = pathname.slice("/api/corehub/nodes/".length, -"/probe".length).trim();
       const reg = getGlobalRemoteNodeRegistry();
       const result = await reg.probeNodeHealth(id);
@@ -3620,8 +3974,12 @@ export async function handleCoreHubRoute(
             const audioBuffer = Buffer.from(audioBase64, "base64");
             const boundary = `----WebKitFormBoundary${Date.now()}`;
             const formParts: Buffer[] = [
-              Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="model"\r\n\r\nwhisper-large-v3\r\n`),
-              Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="audio.webm"\r\nContent-Type: ${mimeType}\r\n\r\n`),
+              Buffer.from(
+                `--${boundary}\r\nContent-Disposition: form-data; name="model"\r\n\r\nwhisper-large-v3\r\n`,
+              ),
+              Buffer.from(
+                `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="audio.webm"\r\nContent-Type: ${mimeType}\r\n\r\n`,
+              ),
               audioBuffer,
               Buffer.from(`\r\n--${boundary}--\r\n`),
             ];
@@ -3653,8 +4011,12 @@ export async function handleCoreHubRoute(
             const audioBuffer = Buffer.from(audioBase64, "base64");
             const boundary = `----WebKitFormBoundary${Date.now()}`;
             const formParts: Buffer[] = [
-              Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="model"\r\n\r\nwhisper-1\r\n`),
-              Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="audio.webm"\r\nContent-Type: ${mimeType}\r\n\r\n`),
+              Buffer.from(
+                `--${boundary}\r\nContent-Disposition: form-data; name="model"\r\n\r\nwhisper-1\r\n`,
+              ),
+              Buffer.from(
+                `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="audio.webm"\r\nContent-Type: ${mimeType}\r\n\r\n`,
+              ),
               audioBuffer,
               Buffer.from(`\r\n--${boundary}--\r\n`),
             ];
@@ -3686,7 +4048,8 @@ export async function handleCoreHubRoute(
           text: typeof body.mockText === "string" ? body.mockText : "",
           engine: "whisper-local-fallback",
           durationMs: Date.now() - startTime,
-          fallbackHint: "Web Speech API active in Desktop Studio or set GROQ_API_KEY/OPENAI_API_KEY for cloud transcription.",
+          fallbackHint:
+            "Web Speech API active in Desktop Studio or set GROQ_API_KEY/OPENAI_API_KEY for cloud transcription.",
         });
         return true;
       } catch (err) {
@@ -3727,7 +4090,8 @@ export async function handleCoreHubRoute(
     if (pathname === "/api/corehub/checkpoints/rollback") {
       try {
         const body = (await parseJsonBody(req)) as Record<string, unknown>;
-        const checkpointId = typeof body.checkpointId === "string" ? body.checkpointId.trim() : undefined;
+        const checkpointId =
+          typeof body.checkpointId === "string" ? body.checkpointId.trim() : undefined;
         const sessionId = typeof body.sessionId === "string" ? body.sessionId.trim() : undefined;
         const cm = getCheckpointManager();
         const rollbackResult = cm.rollbackCheckpoint(checkpointId, sessionId);
@@ -3891,7 +4255,8 @@ export async function handleCoreHubRoute(
 
         const existing = saved[platform] || {};
         const token = body.token !== undefined ? String(body.token).trim() : existing.token;
-        const enabled = body.enabled !== undefined ? Boolean(body.enabled) : (existing.enabled ?? true);
+        const enabled =
+          body.enabled !== undefined ? Boolean(body.enabled) : (existing.enabled ?? true);
 
         saved[platform] = { ...existing, token, enabled };
         fs.writeFileSync(channelsFilePath, JSON.stringify(saved, null, 2), "utf8");
@@ -3900,10 +4265,9 @@ export async function handleCoreHubRoute(
         try {
           const currentCfg = loadConfig();
           let nextCfg = setPluginEnabledInConfig(currentCfg, platform, enabled);
-          const existingChannelSection =
-            ((nextCfg.channels as Record<string, Record<string, unknown> | undefined> | undefined)?.[
-              platform
-            ] ?? {}) as Record<string, unknown>;
+          const existingChannelSection = ((
+            nextCfg.channels as Record<string, Record<string, unknown> | undefined> | undefined
+          )?.[platform] ?? {}) as Record<string, unknown>;
           const credentialPatch: Record<string, unknown> = {};
           if (typeof token === "string" && token.length > 0) {
             if (platform === "telegram" || platform === "slack") {
@@ -3932,7 +4296,11 @@ export async function handleCoreHubRoute(
           // Best-effort sync to canonical config
         }
 
-        const masked = token ? (token.length > 8 ? `${token.slice(0, 3)}...${token.slice(-4)}` : "********") : "";
+        const masked = token
+          ? token.length > 8
+            ? `${token.slice(0, 3)}...${token.slice(-4)}`
+            : "********"
+          : "";
         sendJson(res, 200, {
           ok: true,
           channel: { platform, enabled, token: masked },
@@ -3958,7 +4326,9 @@ export async function handleCoreHubRoute(
           } catch {}
         }
         const savedChannelCfg = saved[platform] || {};
-        const canonicalChannel = ((cfg.channels ?? {}) as Record<string, Record<string, unknown> | undefined>)[platform] ?? {};
+        const canonicalChannel =
+          ((cfg.channels ?? {}) as Record<string, Record<string, unknown> | undefined>)[platform] ??
+          {};
         const canonicalToken =
           typeof canonicalChannel.botToken === "string"
             ? canonicalChannel.botToken
@@ -3971,14 +4341,24 @@ export async function handleCoreHubRoute(
                   : "";
         const token = String(body.token ?? canonicalToken ?? savedChannelCfg.token ?? "").trim();
         if (!token) {
-          sendJson(res, 400, { ok: false, platform, status: "error", error: `No credentials configured for channel '${platform}'.` });
+          sendJson(res, 400, {
+            ok: false,
+            platform,
+            status: "error",
+            error: `No credentials configured for channel '${platform}'.`,
+          });
           return true;
         }
 
         if (platform === "telegram") {
           const isValidSyntax = /^[0-9]{8,11}:[a-zA-Z0-9_-]{35}$/.test(token);
           if (!isValidSyntax) {
-            sendJson(res, 400, { ok: false, platform, status: "error", error: "Invalid Telegram bot token format. Expected <bot_id>:<token>." });
+            sendJson(res, 400, {
+              ok: false,
+              platform,
+              status: "error",
+              error: "Invalid Telegram bot token format. Expected <bot_id>:<token>.",
+            });
             return true;
           }
         }
@@ -4059,7 +4439,8 @@ export async function handleCoreHubRoute(
         if (!validated.ok) {
           sendJson(res, 400, {
             ok: false,
-            error: validated.issues.map((i) => `${i.path}: ${i.message}`).join("; ") || "invalid config",
+            error:
+              validated.issues.map((i) => `${i.path}: ${i.message}`).join("; ") || "invalid config",
             issues: validated.issues,
           });
           return true;

@@ -1,8 +1,8 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import React, { act } from "react";
-import { createRoot, type Root } from "react-dom/client";
 import fs from "node:fs";
 import path from "node:path";
+import React, { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { App } from "../App";
 import { storageService, DEFAULT_PREFERENCES } from "../services/storage";
 
@@ -125,5 +125,9 @@ describe("App Desktop Component", () => {
     const payload = JSON.parse(String((chatCall?.[1] as RequestInit)?.body));
     expect(payload.model).toBe("gemini-2.5-pro");
     expect(payload.model).not.toBe("claude-3-7-sonnet-20250219");
+    expect(payload.auxiliaryModel).toBe("coreblow/fast");
+    expect(payload.security).toBeDefined();
+    expect(payload.security.guardrailsPolicy).toBe("coding-safe");
+    expect(payload.executionProfile).toBe("Workspace");
   });
 });

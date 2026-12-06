@@ -176,6 +176,28 @@ function foldMarkerChar(char: string): string {
 
 const MARKER_IGNORABLE_CHAR_RE = /\u200B|\u200C|\u200D|\u2060|\uFEFF|\u00AD/g;
 
+const LLM_SPECIAL_TOKEN_RE =
+  /<\|(?:im_start|im_end|endoftext|begin_of_text|end_of_text|start_header_id|end_header_id|eot_id|eom_id|python_tag|system|user|assistant|tool|end|reserved_special_token_\d+)\|>|<start_of_turn>|<end_of_turn>|\[\/?INST\]|<<\/?SYS>>/gi;
+
+const DANGEROUS_INVISIBLE_UNICODE_RE =
+  /[\u202A-\u202E\u2066-\u2069\u200E\u200F\u061C\u{E0000}-\u{E007F}]/gu;
+
+/**
+ * Strips special chat-template control tokens used by open-weight / self-hosted LLMs
+ * so untrusted web/email/webhook text cannot forge role transitions.
+ */
+export function stripLlmSpecialTokens(input: string): string {
+  return input.replace(LLM_SPECIAL_TOKEN_RE, "[[SPECIAL_TOKEN_SANITIZED]]");
+}
+
+/**
+ * Strips dangerous invisible Unicode characters (bidirectional overrides/isolates
+ * and Unicode TAG block smuggling) from untrusted text.
+ */
+export function stripDangerousInvisibleUnicode(input: string): string {
+  return input.replace(DANGEROUS_INVISIBLE_UNICODE_RE, "");
+}
+
 function foldMarkerText(input: string): string {
   return (
     input
@@ -270,10 +292,14 @@ export type WrapExternalContentOptions = {
 export function wrapExternalContent(content: string, options: WrapExternalContentOptions): string {
   const { source, sender, subject, includeWarning = true } = options;
 
-  const sanitized = replaceMarkers(content);
+  const sanitizeUntrustedText = (raw: string) =>
+    stripLlmSpecialTokens(stripDangerousInvisibleUnicode(replaceMarkers(raw)));
+
+  const sanitized = sanitizeUntrustedText(content);
   const sourceLabel = EXTERNAL_SOURCE_LABELS[source] ?? "External";
   const metadataLines: string[] = [`Source: ${sourceLabel}`];
-  const sanitizeMetadataValue = (value: string) => replaceMarkers(value).replace(/[\r\n]+/g, " ");
+  const sanitizeMetadataValue = (value: string) =>
+    sanitizeUntrustedText(value).replace(/[\r\n]+/g, " ");
 
   if (sender) {
     metadataLines.push(`From: ${sanitizeMetadataValue(sender)}`);

@@ -1,23 +1,23 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
-import { Layout } from "./components/Layout";
-import { Sidebar } from "./components/Sidebar";
-import { Topbar } from "./components/Topbar";
-import { ConversationArea } from "./components/ConversationArea";
-import { InspectorDrawer } from "./components/InspectorDrawer";
-import { SettingsModal } from "./components/SettingsModal";
-import { StatusBar } from "./components/StatusBar";
-import { UpdateBanner } from "./components/UpdateBanner";
-import { FirstRunSetup } from "./components/FirstRunSetup";
 import type { UpdateStatus } from "../electron/preload";
-import { CommandPalette } from "./components/CommandPalette";
-import { storageService } from "./services/storage";
-import { gatewayClient, GATEWAY_BASE_URL } from "./services/gateway-client";
 import {
   AgentEditorModal,
   NewSectionModal,
   NewGroupChatModal,
   ManageGroupsModal,
 } from "./components/AgentModals";
+import { CommandPalette } from "./components/CommandPalette";
+import { ConversationArea } from "./components/ConversationArea";
+import { FirstRunSetup } from "./components/FirstRunSetup";
+import { InspectorDrawer } from "./components/InspectorDrawer";
+import { Layout } from "./components/Layout";
+import { SettingsModal } from "./components/SettingsModal";
+import { Sidebar } from "./components/Sidebar";
+import { StatusBar } from "./components/StatusBar";
+import { Topbar } from "./components/Topbar";
+import { UpdateBanner } from "./components/UpdateBanner";
+import { gatewayClient, GATEWAY_BASE_URL } from "./services/gateway-client";
+import { storageService } from "./services/storage";
 import type {
   ActiveProjectState,
   AgentGroup,
@@ -80,10 +80,14 @@ function loadStoredGroups(): AgentGroup[] {
 export const App: React.FC = () => {
   // Storage & State Initialization
   const [threads, setThreads] = useState<ChatThread[]>(() => storageService.getThreads());
-  const [activeThreadId, setActiveThreadId] = useState<string | null>(() => storageService.getActiveThreadId());
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(() =>
+    storageService.getActiveThreadId(),
+  );
   const [sidebarMode, setSidebarMode] = useState<"sessions" | "agent">("sessions");
   const [agents, setAgents] = useState<DesktopAgent[]>(() => loadStoredAgents());
-  const [activeAgentId, setActiveAgentId] = useState<string>(() => loadStoredAgents()[0]?.id || "agent_coreblow");
+  const [activeAgentId, setActiveAgentId] = useState<string>(
+    () => loadStoredAgents()[0]?.id || "agent_coreblow",
+  );
   const [agentSections, setAgentSections] = useState<AgentSection[]>(() => loadStoredSections());
   const [agentGroups, setAgentGroups] = useState<AgentGroup[]>(() => loadStoredGroups());
 
@@ -239,7 +243,10 @@ export const App: React.FC = () => {
 
   const handleToggleEstop = async () => {
     const next = !estopPaused;
-    const res = await gatewayClient.setEstopPaused(next, next ? "Paused via Desktop UI" : undefined);
+    const res = await gatewayClient.setEstopPaused(
+      next,
+      next ? "Paused via Desktop UI" : undefined,
+    );
     setEstopPaused(res.paused);
   };
 
@@ -285,7 +292,8 @@ export const App: React.FC = () => {
   // Active Thread & Active Agent
   const activeThread = threads.find((t) => t.id === activeThreadId) || null;
   const activeAgent = agents.find((a) => a.id === activeAgentId) || agents[0] || DEFAULT_AGENT;
-  const messages = sidebarMode === "agent" ? activeAgent.messages : activeThread ? activeThread.messages : [];
+  const messages =
+    sidebarMode === "agent" ? activeAgent.messages : activeThread ? activeThread.messages : [];
 
   // Persist agents whenever they change
   useEffect(() => {
@@ -375,15 +383,11 @@ export const App: React.FC = () => {
   };
 
   const handleTogglePinAgent = (agent: DesktopAgent) => {
-    setAgents((prev) =>
-      prev.map((a) => (a.id === agent.id ? { ...a, pinned: !a.pinned } : a)),
-    );
+    setAgents((prev) => prev.map((a) => (a.id === agent.id ? { ...a, pinned: !a.pinned } : a)));
   };
 
   const handleToggleHideAgent = (agent: DesktopAgent) => {
-    setAgents((prev) =>
-      prev.map((a) => (a.id === agent.id ? { ...a, hidden: !a.hidden } : a)),
-    );
+    setAgents((prev) => prev.map((a) => (a.id === agent.id ? { ...a, hidden: !a.hidden } : a)));
   };
 
   const handleToggleAutoOpenScreen = (agent: DesktopAgent) => {
@@ -403,9 +407,7 @@ export const App: React.FC = () => {
 
   const handleNewChatWithAgent = (agent: DesktopAgent) => {
     setAgents((prev) =>
-      prev.map((a) =>
-        a.id === agent.id ? { ...a, messages: [], updatedAt: Date.now() } : a,
-      ),
+      prev.map((a) => (a.id === agent.id ? { ...a, messages: [], updatedAt: Date.now() } : a)),
     );
     setActiveAgentId(agent.id);
     setSidebarMode("agent");
@@ -422,9 +424,7 @@ export const App: React.FC = () => {
   };
 
   const handleMoveToSection = (agent: DesktopAgent, sectionId: string | null) => {
-    setAgents((prev) =>
-      prev.map((a) => (a.id === agent.id ? { ...a, sectionId } : a)),
-    );
+    setAgents((prev) => prev.map((a) => (a.id === agent.id ? { ...a, sectionId } : a)));
   };
 
   const handleCreateSection = (name: string) => {
@@ -516,16 +516,20 @@ export const App: React.FC = () => {
       document.documentElement.setAttribute("data-theme", preferences.themeMode || "dark");
       if (preferences.accentColor) {
         document.documentElement.style.setProperty("--accent-teal", preferences.accentColor);
-        document.documentElement.style.setProperty("--accent-teal-glow", `${preferences.accentColor}33`);
-        document.documentElement.style.setProperty("--accent-teal-subtle", `${preferences.accentColor}18`);
+        document.documentElement.style.setProperty(
+          "--accent-teal-glow",
+          `${preferences.accentColor}33`,
+        );
+        document.documentElement.style.setProperty(
+          "--accent-teal-subtle",
+          `${preferences.accentColor}18`,
+        );
       }
     }
   }, [preferences.themeMode, preferences.accentColor]);
 
   const handleTogglePinThread = (id: string) => {
-    setThreads((prev) =>
-      prev.map((t) => (t.id === id ? { ...t, pinned: !t.pinned } : t)),
-    );
+    setThreads((prev) => prev.map((t) => (t.id === id ? { ...t, pinned: !t.pinned } : t)));
   };
 
   const handleToggleLayoutMode = (mode?: "basic" | "pro") => {
@@ -891,7 +895,11 @@ export const App: React.FC = () => {
       setAgents((prev) =>
         prev.map((a) =>
           a.id === targetAgentId
-            ? { ...a, updatedAt: Date.now(), messages: [...a.messages, userMessage, assistantPlaceholder] }
+            ? {
+                ...a,
+                updatedAt: Date.now(),
+                messages: [...a.messages, userMessage, assistantPlaceholder],
+              }
             : a,
         ),
       );
@@ -940,8 +948,19 @@ export const App: React.FC = () => {
           executionProfile: preferences.permissionMode,
           cwd: project.path,
           model: activeModel || undefined,
-          modelTier: (isAgentMode && activeAgent.defaultModel as ModelTier) || preferences.modelTier,
+          auxiliaryModel: preferences.auxiliaryModel || undefined,
+          modelTier:
+            (isAgentMode && (activeAgent.defaultModel as ModelTier)) || preferences.modelTier,
           agentTeamwork: agentTeamwork,
+          security: {
+            commandAllowlist: preferences.commandAllowlist,
+            commandDenylist: preferences.commandDenylist,
+            approvalTimeoutSec: preferences.approvalTimeoutSec,
+            checkpointSnapshotLimit: preferences.checkpointSnapshotLimit,
+            secretRedactionEnabled: preferences.secretRedactionEnabled,
+            guardrailsPolicy: preferences.guardrailsPolicy,
+            piiMaskingEnabled: preferences.piiMaskingEnabled,
+          },
           signal: abortController.signal,
           credentials: {
             anthropicApiKey: preferences.anthropicApiKey || undefined,
@@ -967,7 +986,9 @@ export const App: React.FC = () => {
               msgs.map((m) => {
                 if (m.id === assistantMessageId) {
                   const existingSteps = m.toolSteps || [];
-                  const existingIndex = existingSteps.findIndex((s) => s.stepIndex === toolStep.stepIndex);
+                  const existingIndex = existingSteps.findIndex(
+                    (s) => s.stepIndex === toolStep.stepIndex,
+                  );
                   let updatedSteps: ToolExecutionStep[];
                   if (existingIndex >= 0) {
                     updatedSteps = [...existingSteps];
@@ -987,18 +1008,14 @@ export const App: React.FC = () => {
               speakReply(fullReply);
             }
             updateActiveMessages((msgs) =>
-              msgs.map((m) =>
-                m.id === assistantMessageId ? { ...m, streaming: false } : m,
-              ),
+              msgs.map((m) => (m.id === assistantMessageId ? { ...m, streaming: false } : m)),
             );
           },
           onError: (err) => {
             setIsStreaming(false);
             updateActiveMessages((msgs) =>
               msgs.map((m) =>
-                m.id === assistantMessageId
-                  ? { ...m, streaming: false, error: err.message }
-                  : m,
+                m.id === assistantMessageId ? { ...m, streaming: false, error: err.message } : m,
               ),
             );
           },
@@ -1133,9 +1150,7 @@ export const App: React.FC = () => {
             onChangeExecutionMode={handleChangeExecutionMode}
             attachedFiles={attachedFiles}
             onAddFiles={(files) => setAttachedFiles((prev) => [...prev, ...files])}
-            onRemoveFile={(file) =>
-              setAttachedFiles((prev) => prev.filter((f) => f !== file))
-            }
+            onRemoveFile={(file) => setAttachedFiles((prev) => prev.filter((f) => f !== file))}
             projectName={project.name}
             projectBranch={project.branch}
             onSelectWorkspace={handleSelectWorkspace}
@@ -1148,7 +1163,9 @@ export const App: React.FC = () => {
               userName: preferences.userName,
               onUpdateUserName: (name: string) => {
                 setPreferences((p) => ({ ...p, userName: name }));
-                gatewayClient.rememberMemory(`User prefers to be called ${name}`, "identity").catch(() => {});
+                gatewayClient
+                  .rememberMemory(`User prefers to be called ${name}`, "identity")
+                  .catch(() => {});
               },
               accentColor: preferences.accentColor || "#2DD4BF",
               onUpdateAccentColor: (color: string) => {
@@ -1209,10 +1226,7 @@ export const App: React.FC = () => {
       />
 
       {(!preferences.setupCompleted || showSetupWizard) && (
-        <FirstRunSetup
-          onComplete={handleSetupComplete}
-          onSkip={handleSetupSkip}
-        />
+        <FirstRunSetup onComplete={handleSetupComplete} onSkip={handleSetupSkip} />
       )}
 
       <CommandPalette

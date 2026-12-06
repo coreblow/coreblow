@@ -1,7 +1,7 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import process from "node:process";
-import os from "node:os";
 
 export type SandboxMode = "off" | "regular" | "auto-allow";
 
@@ -12,6 +12,7 @@ export interface SandboxOptions {
   allowWritePaths?: string[];
   protectedPaths?: string[];
   denyReadCredentials?: boolean;
+  allowToolchainCaches?: boolean;
   excludedCommands?: string[];
   failIfUnavailable?: boolean;
 }
@@ -40,12 +41,38 @@ const DEFAULT_PROTECTED_PATHS = [
   ".coreblow/.env",
 ];
 
-const DEFAULT_EXCLUDED_COMMANDS = [
-  "docker",
-  "docker *",
-  "podman",
-  "podman *",
-];
+const DEFAULT_EXCLUDED_COMMANDS = ["docker", "docker *", "podman", "podman *"];
+
+function expandWithRealPaths(paths: string[]): string[] {
+  const expanded = new Set<string>();
+  for (const p of paths) {
+    if (!p) continue;
+    const resolved = path.resolve(p);
+    expanded.add(resolved);
+    try {
+      if (fs.existsSync(resolved)) {
+        expanded.add(fs.realpathSync(resolved));
+      }
+    } catch {
+      // Ignore unresolvable symlinks on non-existent test fixtures
+    }
+  }
+  return Array.from(expanded);
+}
+
+function getToolchainCacheDirs(home: string): string[] {
+  if (!home) return [];
+  return [
+    path.resolve(home, ".npm"),
+    path.resolve(home, ".pnpm-store"),
+    path.resolve(home, ".local/share/pnpm"),
+    path.resolve(home, ".bun"),
+    path.resolve(home, ".cargo"),
+    path.resolve(home, ".cache"),
+    path.resolve(home, "Library/Caches"),
+    path.resolve(home, "Library/pnpm"),
+  ];
+}
 
 /**
  * Checks if the underlying host OS supports sandbox-exec (macOS Seatbelt) or bwrap (Linux/WSL).
@@ -96,33 +123,39 @@ export function generateSeatbeltProfile(options: SandboxOptions = {}): string {
   const tmpDir = path.resolve(os.tmpdir());
   const home = os.homedir();
 
-  const allowWrite = [
+  const rawAllowWrite = [
     cwd,
     tmpDir,
+    ...(process.platform === "darwin" ? ["/tmp", "/private/tmp"] : ["/tmp"]),
     ...(options.allowWritePaths || []).map((p) => path.resolve(cwd, p)),
+    ...(options.allowToolchainCaches !== false ? getToolchainCacheDirs(home) : []),
   ];
+  const allowWrite = expandWithRealPaths(rawAllowWrite);
 
-  const protectedPaths = (options.protectedPaths || DEFAULT_PROTECTED_PATHS).map((p) => {
+  const rawProtectedPaths = (options.protectedPaths || DEFAULT_PROTECTED_PATHS).map((p) => {
     if (p.startsWith("~")) return path.resolve(home, p.slice(1).replace(/^\/+/, ""));
     if (path.isAbsolute(p)) return p;
     return path.resolve(cwd, p);
   });
+  const protectedPaths = expandWithRealPaths(rawProtectedPaths);
 
-  const profileLines = [
-    "(version 1)",
-    "(debug deny)",
-    "(allow default)",
-  ];
+  const profileLines = ["(version 1)", "(debug deny)", "(allow default)"];
 
-  // Deny read for credentials if requested
+  // Deny read for sensitive credential directories if requested
   if (options.denyReadCredentials) {
-    const sshDir = path.resolve(home, ".ssh");
-    const awsDir = path.resolve(home, ".aws");
-    profileLines.push(`(deny file-read* (subpath "${sshDir}"))`);
-    profileLines.push(`(deny file-read* (subpath "${awsDir}"))`);
+    const credentialDirs = expandWithRealPaths([
+      path.resolve(home, ".ssh"),
+      path.resolve(home, ".aws"),
+      path.resolve(home, ".gnupg"),
+      path.resolve(home, ".kube"),
+      path.resolve(home, ".coreblow/credentials"),
+    ]);
+    for (const cDir of credentialDirs) {
+      profileLines.push(`(deny file-read* (subpath "${cDir}"))`);
+    }
   }
 
-  // Allow file writes only in cwd and temp directory
+  // Allow file writes only in cwd, temp directories, and developer toolchain caches
   profileLines.push("(deny file-write*)");
   for (const wPath of allowWrite) {
     profileLines.push(`(allow file-write* (subpath "${wPath}"))`);
@@ -211,8 +244,38 @@ export function buildSandboxedCommand(
     const cwd = path.resolve(options.cwd || process.cwd());
     const home = os.homedir();
     const escapedCommand = rawCommand.replace(/'/g, "'\\''");
-    // Bubblewrap bind-mounts / read-only except cwd and /tmp
-    const wrapped = `bwrap --ro-bind / / --bind "${cwd}" "${cwd}" --bind /tmp /tmp --dev /dev --proc /proc bash -c '${escapedCommand}'`;
+    const bwrapArgs: string[] = ["--ro-bind / /", `--bind "${cwd}" "${cwd}"`, "--bind /tmp /tmp"];
+
+    if (options.allowToolchainCaches !== false) {
+      for (const cacheDir of getToolchainCacheDirs(home)) {
+        if (fs.existsSync(cacheDir)) {
+          bwrapArgs.push(`--bind "${cacheDir}" "${cacheDir}"`);
+        }
+      }
+    }
+
+    const protectedPaths = (options.protectedPaths || DEFAULT_PROTECTED_PATHS).map((p) => {
+      if (p.startsWith("~")) return path.resolve(home, p.slice(1).replace(/^\/+/, ""));
+      if (path.isAbsolute(p)) return p;
+      return path.resolve(cwd, p);
+    });
+    for (const pPath of protectedPaths) {
+      if (fs.existsSync(pPath) && pPath.startsWith(`${cwd}/`)) {
+        bwrapArgs.push(`--ro-bind "${pPath}" "${pPath}"`);
+      }
+    }
+
+    if (options.denyReadCredentials) {
+      for (const credSub of [".ssh", ".aws", ".gnupg", ".kube", ".coreblow/credentials"]) {
+        const credPath = path.resolve(home, credSub);
+        if (fs.existsSync(credPath)) {
+          bwrapArgs.push(`--tmpfs "${credPath}"`);
+        }
+      }
+    }
+
+    // Bubblewrap bind-mounts / read-only except cwd, /tmp, and existing toolchain caches
+    const wrapped = `bwrap ${bwrapArgs.join(" ")} --dev /dev --proc /proc bash -c '${escapedCommand}'`;
     return {
       command: wrapped,
       sandboxed: true,

@@ -16,8 +16,8 @@ describe("os-sandbox", () => {
       expect(profile).toContain("(version 1)");
       expect(profile).toContain("(deny file-write*)");
       expect(profile).toContain('(allow file-write* (subpath "/Users/test/project"))');
-      expect(profile).toContain('.coreblow');
-      expect(profile).toContain('.git/hooks');
+      expect(profile).toContain(".coreblow");
+      expect(profile).toContain(".git/hooks");
     });
 
     it("denies credential reads when denyReadCredentials is true", () => {
@@ -27,8 +27,16 @@ describe("os-sandbox", () => {
       });
 
       expect(profile).toContain('(deny file-read* (subpath "');
-      expect(profile).toContain('.ssh');
-      expect(profile).toContain('.aws');
+      expect(profile).toContain(".ssh");
+      expect(profile).toContain(".aws");
+      expect(profile).toContain(".gnupg");
+      expect(profile).toContain(".kube");
+    });
+
+    it("includes standard developer toolchain caches by default", () => {
+      const profile = generateSeatbeltProfile({ cwd: "/Users/test/project" });
+      expect(profile).toContain(".npm");
+      expect(profile).toContain(".pnpm-store");
     });
   });
 

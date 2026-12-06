@@ -21,7 +21,8 @@ const SECRET_PATTERNS: SecretPattern[] = [
   // 1. Private key blocks (PEM format)
   {
     type: "private_key",
-    regex: /-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----[\s\S]*?-----END (?:[A-Z0-9 ]+ )?PRIVATE KEY-----/g,
+    regex:
+      /-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----[\s\S]*?-----END (?:[A-Z0-9 ]+ )?PRIVATE KEY-----/g,
     replace: () => "[REDACTED_PRIVATE_KEY_BLOCK]",
   },
   // 2. Anthropic API keys (sk-ant-...)
@@ -63,7 +64,8 @@ const SECRET_PATTERNS: SecretPattern[] = [
   // 8. Slack bot / user tokens (xoxb-..., xapp-...)
   {
     type: "slack_token",
-    regex: /\bxox[baprs]-[0-9]{10,13}-[0-9]{10,13}-[A-Za-z0-9]{24,}\b|\bxapp-[0-9]-[A-Za-z0-9]{10,}-[0-9]{10,}-[A-Za-z0-9]{32}\b/g,
+    regex:
+      /\bxox[baprs]-[0-9]{10,13}-[0-9]{10,13}-[A-Za-z0-9]{24,}\b|\bxapp-[0-9]-[A-Za-z0-9]{10,}-[0-9]{10,}-[A-Za-z0-9]{32}\b/g,
     replace: () => "[REDACTED_SLACK_TOKEN]",
   },
   // 9. Telegram bot tokens (123456789:ABCdef...)
@@ -75,14 +77,30 @@ const SECRET_PATTERNS: SecretPattern[] = [
   // 10. HTTP Authorization: Bearer <token>
   {
     type: "bearer_token",
-    regex: /((?:Authorization\s*:\s*|["']Authorization["']\s*:\s*["'])Bearer\s+)[A-Za-z0-9_\-\.]{16,}(["']?)/gi,
+    regex:
+      /((?:Authorization\s*:\s*|["']Authorization["']\s*:\s*["'])Bearer\s+)[A-Za-z0-9_\-\.]{16,}(["']?)/gi,
     replace: (_match, prefix, suffix) => `${prefix}[REDACTED_BEARER_TOKEN]${suffix}`,
   },
   // 11. Database URLs with embedded user credentials (postgres, mysql, mongodb, redis)
   {
     type: "database_password",
-    regex: /((?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|amqp):\/\/[^:\s\/]+:)([^@\s\/]+)(@)/gi,
+    regex:
+      /((?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|amqp):\/\/[^:\s\/]+:)([^@\s\/]+)(@)/gi,
     replace: (_match, prefix, _pass, suffix) => `${prefix}[REDACTED_DB_PASSWORD]${suffix}`,
+  },
+  // 12. Payment card numbers & CVV/CVC credential assignments (env / JSON / query pairs)
+  {
+    type: "payment_card_field",
+    regex:
+      /((?:["']?(?:card_?number|credit_?card|card_?cvv|card_?cvc|cardNumber|cvv|cvc)["']?)\s*(?:=|:)\s*["']?)([0-9][0-9\-\s]{1,22}[0-9])(["']?)/gi,
+    replace: (_match, prefix, _val, suffix) => `${prefix}[REDACTED_CARD_DATA]${suffix}`,
+  },
+  // 13. Generic env / CLI credential assignments (API_KEY=..., SECRET_KEY=..., ACCESS_TOKEN=...)
+  {
+    type: "env_secret_assignment",
+    regex:
+      /(\b[A-Z0-9_]*?(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|CLIENT_SECRET)\s*(?:=|:)\s*["']?)([A-Za-z0-9_\-./+=]{12,})(["']?)/g,
+    replace: (_match, prefix, _val, suffix) => `${prefix}[REDACTED_SECRET]${suffix}`,
   },
 ];
 

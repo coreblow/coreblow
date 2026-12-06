@@ -269,11 +269,25 @@ const SEARCH_INDEX: SearchableSetting[] = [
   },
 
   {
+    id: "safety-presets",
+    section: "permissions",
+    title: "1-Click Security Presets",
+    description: "One-click profiles for Coding Safe, Public Channel, or Trusted Operator",
+    keywords: ["preset", "quick", "coding-safe", "sandbox", "seatbelt", "guardrails"],
+  },
+  {
     id: "safety-boundary",
     section: "permissions",
     title: "Execution Boundary Profile",
     description: "Full access, Workspace, Guarded, Read-only",
     keywords: ["permission", "guarded", "full access", "read-only", "safety"],
+  },
+  {
+    id: "safety-guardrails",
+    section: "permissions",
+    title: "Guardrails & PII Masking",
+    description: "Content policy preset (coding-safe, standard, strict) and PII masking",
+    keywords: ["guardrails", "pii", "mask", "privacy", "luhn", "toxicity"],
   },
   {
     id: "safety-timeout",
@@ -464,12 +478,60 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   // Canonical Gateway Channels state (synced with ~/.coreblow/coreblow.json via /api/corehub/channels)
   const DEFAULT_CHANNELS_LIST = [
-    { platform: "telegram", name: "Telegram", desc: "Interact with CoreBlow via your private Telegram bot.", tokenLabel: "Bot Token", enabled: false, token: "", status: "unconfigured" },
-    { platform: "discord", name: "Discord", desc: "Two-way bot and slash commands inside your Discord servers.", tokenLabel: "Bot Token", enabled: false, token: "", status: "unconfigured" },
-    { platform: "slack", name: "Slack", desc: "Workspace bot with threads and channel mentions.", tokenLabel: "App Token / Signing Secret", enabled: false, token: "", status: "unconfigured" },
-    { platform: "whatsapp", name: "WhatsApp (Web)", desc: "Direct pairing via Web multi-device session.", tokenLabel: "Pairing Auth Key", enabled: false, token: "", status: "unconfigured" },
-    { platform: "signal", name: "Signal", desc: "End-to-end encrypted messaging via local Signal CLI daemon.", tokenLabel: "Account Number / ID", enabled: false, token: "", status: "unconfigured" },
-    { platform: "imessage", name: "iMessage", desc: "macOS local iMessage CLI bridge with auto-reply dispatch.", tokenLabel: "Service Target", enabled: false, token: "", status: "unconfigured" },
+    {
+      platform: "telegram",
+      name: "Telegram",
+      desc: "Interact with CoreBlow via your private Telegram bot.",
+      tokenLabel: "Bot Token",
+      enabled: false,
+      token: "",
+      status: "unconfigured",
+    },
+    {
+      platform: "discord",
+      name: "Discord",
+      desc: "Two-way bot and slash commands inside your Discord servers.",
+      tokenLabel: "Bot Token",
+      enabled: false,
+      token: "",
+      status: "unconfigured",
+    },
+    {
+      platform: "slack",
+      name: "Slack",
+      desc: "Workspace bot with threads and channel mentions.",
+      tokenLabel: "App Token / Signing Secret",
+      enabled: false,
+      token: "",
+      status: "unconfigured",
+    },
+    {
+      platform: "whatsapp",
+      name: "WhatsApp (Web)",
+      desc: "Direct pairing via Web multi-device session.",
+      tokenLabel: "Pairing Auth Key",
+      enabled: false,
+      token: "",
+      status: "unconfigured",
+    },
+    {
+      platform: "signal",
+      name: "Signal",
+      desc: "End-to-end encrypted messaging via local Signal CLI daemon.",
+      tokenLabel: "Account Number / ID",
+      enabled: false,
+      token: "",
+      status: "unconfigured",
+    },
+    {
+      platform: "imessage",
+      name: "iMessage",
+      desc: "macOS local iMessage CLI bridge with auto-reply dispatch.",
+      tokenLabel: "Service Target",
+      enabled: false,
+      token: "",
+      status: "unconfigured",
+    },
   ];
   const [channelsList, setChannelsList] = useState<
     Array<{
@@ -632,6 +694,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     memory: null,
     constraints: null,
   });
+  const [sandboxStatus, setSandboxStatus] = useState<{
+    available: boolean;
+    engine: "seatbelt" | "bwrap" | "none";
+    details: string;
+  } | null>(null);
 
   const fetchMemoryFiles = async () => {
     setLoadingMemoryFiles(true);
@@ -757,6 +824,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       }
       if (activeSection === "permissions" || activeSection === "workspace") {
         fetchGatewayConfig();
+        if (activeSection === "permissions") {
+          void fetchSecurityStatus();
+        }
       }
     }
   }, [open, activeSection]);
@@ -844,8 +914,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
+  const fetchSecurityStatus = async () => {
+    try {
+      const res = await gatewayClient.getSecurityStatus();
+      if (res.ok && res.sandbox) {
+        setSandboxStatus(res.sandbox);
+      }
+    } catch {
+      // Ignore offline/mock environments
+    }
+  };
+
   const syncRuntimeConfigPatch = async (patch: Record<string, unknown>, label?: string) => {
-    setRuntimeSyncStatus(label ? `Syncing ${label} to coreblow.json...` : "Syncing to coreblow.json...");
+    setRuntimeSyncStatus(
+      label ? `Syncing ${label} to coreblow.json...` : "Syncing to coreblow.json...",
+    );
     let effectiveHash = gatewayConfigHash;
     if (!effectiveHash) {
       const snapshot = await gatewayClient.getGatewayConfig();
@@ -2112,7 +2195,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             Max: "high",
                           };
                           void syncRuntimeConfigPatch(
-                            { agents: { defaults: { thinkingDefault: thinkingMap[value] ?? "medium" } } },
+                            {
+                              agents: {
+                                defaults: { thinkingDefault: thinkingMap[value] ?? "medium" },
+                              },
+                            },
                             "reasoning effort",
                           );
                         }}
@@ -3103,6 +3190,141 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {/* 5. SAFETY & PERMISSIONS CATEGORY */}
           {activeSection === "permissions" && (
             <div>
+              <SettingGroup title="QUICK SECURITY PRESETS (1-CLICK)">
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "repeat(auto-fit, minmax(175px, 1fr))",
+                    gap: "8px",
+                    marginBottom: "10px",
+                  }}
+                >
+                  <button
+                    type="button"
+                    data-testid="preset-coding-safe"
+                    onClick={() =>
+                      onUpdatePreferences({
+                        permissionMode: "Workspace",
+                        guardrailsPolicy: "coding-safe",
+                        piiMaskingEnabled: false,
+                        secretRedactionEnabled: true,
+                        checkpointSnapshotLimit: 30,
+                      })
+                    }
+                    style={{
+                      textAlign: "left",
+                      padding: "10px 12px",
+                      borderRadius: "8px",
+                      border:
+                        preferences.permissionMode === "Workspace" &&
+                        (preferences.guardrailsPolicy ?? "coding-safe") === "coding-safe"
+                          ? "1px solid var(--accent-teal)"
+                          : "1px solid var(--border-medium)",
+                      background: "var(--bg-input)",
+                      color: "var(--ink-primary)",
+                      cursor: "pointer",
+                    }}
+                  >
+                    <div style={{ fontSize: "12px", fontWeight: 600 }}>
+                      Coding Safe (Recommended)
+                    </div>
+                    <div style={{ fontSize: "11px", color: "var(--ink-muted)", marginTop: "3px" }}>
+                      Workspace + OS Sandbox, Auto-Checkpoint, Secret Redaction ON
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="preset-public-strict"
+                    onClick={() =>
+                      onUpdatePreferences({
+                        permissionMode: "Guarded",
+                        guardrailsPolicy: "standard",
+                        piiMaskingEnabled: true,
+                        secretRedactionEnabled: true,
+                        checkpointSnapshotLimit: 30,
+                      })
+                    }
+                    style={{
+                      textAlign: "left",
+                      padding: "10px 12px",
+                      borderRadius: "8px",
+                      border:
+                        preferences.permissionMode === "Guarded" &&
+                        preferences.piiMaskingEnabled === true
+                          ? "1px solid var(--accent-teal)"
+                          : "1px solid var(--border-medium)",
+                      background: "var(--bg-input)",
+                      color: "var(--ink-primary)",
+                      cursor: "pointer",
+                    }}
+                  >
+                    <div style={{ fontSize: "12px", fontWeight: 600 }}>Public Channel / Strict</div>
+                    <div style={{ fontSize: "11px", color: "var(--ink-muted)", marginTop: "3px" }}>
+                      Guarded + Smart Reviewer + Standard Guardrails + PII Masking ON
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="preset-trusted-power"
+                    onClick={() =>
+                      onUpdatePreferences({
+                        permissionMode: "Full access",
+                        guardrailsPolicy: "coding-safe",
+                        piiMaskingEnabled: false,
+                        secretRedactionEnabled: true,
+                        checkpointSnapshotLimit: 50,
+                      })
+                    }
+                    style={{
+                      textAlign: "left",
+                      padding: "10px 12px",
+                      borderRadius: "8px",
+                      border:
+                        preferences.permissionMode === "Full access"
+                          ? "1px solid var(--accent-teal)"
+                          : "1px solid var(--border-medium)",
+                      background: "var(--bg-input)",
+                      color: "var(--ink-primary)",
+                      cursor: "pointer",
+                    }}
+                  >
+                    <div style={{ fontSize: "12px", fontWeight: 600 }}>Trusted Power Operator</div>
+                    <div style={{ fontSize: "11px", color: "var(--ink-muted)", marginTop: "3px" }}>
+                      Full access + Hardline Blocklist + Secret Redaction ON
+                    </div>
+                  </button>
+                </div>
+
+                <SettingRow
+                  label="OS Sandbox Runtime Status"
+                  description="Kernel-level write isolation (Apple Seatbelt / Linux Bubblewrap) applied in Workspace and Guarded modes."
+                >
+                  <span
+                    data-testid="os-sandbox-status-badge"
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "6px",
+                      padding: "4px 10px",
+                      borderRadius: "999px",
+                      fontSize: "11px",
+                      fontWeight: 600,
+                      background: sandboxStatus?.available
+                        ? "rgba(16, 185, 129, 0.14)"
+                        : "rgba(245, 158, 11, 0.14)",
+                      color: sandboxStatus?.available ? "#10B981" : "#F59E0B",
+                      border: `1px solid ${sandboxStatus?.available ? "rgba(16, 185, 129, 0.35)" : "rgba(245, 158, 11, 0.35)"}`,
+                    }}
+                  >
+                    {sandboxStatus
+                      ? sandboxStatus.details
+                      : "Seatbelt / Workspace Path Guard Ready"}
+                  </span>
+                </SettingRow>
+              </SettingGroup>
+
               <SettingGroup title="EXECUTION BOUNDARIES">
                 <SettingRow
                   label="Default Execution Boundary"
@@ -3123,10 +3345,50 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     }}
                   >
                     <option value="Full access">Full access (Direct Terminal)</option>
-                    <option value="Workspace">Workspace (Sandbox constrained)</option>
-                    <option value="Guarded">Guarded (Prompt before write)</option>
+                    <option value="Workspace">Workspace (OS Sandbox + Auto-Checkpoint)</option>
+                    <option value="Guarded">Guarded (Allowlist + Smart Reviewer)</option>
                     <option value="Read-only">Read-only (Inspect without edit)</option>
                   </select>
+                </SettingRow>
+
+                <SettingRow
+                  label="Guardrails Enforcement Policy"
+                  description="Coding-safe disables false positives on technical coding terms; Standard/Strict enforce full moderation and PII rules."
+                >
+                  <select
+                    aria-label="Guardrails Enforcement Policy"
+                    value={preferences.guardrailsPolicy ?? "coding-safe"}
+                    onChange={(e) =>
+                      onUpdatePreferences({
+                        guardrailsPolicy: e.target.value as UiPreferences["guardrailsPolicy"],
+                      })
+                    }
+                    style={{
+                      padding: "5px 10px",
+                      borderRadius: "6px",
+                      background: "var(--bg-input)",
+                      border: "1px solid var(--border-medium)",
+                      color: "var(--ink-primary)",
+                      fontSize: "12px",
+                    }}
+                  >
+                    <option value="coding-safe">coding-safe (Developer Default)</option>
+                    <option value="standard">standard (Public Channels)</option>
+                    <option value="strict">strict (Block PII &amp; High Sensitivity)</option>
+                    <option value="permissive">permissive (Mask PII Only)</option>
+                    <option value="monitor">monitor (Audit Only)</option>
+                  </select>
+                </SettingRow>
+
+                <SettingRow
+                  label="Mask PII in Prompts &amp; Replies"
+                  description="Automatically mask emails, phone numbers, SSNs, Luhn payment cards, and public IPs."
+                >
+                  <ToggleSwitch
+                    checked={preferences.piiMaskingEnabled ?? false}
+                    onChange={(checked) => onUpdatePreferences({ piiMaskingEnabled: checked })}
+                    ariaLabel="Toggle PII masking"
+                  />
                 </SettingRow>
 
                 <SettingRow
@@ -3273,157 +3535,160 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               ? "Connected / Active"
                               : "Disconnected";
                     return (
-                    <div
-                      key={ch.platform}
-                      style={{
-                        padding: "12px 14px",
-                        background: "var(--bg-input)",
-                        borderRadius: "8px",
-                        border: "1px solid var(--border-subtle)",
-                      }}
-                    >
                       <div
+                        key={ch.platform}
                         style={{
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "space-between",
+                          padding: "12px 14px",
+                          background: "var(--bg-input)",
+                          borderRadius: "8px",
+                          border: "1px solid var(--border-subtle)",
                         }}
                       >
-                        <div>
-                          <div
-                            style={{
-                              fontSize: "13px",
-                              fontWeight: 600,
-                              color: "var(--ink-primary)",
-                            }}
-                          >
-                            {ch.name}
-                          </div>
-                          <div
-                            style={{
-                              fontSize: "11px",
-                              color: ch.enabled ? "var(--accent-teal)" : "var(--ink-muted)",
-                            }}
-                          >
-                            {statusLabel}
-                            {ch.token ? ` · ${ch.token}` : ""}
-                          </div>
-                        </div>
-                        <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setExpandedChannel(expandedChannel === ch.platform ? null : ch.platform)
-                            }
-                            style={{
-                              padding: "4px 8px",
-                              fontSize: "11px",
-                              borderRadius: "4px",
-                              background: "var(--bg-card)",
-                              border: "1px solid var(--border-medium)",
-                              color: "var(--ink-secondary)",
-                              cursor: "pointer",
-                            }}
-                          >
-                            Configure
-                          </button>
-                          <ToggleSwitch
-                            checked={ch.enabled}
-                            onChange={(checked) => void handleToggleChannel(ch.platform, checked)}
-                            ariaLabel={`Toggle ${ch.name} channel`}
-                          />
-                        </div>
-                      </div>
-
-                      {expandedChannel === ch.platform && (
                         <div
                           style={{
-                            marginTop: "12px",
-                            paddingTop: "12px",
-                            borderTop: "1px solid var(--border-subtle)",
                             display: "flex",
-                            flexDirection: "column",
-                            gap: "8px",
+                            alignItems: "center",
+                            justifyContent: "space-between",
                           }}
                         >
-                          <input
-                            type="password"
-                            placeholder={
-                              ch.token
-                                ? `Saved (${ch.token}) — enter new ${ch.tokenLabel || "token"} to replace`
-                                : `${ch.tokenLabel || "Channel Access Token"}...`
-                            }
-                            value={draftToken}
-                            onChange={(e) =>
-                              setChannelTokenDrafts((prev) => ({
-                                ...prev,
-                                [ch.platform]: e.target.value,
-                              }))
-                            }
-                            style={{
-                              padding: "5px 10px",
-                              borderRadius: "6px",
-                              background: "var(--bg-card)",
-                              border: "1px solid var(--border-medium)",
-                              color: "var(--ink-primary)",
-                              fontSize: "12px",
-                            }}
-                          />
-                          <div style={{ display: "flex", gap: "8px" }}>
-                            <button
-                              type="button"
-                              disabled={isSaving}
-                              onClick={() => void handleSaveChannel(ch.platform)}
+                          <div>
+                            <div
                               style={{
-                                padding: "5px 12px",
-                                borderRadius: "6px",
-                                background: "var(--accent-teal)",
-                                border: "none",
-                                color: "#000000",
-                                fontSize: "11px",
+                                fontSize: "13px",
                                 fontWeight: 600,
-                                cursor: isSaving ? "wait" : "pointer",
+                                color: "var(--ink-primary)",
                               }}
                             >
-                              {isSaving ? "Saving..." : "Save Token"}
-                            </button>
+                              {ch.name}
+                            </div>
+                            <div
+                              style={{
+                                fontSize: "11px",
+                                color: ch.enabled ? "var(--accent-teal)" : "var(--ink-muted)",
+                              }}
+                            >
+                              {statusLabel}
+                              {ch.token ? ` · ${ch.token}` : ""}
+                            </div>
+                          </div>
+                          <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                             <button
                               type="button"
                               onClick={() =>
-                                void handleTestChannel(ch.platform, draftToken || undefined)
+                                setExpandedChannel(
+                                  expandedChannel === ch.platform ? null : ch.platform,
+                                )
                               }
                               style={{
-                                padding: "5px 12px",
+                                padding: "4px 8px",
+                                fontSize: "11px",
+                                borderRadius: "4px",
+                                background: "var(--bg-card)",
+                                border: "1px solid var(--border-medium)",
+                                color: "var(--ink-secondary)",
+                                cursor: "pointer",
+                              }}
+                            >
+                              Configure
+                            </button>
+                            <ToggleSwitch
+                              checked={ch.enabled}
+                              onChange={(checked) => void handleToggleChannel(ch.platform, checked)}
+                              ariaLabel={`Toggle ${ch.name} channel`}
+                            />
+                          </div>
+                        </div>
+
+                        {expandedChannel === ch.platform && (
+                          <div
+                            style={{
+                              marginTop: "12px",
+                              paddingTop: "12px",
+                              borderTop: "1px solid var(--border-subtle)",
+                              display: "flex",
+                              flexDirection: "column",
+                              gap: "8px",
+                            }}
+                          >
+                            <input
+                              type="password"
+                              placeholder={
+                                ch.token
+                                  ? `Saved (${ch.token}) — enter new ${ch.tokenLabel || "token"} to replace`
+                                  : `${ch.tokenLabel || "Channel Access Token"}...`
+                              }
+                              value={draftToken}
+                              onChange={(e) =>
+                                setChannelTokenDrafts((prev) => ({
+                                  ...prev,
+                                  [ch.platform]: e.target.value,
+                                }))
+                              }
+                              style={{
+                                padding: "5px 10px",
                                 borderRadius: "6px",
                                 background: "var(--bg-card)",
                                 border: "1px solid var(--border-medium)",
                                 color: "var(--ink-primary)",
-                                fontSize: "11px",
-                                cursor: "pointer",
+                                fontSize: "12px",
                               }}
-                            >
-                              Test Connection
-                            </button>
-                          </div>
-                          {channelTestStatus[ch.platform] && (
-                            <div
-                              style={{
-                                fontSize: "11px",
-                                color: channelTestStatus[ch.platform].error
-                                  ? "#EF4444"
-                                  : "var(--accent-teal)",
-                              }}
-                            >
-                              {channelTestStatus[ch.platform].testing
-                                ? "Testing..."
-                                : channelTestStatus[ch.platform].message ||
-                                  channelTestStatus[ch.platform].error}
+                            />
+                            <div style={{ display: "flex", gap: "8px" }}>
+                              <button
+                                type="button"
+                                disabled={isSaving}
+                                onClick={() => void handleSaveChannel(ch.platform)}
+                                style={{
+                                  padding: "5px 12px",
+                                  borderRadius: "6px",
+                                  background: "var(--accent-teal)",
+                                  border: "none",
+                                  color: "#000000",
+                                  fontSize: "11px",
+                                  fontWeight: 600,
+                                  cursor: isSaving ? "wait" : "pointer",
+                                }}
+                              >
+                                {isSaving ? "Saving..." : "Save Token"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void handleTestChannel(ch.platform, draftToken || undefined)
+                                }
+                                style={{
+                                  padding: "5px 12px",
+                                  borderRadius: "6px",
+                                  background: "var(--bg-card)",
+                                  border: "1px solid var(--border-medium)",
+                                  color: "var(--ink-primary)",
+                                  fontSize: "11px",
+                                  cursor: "pointer",
+                                }}
+                              >
+                                Test Connection
+                              </button>
                             </div>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  );})}
+                            {channelTestStatus[ch.platform] && (
+                              <div
+                                style={{
+                                  fontSize: "11px",
+                                  color: channelTestStatus[ch.platform].error
+                                    ? "#EF4444"
+                                    : "var(--accent-teal)",
+                                }}
+                              >
+                                {channelTestStatus[ch.platform].testing
+                                  ? "Testing..."
+                                  : channelTestStatus[ch.platform].message ||
+                                    channelTestStatus[ch.platform].error}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               </SettingGroup>
 
@@ -4363,9 +4628,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             }
                             const reachable = await gatewayClient.health();
                             if (reachable) {
-                              setReconnectStatus(
-                                "✓ Connected via SSH tunnel at localhost:19496.",
-                              );
+                              setReconnectStatus("✓ Connected via SSH tunnel at localhost:19496.");
                             } else {
                               setReconnectStatus(
                                 `✗ localhost:19496 is unreachable. Start the SSH tunnel first by running: ${tunnelCmd}`,

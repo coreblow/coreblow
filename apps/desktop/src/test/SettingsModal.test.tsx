@@ -2,8 +2,8 @@ import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { SettingsModal, type SettingsModalProps } from "../components/SettingsModal";
-import { storageService, DEFAULT_PREFERENCES } from "../services/storage";
 import { gatewayClient } from "../services/gateway-client";
+import { storageService, DEFAULT_PREFERENCES } from "../services/storage";
 import type { CuratedMemoryFile } from "../types/gateway";
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
@@ -412,9 +412,15 @@ describe("SettingsModal Component", () => {
     const textareas = container.querySelectorAll<HTMLTextAreaElement>("textarea");
     expect(textareas.length).toBe(3);
 
-    const userTextarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Edit USER.md"]');
-    const memoryTextarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Edit MEMORY.md"]');
-    const constraintsTextarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Edit CONSTRAINTS.md"]');
+    const userTextarea = container.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Edit USER.md"]',
+    );
+    const memoryTextarea = container.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Edit MEMORY.md"]',
+    );
+    const constraintsTextarea = container.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Edit CONSTRAINTS.md"]',
+    );
 
     expect(userTextarea).not.toBeNull();
     expect(memoryTextarea).not.toBeNull();
@@ -447,7 +453,10 @@ describe("SettingsModal Component", () => {
       saveButton?.click();
     });
 
-    expect(saveFileSpy).toHaveBeenCalledWith("user", "# User Profile\n- Dark mode\n- Sovereign Teal");
+    expect(saveFileSpy).toHaveBeenCalledWith(
+      "user",
+      "# User Profile\n- Dark mode\n- Sovereign Teal",
+    );
   });
 
   describe("StorageService Export and Import", () => {
@@ -605,7 +614,11 @@ describe("SettingsModal Component", () => {
       });
 
       expect(getCfgSpy).toHaveBeenCalledTimes(2);
-      expect(patchCfgSpy).toHaveBeenNthCalledWith(1, { memory: { backend: "qmd" } }, "hash-hydrated");
+      expect(patchCfgSpy).toHaveBeenNthCalledWith(
+        1,
+        { memory: { backend: "qmd" } },
+        "hash-hydrated",
+      );
       expect(patchCfgSpy).toHaveBeenNthCalledWith(2, { memory: { backend: "qmd" } }, "hash-latest");
     });
 
@@ -657,7 +670,10 @@ describe("SettingsModal Component", () => {
       (window as any).coreblowDesktop = {
         gateway: { ensure: ensureMock },
       };
-      const healthSpy = vi.spyOn(gatewayClient, "health").mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+      const healthSpy = vi
+        .spyOn(gatewayClient, "health")
+        .mockResolvedValueOnce(false)
+        .mockResolvedValueOnce(true);
 
       await act(async () => {
         root.render(
@@ -701,6 +717,54 @@ describe("SettingsModal Component", () => {
       expect(ensureMock).not.toHaveBeenCalled();
       expect(container.textContent).toContain("Connected via SSH tunnel at localhost:19496");
       delete (window as any).coreblowDesktop;
+    });
+
+    it("defaults permissionMode to Workspace and applies 1-Click Security Presets in permissions view", async () => {
+      expect(DEFAULT_PREFERENCES.permissionMode).toBe("Workspace");
+      expect(DEFAULT_PREFERENCES.guardrailsPolicy).toBe("coding-safe");
+
+      const getStatusSpy = vi.spyOn(gatewayClient, "getSecurityStatus").mockResolvedValue({
+        ok: true,
+        sandbox: {
+          available: true,
+          engine: "seatbelt",
+          details: "Apple Seatbelt (sandbox-exec) active",
+        },
+        defaultProfile: "Workspace",
+      });
+      vi.spyOn(gatewayClient, "getGatewayConfig").mockResolvedValue({ ok: false });
+
+      const onUpdatePreferences = vi.fn();
+      await act(async () => {
+        root.render(
+          <SettingsModal
+            {...createProps({
+              initialSection: "permissions",
+              onUpdatePreferences,
+            })}
+          />,
+        );
+      });
+
+      expect(getStatusSpy).toHaveBeenCalled();
+      const badge = container.querySelector('[data-testid="os-sandbox-status-badge"]');
+      expect(badge?.textContent).toContain("Apple Seatbelt (sandbox-exec) active");
+
+      const strictPresetBtn = container.querySelector<HTMLButtonElement>(
+        '[data-testid="preset-public-strict"]',
+      );
+      expect(strictPresetBtn).not.toBeNull();
+      act(() => {
+        strictPresetBtn?.click();
+      });
+
+      expect(onUpdatePreferences).toHaveBeenCalledWith({
+        permissionMode: "Guarded",
+        guardrailsPolicy: "standard",
+        piiMaskingEnabled: true,
+        secretRedactionEnabled: true,
+        checkpointSnapshotLimit: 30,
+      });
     });
   });
 });

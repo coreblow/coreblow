@@ -6,10 +6,10 @@
  * and `/undo` support.
  */
 
-import * as fs from "node:fs";
-import * as path from "node:path";
-import * as os from "node:os";
 import * as crypto from "node:crypto";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 
 export interface FileCheckpoint {
   id: string;
@@ -37,6 +37,65 @@ export class CheckpointManager {
     this.baseDir = customDir ?? path.join(rootDir, "checkpoints");
     this.maxCheckpoints = maxCheckpoints;
     this.ensureDirectory();
+  }
+
+  /**
+   * Updates maximum retained checkpoints on disk (clamped between 5 and 500).
+   */
+  setMaxCheckpoints(limit: number): void {
+    if (Number.isFinite(limit) && limit >= 5) {
+      this.maxCheckpoints = Math.min(500, Math.floor(limit));
+    }
+  }
+
+  /**
+   * Captures snapshots of existing workspace files targeted by destructive terminal
+   * commands (`rm`, `mv`, `sed -i`, `git checkout --`, `git restore`) prior to execution.
+   */
+  checkpointWorkspaceFilesForCommand(
+    command: string,
+    cwd: string,
+    sessionId?: string,
+  ): FileCheckpoint[] {
+    const trimmed = command.trim();
+    if (!trimmed) return [];
+
+    const destructiveCmdRe =
+      /^(?:rm|mv|truncate)\b|\bsed\s+-i|\bperl\s+-pi|\bgit\s+(?:checkout\s+--|restore)\b/;
+    if (!destructiveCmdRe.test(trimmed)) {
+      return [];
+    }
+
+    const normCwd = path.resolve(cwd);
+    const created: FileCheckpoint[] = [];
+    // Split chained commands and tokenize candidate path arguments safely
+    const segments = trimmed.split(/[;&|]+/);
+    for (const seg of segments) {
+      const tokens = seg.trim().split(/\s+/);
+      if (tokens.length < 2) continue;
+      for (let i = 1; i < tokens.length; i++) {
+        const rawTok = tokens[i].replace(/^["']|["']$/g, "");
+        if (!rawTok || rawTok.startsWith("-") || rawTok.includes("*") || rawTok.includes("?")) {
+          continue;
+        }
+        const resolved = path.resolve(normCwd, rawTok);
+        if (resolved !== normCwd && !resolved.startsWith(`${normCwd}${path.sep}`)) {
+          continue;
+        }
+        try {
+          if (fs.existsSync(resolved)) {
+            const stat = fs.statSync(resolved);
+            if (stat.isFile() && stat.size <= 5 * 1024 * 1024) {
+              created.push(this.createCheckpoint(resolved, "terminal", sessionId));
+            }
+          }
+        } catch {
+          // Best-effort snapshot only
+        }
+      }
+    }
+
+    return created;
   }
 
   private ensureDirectory(): void {
