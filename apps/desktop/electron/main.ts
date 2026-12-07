@@ -19,6 +19,9 @@ import {
 let mainWindow: BrowserWindow | null = null;
 let gatewayProcess: ChildProcess | null = null;
 let isGatewayManagedByDesktop = false;
+let isManualGatewayRestart = false;
+let gatewayRespawnTimer: ReturnType<typeof setTimeout> | null = null;
+let gatewayRespawnTimestamps: number[] = [];
 let isHudMode = false;
 let isQuitting = false;
 let trayController: TrayController | null = null;
@@ -255,8 +258,24 @@ async function ensureGatewayDaemon(): Promise<boolean> {
       });
 
       gatewayProcess.on("exit", () => {
+        const wasManaged = isGatewayManagedByDesktop;
         gatewayProcess = null;
         isGatewayManagedByDesktop = false;
+        if (wasManaged && !isQuitting && !isManualGatewayRestart && !gatewayRespawnTimer) {
+          const now = Date.now();
+          gatewayRespawnTimestamps = gatewayRespawnTimestamps.filter((ts) => now - ts < 60_000);
+          if (gatewayRespawnTimestamps.length < 5) {
+            gatewayRespawnTimestamps.push(now);
+            gatewayRespawnTimer = setTimeout(() => {
+              gatewayRespawnTimer = null;
+              if (!isQuitting && !isManualGatewayRestart) {
+                void ensureGatewayDaemon().then((online) => {
+                  trayController?.setGatewayOnline(online);
+                });
+              }
+            }, 1_200);
+          }
+        }
       });
 
       // Poll until listening or timeout with backoff (up to 30 seconds for cold plugin compilation)
@@ -354,24 +373,33 @@ function notifyGatewayRestartOutcome(result: GatewayRestartResult): void {
 }
 
 async function restartGatewayDaemon(): Promise<GatewayRestartResult> {
-  return await restartGatewayWithLifecycle({
-    isManagedByDesktop: () => isGatewayManagedByDesktop,
-    hasManagedProcess: () => gatewayProcess !== null,
-    killManagedProcess: () => {
-      gatewayProcess?.kill();
-    },
-    clearManagedProcess: () => {
-      gatewayProcess = null;
-      isGatewayManagedByDesktop = false;
-    },
-    ensureGatewayDaemon,
-    probeGatewayHealth,
-    runCliGatewayRestart,
-    onOnlineChanged: (online) => {
-      trayController?.setGatewayOnline(online);
-    },
-    notifyUser: notifyGatewayRestartOutcome,
-  });
+  isManualGatewayRestart = true;
+  if (gatewayRespawnTimer) {
+    clearTimeout(gatewayRespawnTimer);
+    gatewayRespawnTimer = null;
+  }
+  try {
+    return await restartGatewayWithLifecycle({
+      isManagedByDesktop: () => isGatewayManagedByDesktop,
+      hasManagedProcess: () => gatewayProcess !== null,
+      killManagedProcess: () => {
+        gatewayProcess?.kill();
+      },
+      clearManagedProcess: () => {
+        gatewayProcess = null;
+        isGatewayManagedByDesktop = false;
+      },
+      ensureGatewayDaemon,
+      probeGatewayHealth,
+      runCliGatewayRestart,
+      onOnlineChanged: (online) => {
+        trayController?.setGatewayOnline(online);
+      },
+      notifyUser: notifyGatewayRestartOutcome,
+    });
+  } finally {
+    isManualGatewayRestart = false;
+  }
 }
 
 function createWindow(): void {
@@ -842,6 +870,10 @@ app.whenReady().then(async () => {
 
 app.on("before-quit", () => {
   isQuitting = true;
+  if (gatewayRespawnTimer) {
+    clearTimeout(gatewayRespawnTimer);
+    gatewayRespawnTimer = null;
+  }
   if (gatewayHealthTimer) {
     clearInterval(gatewayHealthTimer);
     gatewayHealthTimer = null;

@@ -51,4 +51,10 @@ describe("buildGatewayReloadPlan()", () => {
     const plan = buildGatewayReloadPlan(["gateway.auth"]);
     expect(plan.restartGateway).toBe(true);
   });
+
+  it("provider auth.profiles path is treated as noop without restarting gateway", () => {
+    const plan = buildGatewayReloadPlan(["auth.profiles.openrouter:default"]);
+    expect(plan.restartGateway).toBe(false);
+    expect(plan.noopPaths).toContain("auth.profiles.openrouter:default");
+  });
 });
