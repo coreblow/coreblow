@@ -9,6 +9,12 @@ import { createTrayController, type TrayController } from "./tray";
 import { formatUpdateStatusLabel, initUpdater, type UpdaterController } from "./updater";
 import { openExternalTerminal, resolveExternalTerminalCwd } from "./terminal-launcher";
 import { restartGatewayWithLifecycle, type GatewayRestartResult } from "./gateway-lifecycle";
+import {
+  assertTrustedIpcSender,
+  isSafeExternalUrl,
+  isTrustedRendererUrl,
+  type TrustedRendererOptions,
+} from "./ipc-guard";
 
 let mainWindow: BrowserWindow | null = null;
 let gatewayProcess: ChildProcess | null = null;
@@ -400,10 +406,23 @@ function createWindow(): void {
   });
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith("http:") || url.startsWith("https:")) {
+    if (isSafeExternalUrl(url)) {
       shell.openExternal(url);
     }
     return { action: "deny" };
+  });
+
+  mainWindow.webContents.on("will-navigate", (event, url) => {
+    if (!isTrustedRendererUrl(url, getTrustedRendererOptions())) {
+      event.preventDefault();
+      if (isSafeExternalUrl(url)) {
+        shell.openExternal(url);
+      }
+    }
+  });
+
+  mainWindow.webContents.on("will-attach-webview", (event) => {
+    event.preventDefault();
   });
 
   const sendFullscreenState = () => {
@@ -447,7 +466,27 @@ function createWindow(): void {
 
 // ─── IPC Handlers ──────────────────────────────────────────────────────────
 
-ipcMain.handle("coreblow:dialog:selectDirectory", async () => {
+function getTrustedRendererOptions(): TrustedRendererOptions {
+  return {
+    devServerUrl: process.env.VITE_DEV_SERVER_URL,
+    allowedDistDirs: [
+      path.join(__dirname, "../dist"),
+      path.join(app.getAppPath(), "dist"),
+    ],
+  };
+}
+
+function handleTrustedIpc<Args extends unknown[], Result>(
+  channel: string,
+  handler: (event: Electron.IpcMainInvokeEvent, ...args: Args) => Result | Promise<Result>,
+): void {
+  ipcMain.handle(channel, (event, ...args) => {
+    assertTrustedIpcSender(event, getTrustedRendererOptions());
+    return handler(event, ...(args as Args));
+  });
+}
+
+handleTrustedIpc("coreblow:dialog:selectDirectory", async () => {
   if (!mainWindow) return null;
   const result = await dialog.showOpenDialog(mainWindow, {
     properties: ["openDirectory", "createDirectory"],
@@ -459,7 +498,7 @@ ipcMain.handle("coreblow:dialog:selectDirectory", async () => {
   return result.filePaths[0];
 });
 
-ipcMain.handle("coreblow:dialog:selectFiles", async (_event, options) => {
+handleTrustedIpc("coreblow:dialog:selectFiles", async (_event, options?: { title?: string; filters?: Electron.FileFilter[] }) => {
   if (!mainWindow) return [];
   const result = await dialog.showOpenDialog(mainWindow, {
     properties: ["openFile", "multiSelections"],
@@ -472,32 +511,32 @@ ipcMain.handle("coreblow:dialog:selectFiles", async (_event, options) => {
   return result.filePaths;
 });
 
-ipcMain.handle("coreblow:clipboard:readText", () => {
+handleTrustedIpc("coreblow:clipboard:readText", () => {
   return clipboard.readText();
 });
 
-ipcMain.handle("coreblow:clipboard:writeText", (_event, text: string) => {
+handleTrustedIpc("coreblow:clipboard:writeText", (_event, text: string) => {
   clipboard.writeText(text);
   return true;
 });
 
-ipcMain.handle("coreblow:gateway:health", async () => {
+handleTrustedIpc("coreblow:gateway:health", async () => {
   return await probeGatewayHealth();
 });
 
-ipcMain.handle("coreblow:gateway:getUrl", () => {
+handleTrustedIpc("coreblow:gateway:getUrl", () => {
   return GATEWAY_BASE_URL;
 });
 
-ipcMain.handle("coreblow:gateway:getAuthToken", () => {
+handleTrustedIpc("coreblow:gateway:getAuthToken", () => {
   return resolveLocalGatewayAuthToken();
 });
 
-ipcMain.handle("coreblow:gateway:ensure", async () => {
+handleTrustedIpc("coreblow:gateway:ensure", async () => {
   return await ensureGatewayDaemon();
 });
 
-ipcMain.handle("coreblow:gateway:restart", async () => {
+handleTrustedIpc("coreblow:gateway:restart", async () => {
   return await restartGatewayDaemon();
 });
 
@@ -548,7 +587,7 @@ function getAugmentedEnv(): Record<string, string> {
   } as Record<string, string>;
 }
 
-ipcMain.handle("coreblow:terminal:exec", async (_event, { command, cwd }: { command: string; cwd?: string }) => {
+handleTrustedIpc("coreblow:terminal:exec", async (_event, { command, cwd }: { command: string; cwd?: string }) => {
   const targetCwd = cwd && fs.existsSync(cwd) ? cwd : findProjectRoot();
   const shellPath = getDefaultShell();
 
@@ -573,14 +612,14 @@ ipcMain.handle("coreblow:terminal:exec", async (_event, { command, cwd }: { comm
   });
 });
 
-ipcMain.handle("coreblow:terminal:openExternal", async (_event, { cwd }: { cwd?: string } = {}) => {
+handleTrustedIpc("coreblow:terminal:openExternal", async (_event, { cwd }: { cwd?: string } = {}) => {
   return await openExternalTerminal({
     cwd,
     fallbackDir: findProjectRoot(),
   });
 });
 
-ipcMain.handle("coreblow:terminal:getInfo", async (_event, { cwd }: { cwd?: string } = {}) => {
+handleTrustedIpc("coreblow:terminal:getInfo", async (_event, { cwd }: { cwd?: string } = {}) => {
   const targetCwd = resolveExternalTerminalCwd(cwd, findProjectRoot());
   let username = "user";
   let hostname = "localhost";
@@ -601,13 +640,13 @@ ipcMain.handle("coreblow:terminal:getInfo", async (_event, { cwd }: { cwd?: stri
 
 // ─── Session Handoff ───────────────────────────────────────────────────────
 
-ipcMain.handle("coreblow:session:getInitialSessionId", () => {
+handleTrustedIpc("coreblow:session:getInitialSessionId", () => {
   return currentHandoffSessionId;
 });
 
 // ─── OS Keychain Encryption (safeStorage) ──────────────────────────────────
 
-ipcMain.handle("coreblow:vault:isAvailable", () => {
+handleTrustedIpc("coreblow:vault:isAvailable", () => {
   try {
     return safeStorage.isEncryptionAvailable();
   } catch {
@@ -615,7 +654,7 @@ ipcMain.handle("coreblow:vault:isAvailable", () => {
   }
 });
 
-ipcMain.handle("coreblow:vault:encrypt", (_event, plain: string) => {
+handleTrustedIpc("coreblow:vault:encrypt", (_event, plain: string) => {
   try {
     if (!plain || typeof plain !== "string") return "";
     if (!safeStorage.isEncryptionAvailable()) {
@@ -628,7 +667,7 @@ ipcMain.handle("coreblow:vault:encrypt", (_event, plain: string) => {
   }
 });
 
-ipcMain.handle("coreblow:vault:decrypt", (_event, cipherB64: string) => {
+handleTrustedIpc("coreblow:vault:decrypt", (_event, cipherB64: string) => {
   try {
     if (!cipherB64 || typeof cipherB64 !== "string") return "";
     if (!safeStorage.isEncryptionAvailable()) {
@@ -641,11 +680,11 @@ ipcMain.handle("coreblow:vault:decrypt", (_event, cipherB64: string) => {
   }
 });
 
-ipcMain.handle("coreblow:window:minimize", () => {
+handleTrustedIpc("coreblow:window:minimize", () => {
   mainWindow?.minimize();
 });
 
-ipcMain.handle("coreblow:window:maximize", () => {
+handleTrustedIpc("coreblow:window:maximize", () => {
   if (mainWindow?.isMaximized()) {
     mainWindow.unmaximize();
   } else {
@@ -653,15 +692,15 @@ ipcMain.handle("coreblow:window:maximize", () => {
   }
 });
 
-ipcMain.handle("coreblow:window:close", () => {
+handleTrustedIpc("coreblow:window:close", () => {
   mainWindow?.close();
 });
 
-ipcMain.handle("coreblow:window:isMaximized", () => {
+handleTrustedIpc("coreblow:window:isMaximized", () => {
   return mainWindow?.isMaximized() ?? false;
 });
 
-ipcMain.handle("coreblow:window:toggleHud", () => {
+handleTrustedIpc("coreblow:window:toggleHud", () => {
   if (!mainWindow || mainWindow.isDestroyed()) return false;
   if (!isHudMode) {
     if (mainWindow.isFullScreen()) {
@@ -690,7 +729,7 @@ ipcMain.handle("coreblow:window:toggleHud", () => {
   return isHudMode;
 });
 
-ipcMain.handle("coreblow:screen:captureActive", async () => {
+handleTrustedIpc("coreblow:screen:captureActive", async () => {
   if (mainWindow && !mainWindow.isDestroyed()) {
     const consent = await dialog.showMessageBox(mainWindow, {
       type: "question",
@@ -720,7 +759,7 @@ ipcMain.handle("coreblow:screen:captureActive", async () => {
   return capturePath;
 });
 
-ipcMain.handle("coreblow:diagnostics:openLogs", async () => {
+handleTrustedIpc("coreblow:diagnostics:openLogs", async () => {
   try {
     const logsDir = app.getPath("logs");
     if (!fs.existsSync(logsDir)) {
