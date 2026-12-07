@@ -39,13 +39,21 @@ vi.mock("../../runtime-api.js", () => ({
   loadOutboundMediaFromUrl: mockState.loadOutboundMediaFromUrl,
 }));
 
-vi.mock("coreblow/plugin-sdk/config-runtime", () => ({
-  resolveMarkdownTableMode: vi.fn(() => "off"),
-}));
+vi.mock("coreblow/plugin-sdk/config-runtime", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("coreblow/plugin-sdk/config-runtime")>();
+  return {
+    ...actual,
+    resolveMarkdownTableMode: vi.fn(() => "off"),
+  };
+});
 
-vi.mock("coreblow/plugin-sdk/text-runtime", () => ({
-  convertMarkdownTables: vi.fn((text: string) => text),
-}));
+vi.mock("coreblow/plugin-sdk/text-runtime", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("coreblow/plugin-sdk/text-runtime")>();
+  return {
+    ...actual,
+    convertMarkdownTables: vi.fn((text: string) => text),
+  };
+});
 
 vi.mock("./accounts.js", () => ({
   resolveMattermostAccount: mockState.resolveMattermostAccount,

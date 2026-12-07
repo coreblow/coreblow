@@ -47,9 +47,13 @@ vi.mock("@line/bot-sdk", () => ({
   messagingApi: { MessagingApiClient: MessagingApiClientMock },
 }));
 
-vi.mock("coreblow/plugin-sdk/config-runtime", () => ({
-  loadConfig: loadConfigMock,
-}));
+vi.mock("coreblow/plugin-sdk/config-runtime", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("coreblow/plugin-sdk/config-runtime")>();
+  return {
+    ...actual,
+    loadConfig: loadConfigMock,
+  };
+});
 
 vi.mock("./accounts.js", () => ({
   resolveLineAccount: resolveLineAccountMock,
@@ -59,9 +63,13 @@ vi.mock("./channel-access-token.js", () => ({
   resolveLineChannelAccessToken: resolveLineChannelAccessTokenMock,
 }));
 
-vi.mock("coreblow/plugin-sdk/channel-runtime", () => ({
-  recordChannelActivity: recordChannelActivityMock,
-}));
+vi.mock("coreblow/plugin-sdk/channel-runtime", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("coreblow/plugin-sdk/channel-runtime")>();
+  return {
+    ...actual,
+    recordChannelActivity: recordChannelActivityMock,
+  };
+});
 
 vi.mock("coreblow/plugin-sdk/runtime-env", async (importOriginal) => {
   const actual = await importOriginal<typeof import("coreblow/plugin-sdk/runtime-env")>();

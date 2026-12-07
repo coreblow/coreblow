@@ -226,6 +226,7 @@ export const FirstRunWizard: React.FC<FirstRunWizardProps> = ({
   const [providerIndex, setProviderIndex] = useState(() =>
     hasInitialProvider ? initialProviderIdx : 0,
   );
+  const providerIndexRef = useRef(hasInitialProvider ? initialProviderIdx : 0);
   const [credentialField, setCredentialField] = useState<CustomCredentialField>("baseUrl");
   const [apiKey, setApiKey] = useState("");
   const [baseUrl, setBaseUrl] = useState("");
@@ -359,14 +360,19 @@ export const FirstRunWizard: React.FC<FirstRunWizardProps> = ({
       // Step 2: Provider selection
       if (step === "provider") {
         if (key.upArrow) {
-          setProviderIndex((prev) => Math.max(0, prev - 1));
+          const nextIdx = Math.max(0, providerIndexRef.current - 1);
+          providerIndexRef.current = nextIdx;
+          setProviderIndex(nextIdx);
           setModelIndex(0);
         } else if (key.downArrow) {
-          setProviderIndex((prev) => Math.min(PROVIDERS.length - 1, prev + 1));
+          const nextIdx = Math.min(PROVIDERS.length - 1, providerIndexRef.current + 1);
+          providerIndexRef.current = nextIdx;
+          setProviderIndex(nextIdx);
           setModelIndex(0);
         } else if (key.return) {
+          const activeProvider = PROVIDERS[providerIndexRef.current] || selectedProvider;
           setErrorMsg(null);
-          if (selectedProvider.id === "ollama") {
+          if (activeProvider.id === "ollama") {
             setStep("model");
           } else {
             setCredentialField("baseUrl");

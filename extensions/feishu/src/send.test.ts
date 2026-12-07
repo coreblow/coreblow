@@ -23,13 +23,21 @@ const {
   mockRuntimeResolveMarkdownTableMode: vi.fn(() => "preserve"),
 }));
 
-vi.mock("coreblow/plugin-sdk/config-runtime", () => ({
-  resolveMarkdownTableMode: mockResolveMarkdownTableMode,
-}));
+vi.mock("coreblow/plugin-sdk/config-runtime", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("coreblow/plugin-sdk/config-runtime")>();
+  return {
+    ...actual,
+    resolveMarkdownTableMode: mockResolveMarkdownTableMode,
+  };
+});
 
-vi.mock("coreblow/plugin-sdk/text-runtime", () => ({
-  convertMarkdownTables: mockConvertMarkdownTables,
-}));
+vi.mock("coreblow/plugin-sdk/text-runtime", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("coreblow/plugin-sdk/text-runtime")>();
+  return {
+    ...actual,
+    convertMarkdownTables: mockConvertMarkdownTables,
+  };
+});
 
 vi.mock("./client.js", () => ({
   createFeishuClient: mockCreateFeishuClient,

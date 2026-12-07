@@ -24,6 +24,10 @@ import {
 import type { CoreBlowConfig } from "../../config/types.js";
 import { FirstRunWizard, WIZARD_PROVIDERS, fetchCustomEndpointModels } from "./FirstRunWizard.js";
 
+function stripAnsi(value: string): string {
+  return value.replace(/\x1b\[[0-9;]*m/g, "");
+}
+
 function createWizardHarness(
   props: {
     onComplete?: (setup: ProviderSetupParams) => void;
@@ -64,15 +68,64 @@ function createWizardHarness(
     },
   );
 
-  const send = async (data: string, waitMs = 30) => {
-    stdin.write(data);
-    await new Promise((r) => setTimeout(r, waitMs));
-  };
-
   const fullOutput = () => chunks.join("");
   const lastChunk = () => chunks[chunks.length - 1] ?? "";
+  const plainLastChunk = () => stripAnsi(lastChunk());
 
-  return { stdin, stdout, chunks, send, fullOutput, lastChunk, onComplete, onCancel, instance };
+  const waitFor = async (predicate: () => boolean, timeoutMs = 2000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (predicate()) {
+        return;
+      }
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    if (!predicate()) {
+      throw new Error(
+        `Timed out after ${timeoutMs}ms waiting for wizard UI state. Last rendered chunk:\n${plainLastChunk()}`,
+      );
+    }
+  };
+
+  const send = async (data: string, waitMs = 30) => {
+    const beforeCount = chunks.length;
+    stdin.write(data);
+    const deadline = Date.now() + Math.max(waitMs, 40);
+    while (Date.now() < deadline && chunks.length === beforeCount) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    await new Promise((r) => setTimeout(r, Math.min(waitMs, 20)));
+  };
+
+  const sendAndWait = async (data: string, predicate: () => boolean, timeoutMs = 2000) => {
+    stdin.write(data);
+    await waitFor(predicate, timeoutMs);
+  };
+
+  const selectProvider = async (providerId: string) => {
+    const targetIdx = WIZARD_PROVIDERS.findIndex((p) => p.id === providerId);
+    expect(targetIdx).toBeGreaterThanOrEqual(0);
+    for (let i = 1; i <= targetIdx; i += 1) {
+      const expectedLabel = WIZARD_PROVIDERS[i]!.label;
+      await sendAndWait("\x1b[B", () => plainLastChunk().includes(`❯ ${expectedLabel}`));
+    }
+  };
+
+  return {
+    stdin,
+    stdout,
+    chunks,
+    send,
+    sendAndWait,
+    waitFor,
+    selectProvider,
+    fullOutput,
+    lastChunk,
+    plainLastChunk,
+    onComplete,
+    onCancel,
+    instance,
+  };
 }
 
 describe("FirstRunWizard setup-state", () => {
@@ -264,28 +317,32 @@ describe("FirstRunWizard setup-state", () => {
 
   it("steps back through wizard stages on Esc and calls onCancel on step 1", async () => {
     const h = createWizardHarness();
-    await new Promise((r) => setTimeout(r, 30));
+    await h.waitFor(() => h.plainLastChunk().includes("1. Workspace Mode & Theme"));
     expect(h.fullOutput()).toContain("1. Workspace Mode & Theme");
 
     // Advance step 1 -> step 2 (provider) -> step 3 (credentials)
-    await h.send("\r");
+    await h.sendAndWait("\r", () =>
+      h.plainLastChunk().includes("2. Choose Your Primary LLM Provider"),
+    );
     expect(h.fullOutput()).toContain("2. Choose Your Primary LLM Provider");
-    await h.send("\r");
+    await h.sendAndWait("\r", () => h.plainLastChunk().includes("Enter API Key"));
     expect(h.fullOutput()).toContain("Enter API Key");
     // Standard placeholder should be dim/italic, never bright accent orange for sk-ant-api03-...
     expect(h.lastChunk()).not.toContain("\x1b[38;2;233;84;32msk-ant-api03-...");
     expect(h.lastChunk()).not.toContain("\x1b[38;2;234;88;12msk-ant-api03-...");
 
     // Esc from credentials -> provider (does NOT cancel)
-    await h.send("\x1b");
+    await h.sendAndWait("\x1b", () =>
+      h.plainLastChunk().includes("2. Choose Your Primary LLM Provider"),
+    );
     expect(h.onCancel).not.toHaveBeenCalled();
 
     // Esc from provider -> mode_theme (does NOT cancel)
-    await h.send("\x1b");
+    await h.sendAndWait("\x1b", () => h.plainLastChunk().includes("1. Workspace Mode & Theme"));
     expect(h.onCancel).not.toHaveBeenCalled();
 
     // Esc from mode_theme -> calls onCancel
-    await h.send("\x1b");
+    await h.sendAndWait("\x1b", () => (h.onCancel as ReturnType<typeof vi.fn>).mock.calls.length === 1);
     expect(h.onCancel).toHaveBeenCalledTimes(1);
     h.instance.unmount();
   });
@@ -293,20 +350,20 @@ describe("FirstRunWizard setup-state", () => {
   it("handles Custom OpenAI-Compatible Endpoint with empty default Base URL, full keyboard editing, optional API Key, and custom Model ID", async () => {
     const onComplete = vi.fn();
     const h = createWizardHarness({ onComplete });
-    await new Promise((r) => setTimeout(r, 30));
+    await h.waitFor(() => h.plainLastChunk().includes("1. Workspace Mode & Theme"));
 
     // Step 1 -> Step 2 (provider)
-    await h.send("\r");
+    await h.sendAndWait("\r", () =>
+      h.plainLastChunk().includes("2. Choose Your Primary LLM Provider"),
+    );
     const customIdx = WIZARD_PROVIDERS.findIndex((p) => p.id === "custom");
     expect(customIdx).toBeGreaterThan(0);
-    for (let i = 0; i < customIdx; i += 1) {
-      await h.send("\x1b[B", 15);
-    }
-    expect(h.lastChunk()).toContain("Custom OpenAI-Compatible Endpoint");
+    await h.selectProvider("custom");
+    expect(h.plainLastChunk()).toContain("❯ Custom OpenAI-Compatible Endpoint");
 
     // Enter Custom credentials step
-    await h.send("\r");
-    const initialCredScreen = h.lastChunk();
+    await h.sendAndWait("\r", () => h.plainLastChunk().includes("Base URL:"));
+    const initialCredScreen = h.plainLastChunk();
     expect(initialCredScreen).toContain("Base URL:");
     expect(initialCredScreen).toContain("API Key:");
     expect(initialCredScreen).not.toContain("COREBLOW_CUSTOM_BASE_URL");
@@ -315,57 +372,79 @@ describe("FirstRunWizard setup-state", () => {
     expect(h.fullOutput()).not.toContain("my-llm.local");
 
     // Submitting empty Base URL shows validation error and stays in credentials
-    await h.send("\r");
-    expect(h.lastChunk()).toContain("Base URL must be a valid http:// or https:// URL");
+    await h.sendAndWait("\r", () =>
+      h.plainLastChunk().includes("Base URL must be a valid http:// or https:// URL"),
+    );
+    expect(h.plainLastChunk()).toContain("Base URL must be a valid http:// or https:// URL");
 
     // Type typo URL, test Backspace deletion and Ctrl+U clear
-    await h.send("http://bad-urlx");
-    expect(h.lastChunk()).toContain("http://bad-urlx");
-    await h.send("\x7f");
-    expect(h.lastChunk()).toContain("http://bad-url");
-    await h.send("\x15");
-    expect(h.lastChunk()).not.toContain("http://bad-url");
+    await h.sendAndWait("http://bad-urlx", () => h.plainLastChunk().includes("http://bad-urlx"));
+    expect(h.plainLastChunk()).toContain("http://bad-urlx");
+    await h.sendAndWait(
+      "\x7f",
+      () =>
+        h.plainLastChunk().includes("http://bad-url") &&
+        !h.plainLastChunk().includes("http://bad-urlx"),
+    );
+    expect(h.plainLastChunk()).toContain("http://bad-url");
+    await h.sendAndWait("\x15", () => !h.plainLastChunk().includes("http://bad-url"));
+    expect(h.plainLastChunk()).not.toContain("http://bad-url");
 
     // Enter real Base URL and advance to API Key
-    await h.send("http://localhost:20128/v1");
-    expect(h.lastChunk()).toContain("http://localhost:20128/v1");
-    await h.send("\r");
+    await h.sendAndWait("http://localhost:20128/v1", () =>
+      h.plainLastChunk().includes("❯ Base URL: http://localhost:20128/v1"),
+    );
+    expect(h.plainLastChunk()).toContain("❯ Base URL: http://localhost:20128/v1");
+    await h.sendAndWait("\r", () => h.plainLastChunk().includes("❯ API Key:"));
 
     // Edit masked API Key, test Backspace + Ctrl+U, then type final key
-    await h.send("secret12");
-    expect(h.lastChunk()).toContain("••••••••");
-    expect(h.lastChunk()).not.toContain("secret12");
-    await h.send("\x7f");
-    expect(h.lastChunk()).toContain("•••••••");
-    await h.send("\x15");
-    await h.send("sk-custom-token");
+    await h.sendAndWait("secret12", () => h.plainLastChunk().includes("••••••••"));
+    expect(h.plainLastChunk()).toContain("••••••••");
+    expect(h.plainLastChunk()).not.toContain("secret12");
+    await h.sendAndWait(
+      "\x7f",
+      () =>
+        h.plainLastChunk().includes("•••••••") && !h.plainLastChunk().includes("••••••••"),
+    );
+    expect(h.plainLastChunk()).toContain("•••••••");
+    await h.sendAndWait("\x15", () => !h.plainLastChunk().includes("•"));
+    await h.sendAndWait("sk-custom-token", () =>
+      h.plainLastChunk().includes("•".repeat("sk-custom-token".length)),
+    );
 
     // Test Tab / Up / Down field switching & Esc back-one-field behavior
-    await h.send("\x1b");
+    await h.sendAndWait("\x1b", () => h.plainLastChunk().includes("❯ Base URL:"));
     // Esc from apiKey stepped back to baseUrl; press Down to return to apiKey
-    await h.send("\x1b[B");
-    await h.send("\t"); // toggles to baseUrl
-    await h.send("\t"); // toggles back to apiKey
+    await h.sendAndWait("\x1b[B", () => h.plainLastChunk().includes("❯ API Key:"));
+    await h.sendAndWait("\t", () => h.plainLastChunk().includes("❯ Base URL:")); // toggles to baseUrl
+    await h.sendAndWait("\t", () => h.plainLastChunk().includes("❯ API Key:")); // toggles back to apiKey
 
     // Enter from apiKey advances to Model ID step
-    await h.send("\r", 50);
-    expect(h.lastChunk()).toContain("3. Enter Model ID (Custom OpenAI-Compatible Endpoint)");
-    expect(h.lastChunk()).not.toContain("custom/default");
+    await h.sendAndWait("\r", () =>
+      h.plainLastChunk().includes("3. Enter Model ID (Custom OpenAI-Compatible Endpoint)"),
+    );
+    expect(h.plainLastChunk()).toContain("3. Enter Model ID (Custom OpenAI-Compatible Endpoint)");
+    expect(h.plainLastChunk()).not.toContain("custom/default");
 
     // Empty Model ID cannot be submitted
-    await h.send("\r");
-    expect(h.lastChunk()).toContain("Model ID cannot be empty");
+    await h.sendAndWait("\r", () => h.plainLastChunk().includes("Model ID cannot be empty"));
+    expect(h.plainLastChunk()).toContain("Model ID cannot be empty");
 
     // Type typo model ID, Ctrl+U clear, then type real bare model ID
-    await h.send("wrong-model");
-    await h.send("\x15");
-    await h.send("supergratix");
-    await h.send("\x7f");
-    await h.send("s");
-    expect(h.lastChunk()).toContain("supergratis");
+    await h.sendAndWait("wrong-model", () => h.plainLastChunk().includes("wrong-model"));
+    await h.sendAndWait("\x15", () => !h.plainLastChunk().includes("wrong-model"));
+    await h.sendAndWait("supergratix", () => h.plainLastChunk().includes("supergratix"));
+    await h.sendAndWait(
+      "\x7f",
+      () =>
+        h.plainLastChunk().includes("supergrati") &&
+        !h.plainLastChunk().includes("supergratix"),
+    );
+    await h.sendAndWait("s", () => h.plainLastChunk().includes("supergratis"));
+    expect(h.plainLastChunk()).toContain("supergratis");
 
     // Finish setup
-    await h.send("\r", 80);
+    await h.sendAndWait("\r", () => onComplete.mock.calls.length === 1);
     expect(onComplete).toHaveBeenCalledTimes(1);
     expect(onComplete).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -389,20 +468,23 @@ describe("FirstRunWizard setup-state", () => {
   it("allows skipping optional API Key for local custom endpoint", async () => {
     const onComplete = vi.fn();
     const h = createWizardHarness({ onComplete });
-    await new Promise((r) => setTimeout(r, 30));
+    await h.waitFor(() => h.plainLastChunk().includes("1. Workspace Mode & Theme"));
 
-    await h.send("\r"); // -> provider
-    const customIdx = WIZARD_PROVIDERS.findIndex((p) => p.id === "custom");
-    for (let i = 0; i < customIdx; i += 1) {
-      await h.send("\x1b[B", 15);
-    }
-    await h.send("\r"); // -> custom credentials
-    await h.send("http://127.0.0.1:11434/v1");
-    await h.send("\r"); // -> apiKey (empty)
-    await h.send("\r", 50); // -> model ID step allowed with empty apiKey
-    expect(h.lastChunk()).toContain("3. Enter Model ID (Custom OpenAI-Compatible Endpoint)");
-    await h.send("qwen2.5-coder");
-    await h.send("\r", 80);
+    await h.sendAndWait("\r", () =>
+      h.plainLastChunk().includes("2. Choose Your Primary LLM Provider"),
+    );
+    await h.selectProvider("custom");
+    await h.sendAndWait("\r", () => h.plainLastChunk().includes("Base URL:"));
+    await h.sendAndWait("http://127.0.0.1:11434/v1", () =>
+      h.plainLastChunk().includes("http://127.0.0.1:11434/v1"),
+    );
+    await h.sendAndWait("\r", () => h.plainLastChunk().includes("❯ API Key:")); // -> apiKey (empty)
+    await h.sendAndWait("\r", () =>
+      h.plainLastChunk().includes("3. Enter Model ID (Custom OpenAI-Compatible Endpoint)"),
+    ); // -> model ID step allowed with empty apiKey
+    expect(h.plainLastChunk()).toContain("3. Enter Model ID (Custom OpenAI-Compatible Endpoint)");
+    await h.sendAndWait("qwen2.5-coder", () => h.plainLastChunk().includes("qwen2.5-coder"));
+    await h.sendAndWait("\r", () => onComplete.mock.calls.length === 1);
 
     expect(onComplete).toHaveBeenCalledTimes(1);
     expect(onComplete).toHaveBeenCalledWith(
@@ -444,36 +526,51 @@ describe("FirstRunWizard setup-state", () => {
 
     const onComplete = vi.fn();
     const h = createWizardHarness({ onComplete });
-    await new Promise((r) => setTimeout(r, 30));
+    await h.waitFor(() => h.plainLastChunk().includes("1. Workspace Mode & Theme"));
 
-    await h.send("\r"); // -> provider
-    const customIdx = WIZARD_PROVIDERS.findIndex((p) => p.id === "custom");
-    for (let i = 0; i < customIdx; i += 1) {
-      await h.send("\x1b[B", 15);
-    }
-    await h.send("\r"); // -> credentials
-    await h.send("http://localhost:20128/v1");
-    await h.send("\r"); // -> apiKey
-    await h.send("sk-proxy-123");
-    await h.send("\r", 60); // -> model auto-fetch
+    await h.sendAndWait("\r", () =>
+      h.plainLastChunk().includes("2. Choose Your Primary LLM Provider"),
+    );
+    await h.selectProvider("custom");
+    await h.sendAndWait("\r", () => h.plainLastChunk().includes("Base URL:"));
+    await h.sendAndWait("http://localhost:20128/v1", () =>
+      h.plainLastChunk().includes("❯ Base URL: http://localhost:20128/v1"),
+    );
+    await h.sendAndWait("\r", () => h.plainLastChunk().includes("❯ API Key:"));
+    await h.sendAndWait("sk-proxy-123", () =>
+      h.plainLastChunk().includes("•".repeat("sk-proxy-123".length)),
+    );
+    await h.sendAndWait("\r", () =>
+      h.plainLastChunk().includes(
+        "3. Select Model from Endpoint (Custom OpenAI-Compatible Endpoint)",
+      ),
+    );
 
-    expect(h.lastChunk()).toContain(
+    expect(h.plainLastChunk()).toContain(
       "3. Select Model from Endpoint (Custom OpenAI-Compatible Endpoint)",
     );
-    expect(h.lastChunk()).toContain("gpt-4o-mini");
-    expect(h.lastChunk()).toContain("ag/gemini-4-hydrogen-medium");
+    expect(h.plainLastChunk()).toContain("gpt-4o-mini");
+    expect(h.plainLastChunk()).toContain("ag/gemini-4-hydrogen-medium");
 
     // Tab switches to manual entry and Tab back switches to fetched list
-    await h.send("\t");
-    expect(h.lastChunk()).toContain("3. Enter Model ID (Custom OpenAI-Compatible Endpoint)");
-    await h.send("\t");
-    expect(h.lastChunk()).toContain(
+    await h.sendAndWait("\t", () =>
+      h.plainLastChunk().includes("3. Enter Model ID (Custom OpenAI-Compatible Endpoint)"),
+    );
+    expect(h.plainLastChunk()).toContain("3. Enter Model ID (Custom OpenAI-Compatible Endpoint)");
+    await h.sendAndWait("\t", () =>
+      h.plainLastChunk().includes(
+        "3. Select Model from Endpoint (Custom OpenAI-Compatible Endpoint)",
+      ),
+    );
+    expect(h.plainLastChunk()).toContain(
       "3. Select Model from Endpoint (Custom OpenAI-Compatible Endpoint)",
     );
 
     // Select second fetched model ("ag/gemini-4-hydrogen-medium") and finish setup
-    await h.send("\x1b[B", 20);
-    await h.send("\r", 80);
+    await h.sendAndWait("\x1b[B", () =>
+      h.plainLastChunk().includes("❯ ag/gemini-4-hydrogen-medium"),
+    );
+    await h.sendAndWait("\r", () => onComplete.mock.calls.length === 1);
 
     expect(onComplete).toHaveBeenCalledWith(
       expect.objectContaining({
