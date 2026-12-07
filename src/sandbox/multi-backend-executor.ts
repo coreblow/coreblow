@@ -244,6 +244,24 @@ async function executeCloudProviderBackend(
   }
 }
 
+export function buildSshArgs(rawHost: string, cmd: string): string[] {
+  const host = rawHost.trim();
+  if (!host || host.startsWith("-") || /[\s\0\r\n]/.test(host)) {
+    throw new Error(
+      `Invalid SSH remote host "${rawHost}": host must not start with '-' or contain whitespace/control characters.`,
+    );
+  }
+  return [
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    "ConnectTimeout=5",
+    "--",
+    host,
+    cmd,
+  ];
+}
+
 /**
  * Deterministically executes a shell command or code block on the chosen backend.
  */
@@ -323,7 +341,7 @@ export async function executeOnBackend(options: BackendExecuteOptions): Promise<
     }
 
     case "ssh": {
-      const host = options.remoteHost || process.env.COREBLOW_SSH_HOST;
+      const host = (options.remoteHost || process.env.COREBLOW_SSH_HOST)?.trim();
       if (!host) {
         return {
           success: false,
@@ -336,14 +354,22 @@ export async function executeOnBackend(options: BackendExecuteOptions): Promise<
       }
 
       const cmd = options.command || options.code || "echo 'No command provided'";
-      return new Promise<BackendExecuteResult>((resolve) => {
-        const sshArgs = [
-          "-o", "BatchMode=yes",
-          "-o", "ConnectTimeout=5",
-          host,
-          cmd,
-        ];
+      let sshArgs: string[];
+      try {
+        sshArgs = buildSshArgs(host, cmd);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        return {
+          success: false,
+          output: message,
+          exitCode: 1,
+          backend: "ssh",
+          durationMs: Date.now() - start,
+          error: "SSH_INVALID_HOST",
+        };
+      }
 
+      return new Promise<BackendExecuteResult>((resolve) => {
         const child = childProcess.spawn("ssh", sshArgs, {
           timeout: timeoutMs,
         });

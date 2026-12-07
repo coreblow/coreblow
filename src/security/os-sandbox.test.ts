@@ -52,6 +52,26 @@ describe("os-sandbox", () => {
       expect(isCommandExcludedFromSandbox("pnpm test")).toBe(false);
       expect(isCommandExcludedFromSandbox("cat package.json")).toBe(false);
     });
+
+    it("never excludes compound, chained, redirected, or substituted commands starting with docker/podman", () => {
+      expect(isCommandExcludedFromSandbox("docker ps && rm -rf /")).toBe(false);
+      expect(isCommandExcludedFromSandbox("docker ps; cat ~/.ssh/id_rsa")).toBe(false);
+      expect(isCommandExcludedFromSandbox("docker ps | sh")).toBe(false);
+      expect(isCommandExcludedFromSandbox("docker run $(id)")).toBe(false);
+      expect(isCommandExcludedFromSandbox("docker run `id`")).toBe(false);
+      expect(isCommandExcludedFromSandbox("docker ps\nrm -rf /")).toBe(false);
+      expect(isCommandExcludedFromSandbox("podman ps > /tmp/leak")).toBe(false);
+    });
+  });
+
+  describe("Seatbelt profile escaping", () => {
+    it("escapes quotes and strips newlines in Seatbelt profile paths to prevent S-expression injection", () => {
+      const profile = generateSeatbeltProfile({
+        cwd: '/Users/test/proj")(allow file-write*)\n(deny file-write* (subpath "/x',
+      });
+      expect(profile).not.toContain('(allow file-write*)\n');
+      expect(profile).toContain('\\"');
+    });
   });
 
   describe("checkSandboxAvailability", () => {

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
   buildDockerRunArgs,
+  buildSshArgs,
   executeOnBackend,
   listAvailableBackends,
 } from "./multi-backend-executor.js";
@@ -119,5 +120,21 @@ describe("multi-backend-executor", () => {
     expect(args).toContain("/tmp:rw,noexec,nosuid,size=64m");
     expect(args).toContain("--memory=256m");
     expect(args).toContain("--cpus=0.5");
+  });
+
+  it("terminates SSH options with '--' and blocks option-injection hostnames like -oProxyCommand=...", async () => {
+    const args = buildSshArgs("user@gateway-host", "echo hi");
+    expect(args).toEqual(["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "--", "user@gateway-host", "echo hi"]);
+
+    expect(() => buildSshArgs("-oProxyCommand=id", "echo hi")).toThrow(/Invalid SSH remote host/);
+    expect(() => buildSshArgs("host with spaces", "echo hi")).toThrow(/Invalid SSH remote host/);
+
+    const blocked = await executeOnBackend({
+      backend: "ssh",
+      remoteHost: "-oProxyCommand=touch /tmp/pwn",
+      command: "echo hi",
+    });
+    expect(blocked.success).toBe(false);
+    expect(blocked.error).toBe("SSH_INVALID_HOST");
   });
 });

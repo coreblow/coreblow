@@ -43,6 +43,18 @@ const DEFAULT_PROTECTED_PATHS = [
 
 const DEFAULT_EXCLUDED_COMMANDS = ["docker", "docker *", "podman", "podman *"];
 
+// Any shell metacharacter that can chain commands, spawn subshells, redirect I/O, or break lines
+// must NEVER bypass the OS sandbox via a leading excluded prefix like "docker ps && ...".
+const SHELL_COMPOUND_OR_SUBSTITUTION_RE = /[;&|`\n\r<>]|\$\(|<\(|>\(/;
+
+function escapeSeatbeltString(value: string): string {
+  return value.replace(/[\r\n\0]/g, "").replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+}
+
+function shellSingleQuote(value: string): string {
+  return `'${value.replace(/'/g, "'\\''")}'`;
+}
+
 function expandWithRealPaths(paths: string[]): string[] {
   const expanded = new Set<string>();
   for (const p of paths) {
@@ -151,19 +163,19 @@ export function generateSeatbeltProfile(options: SandboxOptions = {}): string {
       path.resolve(home, ".coreblow/credentials"),
     ]);
     for (const cDir of credentialDirs) {
-      profileLines.push(`(deny file-read* (subpath "${cDir}"))`);
+      profileLines.push(`(deny file-read* (subpath "${escapeSeatbeltString(cDir)}"))`);
     }
   }
 
   // Allow file writes only in cwd, temp directories, and developer toolchain caches
   profileLines.push("(deny file-write*)");
   for (const wPath of allowWrite) {
-    profileLines.push(`(allow file-write* (subpath "${wPath}"))`);
+    profileLines.push(`(allow file-write* (subpath "${escapeSeatbeltString(wPath)}"))`);
   }
 
   // Explicitly deny writes to protected paths even inside writable directories
   for (const pPath of protectedPaths) {
-    profileLines.push(`(deny file-write* (subpath "${pPath}"))`);
+    profileLines.push(`(deny file-write* (subpath "${escapeSeatbeltString(pPath)}"))`);
   }
 
   return profileLines.join("\n");
@@ -171,12 +183,17 @@ export function generateSeatbeltProfile(options: SandboxOptions = {}): string {
 
 /**
  * Checks if command is in the sandbox exclusion list (e.g. docker *).
+ * Compound/chained/substituted commands (&&, ;, |, $(), backticks, newlines, redirections)
+ * are never excluded so an attacker cannot piggyback arbitrary commands after "docker ".
  */
 export function isCommandExcludedFromSandbox(
   command: string,
   excludedList: string[] = DEFAULT_EXCLUDED_COMMANDS,
 ): boolean {
   const trimmed = command.trim();
+  if (!trimmed || SHELL_COMPOUND_OR_SUBSTITUTION_RE.test(trimmed)) {
+    return false;
+  }
   for (const pattern of excludedList) {
     if (pattern.endsWith(" *")) {
       const prefix = pattern.slice(0, -2);
@@ -243,13 +260,14 @@ export function buildSandboxedCommand(
   if (availability.engine === "bwrap") {
     const cwd = path.resolve(options.cwd || process.cwd());
     const home = os.homedir();
-    const escapedCommand = rawCommand.replace(/'/g, "'\\''");
-    const bwrapArgs: string[] = ["--ro-bind / /", `--bind "${cwd}" "${cwd}"`, "--bind /tmp /tmp"];
+    const quotedCwd = shellSingleQuote(cwd);
+    const bwrapArgs: string[] = ["--ro-bind / /", `--bind ${quotedCwd} ${quotedCwd}`, "--bind /tmp /tmp"];
 
     if (options.allowToolchainCaches !== false) {
       for (const cacheDir of getToolchainCacheDirs(home)) {
         if (fs.existsSync(cacheDir)) {
-          bwrapArgs.push(`--bind "${cacheDir}" "${cacheDir}"`);
+          const quotedCache = shellSingleQuote(cacheDir);
+          bwrapArgs.push(`--bind ${quotedCache} ${quotedCache}`);
         }
       }
     }
@@ -261,7 +279,8 @@ export function buildSandboxedCommand(
     });
     for (const pPath of protectedPaths) {
       if (fs.existsSync(pPath) && pPath.startsWith(`${cwd}/`)) {
-        bwrapArgs.push(`--ro-bind "${pPath}" "${pPath}"`);
+        const quotedProtected = shellSingleQuote(pPath);
+        bwrapArgs.push(`--ro-bind ${quotedProtected} ${quotedProtected}`);
       }
     }
 
@@ -269,13 +288,13 @@ export function buildSandboxedCommand(
       for (const credSub of [".ssh", ".aws", ".gnupg", ".kube", ".coreblow/credentials"]) {
         const credPath = path.resolve(home, credSub);
         if (fs.existsSync(credPath)) {
-          bwrapArgs.push(`--tmpfs "${credPath}"`);
+          bwrapArgs.push(`--tmpfs ${shellSingleQuote(credPath)}`);
         }
       }
     }
 
     // Bubblewrap bind-mounts / read-only except cwd, /tmp, and existing toolchain caches
-    const wrapped = `bwrap ${bwrapArgs.join(" ")} --dev /dev --proc /proc bash -c '${escapedCommand}'`;
+    const wrapped = `bwrap ${bwrapArgs.join(" ")} --dev /dev --proc /proc bash -c ${shellSingleQuote(rawCommand)}`;
     return {
       command: wrapped,
       sandboxed: true,
