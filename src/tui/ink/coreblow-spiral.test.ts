@@ -93,7 +93,11 @@ describe("coreblow-spiral HD Braille renderer", () => {
       expect(countIsolatedBrailleDots(monoSizeLines)).toBe(0);
     }
 
-    const truecolorLines = renderSpiralAnsiLines({ colorMode: "truecolor", size: "md" });
+    const truecolorLines = renderSpiralAnsiLines({
+      colorMode: "truecolor",
+      lightMode: false,
+      size: "md",
+    });
     expect(truecolorLines).toHaveLength(14);
     expect(truecolorLines.join("\n")).toContain("\x1b[38;2;233;84;32m");
     const strippedTruecolor = truecolorLines
