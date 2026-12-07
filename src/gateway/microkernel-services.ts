@@ -12,6 +12,7 @@
  * 8. CoreHub App Store Runtime (OOP GatewayService: 7-pillar contract, staging, lifecycle, consent)
  */
 
+import crypto from "node:crypto";
 import fs from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import os from "node:os";
@@ -729,6 +730,24 @@ export interface HandleCoreHubRouteOptions {
  * - POST /api/corehub/consent (Authenticated & Authorized operator.admin, non-wildcard CORS)
  * - POST /api/corehub/rollback (Authenticated & Authorized operator.admin, non-wildcard CORS)
  */
+function writeJsonFileAtomicPrivate(filePath: string, data: unknown): void {
+  const dir = path.dirname(filePath);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const tmpPath = `${filePath}.tmp-${process.pid}-${crypto.randomUUID()}`;
+  try {
+    fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), { encoding: "utf8", mode: 0o600 });
+    fs.chmodSync(tmpPath, 0o600);
+    fs.renameSync(tmpPath, filePath);
+  } catch (err) {
+    try {
+      fs.unlinkSync(tmpPath);
+    } catch {
+      // Ignore cleanup failures
+    }
+    throw err;
+  }
+}
+
 export async function handleCoreHubRoute(
   req: IncomingMessage,
   res: ServerResponse,
@@ -869,15 +888,48 @@ export async function handleCoreHubRoute(
     return true;
   };
 
+  const isProtectedRead =
+    pathname.startsWith("/api/corehub/auth/") ||
+    pathname === "/api/corehub/providers/pools" ||
+    pathname === "/api/corehub/sessions" ||
+    pathname.startsWith("/api/corehub/sessions/") ||
+    pathname === "/api/corehub/nodes" ||
+    pathname === "/api/nodes" ||
+    pathname === "/api/corehub/checkpoints" ||
+    pathname === "/api/corehub/mcp/servers" ||
+    pathname === "/api/corehub/pairing" ||
+    pathname === "/api/corehub/channels" ||
+    pathname === "/api/corehub/config" ||
+    pathname.startsWith("/api/cory/");
+
+  const authorizeProtectedRead = async (operatorMethod: string): Promise<boolean> => {
+    if (!checkOrigin()) {
+      return false;
+    }
+    const auth =
+      options.auth ?? resolveGatewayAuth({ authConfig: cfg.gateway?.auth, env: process.env });
+    const authResult = await authorizeScopedGatewayHttpRequestOrReply({
+      req,
+      res,
+      auth,
+      trustedProxies: options.trustedProxies ?? cfg.gateway?.trustedProxies,
+      allowRealIpFallback: options.allowRealIpFallback ?? cfg.gateway?.allowRealIpFallback,
+      rateLimiter: options.rateLimiter,
+      operatorMethod,
+      resolveOperatorScopes: resolveCoreHubOperatorScopes,
+    });
+    return Boolean(authResult);
+  };
+
   if (method === "OPTIONS") {
-    if (isMutation || pathname.startsWith("/api/corehub/auth/")) {
+    if (isMutation || isProtectedRead) {
       if (!checkOrigin()) return true;
       res.statusCode = 204;
       res.setHeader(
         "Access-Control-Allow-Methods",
-        pathname.startsWith("/api/corehub/auth/")
-          ? "GET, POST, DELETE, OPTIONS"
-          : "POST, PATCH, PUT, DELETE, OPTIONS",
+        isMutation
+          ? "POST, PATCH, PUT, DELETE, OPTIONS"
+          : "GET, POST, PATCH, PUT, DELETE, OPTIONS",
       );
       res.setHeader(
         "Access-Control-Allow-Headers",
@@ -1644,25 +1696,10 @@ export async function handleCoreHubRoute(
     method === "GET" &&
     (pathname === "/api/cory/layers" || pathname === "/api/corehub/cory/layers")
   ) {
-    const auth =
-      options.auth ?? resolveGatewayAuth({ authConfig: cfg.gateway?.auth, env: process.env });
-
-    const authResult = await authorizeScopedGatewayHttpRequestOrReply({
-      req,
-      res,
-      auth,
-      trustedProxies: options.trustedProxies ?? cfg.gateway?.trustedProxies,
-      allowRealIpFallback: options.allowRealIpFallback ?? cfg.gateway?.allowRealIpFallback,
-      rateLimiter: options.rateLimiter,
-      operatorMethod: "doctor.memory.status",
-      resolveOperatorScopes: resolveCoreHubOperatorScopes,
-    });
-
-    if (!authResult) {
+    if (!(await authorizeProtectedRead("doctor.memory.status"))) {
       return true;
     }
 
-    res.setHeader("Access-Control-Allow-Origin", "*");
     res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
 
     const layer = url.searchParams.get("layer") as CoryMemoryLayer | null;
@@ -1687,25 +1724,10 @@ export async function handleCoreHubRoute(
     method === "GET" &&
     (pathname === "/api/cory/profile" || pathname === "/api/corehub/cory/profile")
   ) {
-    const auth =
-      options.auth ?? resolveGatewayAuth({ authConfig: cfg.gateway?.auth, env: process.env });
-
-    const authResult = await authorizeScopedGatewayHttpRequestOrReply({
-      req,
-      res,
-      auth,
-      trustedProxies: options.trustedProxies ?? cfg.gateway?.trustedProxies,
-      allowRealIpFallback: options.allowRealIpFallback ?? cfg.gateway?.allowRealIpFallback,
-      rateLimiter: options.rateLimiter,
-      operatorMethod: "doctor.memory.status",
-      resolveOperatorScopes: resolveCoreHubOperatorScopes,
-    });
-
-    if (!authResult) {
+    if (!(await authorizeProtectedRead("doctor.memory.status"))) {
       return true;
     }
 
-    res.setHeader("Access-Control-Allow-Origin", "*");
     res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
 
     const stateDir = services.cory.getStateDir();
@@ -1752,6 +1774,9 @@ export async function handleCoreHubRoute(
     method === "POST" &&
     (pathname === "/api/cory/remember" || pathname === "/api/corehub/cory/remember")
   ) {
+    if (!checkOrigin()) {
+      return true;
+    }
     const auth =
       options.auth ?? resolveGatewayAuth({ authConfig: cfg.gateway?.auth, env: process.env });
 
@@ -1770,7 +1795,6 @@ export async function handleCoreHubRoute(
       return true;
     }
 
-    res.setHeader("Access-Control-Allow-Origin", "*");
     res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
 
     try {
@@ -1804,6 +1828,9 @@ export async function handleCoreHubRoute(
   // DELETE /api/cory/items/:id (and /api/corehub/cory/items/:id)
   const coryItemDeleteMatch = /^\/api\/(?:cory|corehub\/cory)\/items\/([^/]+)$/.exec(pathname);
   if (method === "DELETE" && coryItemDeleteMatch) {
+    if (!checkOrigin()) {
+      return true;
+    }
     const itemId = decodeURIComponent(coryItemDeleteMatch[1]);
     const auth =
       options.auth ?? resolveGatewayAuth({ authConfig: cfg.gateway?.auth, env: process.env });
@@ -1823,7 +1850,6 @@ export async function handleCoreHubRoute(
       return true;
     }
 
-    res.setHeader("Access-Control-Allow-Origin", "*");
     res.setHeader("Access-Control-Allow-Methods", "DELETE, OPTIONS");
 
     const removedCount = services.cory.memoryStore.forget({ idOrQuery: itemId });
@@ -1838,6 +1864,9 @@ export async function handleCoreHubRoute(
   const coryProposalResolveMatch =
     /^\/api\/(?:cory|corehub\/cory)\/proposals\/([^/]+)\/resolve$/.exec(pathname);
   if (method === "POST" && coryProposalResolveMatch) {
+    if (!checkOrigin()) {
+      return true;
+    }
     const proposalId = decodeURIComponent(coryProposalResolveMatch[1]);
     const auth =
       options.auth ?? resolveGatewayAuth({ authConfig: cfg.gateway?.auth, env: process.env });
@@ -1857,7 +1886,6 @@ export async function handleCoreHubRoute(
       return true;
     }
 
-    res.setHeader("Access-Control-Allow-Origin", "*");
     res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
 
     try {
@@ -1896,6 +1924,9 @@ export async function handleCoreHubRoute(
     method === "POST" &&
     (pathname === "/api/cory/wiki/compile" || pathname === "/api/corehub/cory/wiki/compile")
   ) {
+    if (!checkOrigin()) {
+      return true;
+    }
     const auth =
       options.auth ?? resolveGatewayAuth({ authConfig: cfg.gateway?.auth, env: process.env });
 
@@ -1914,7 +1945,6 @@ export async function handleCoreHubRoute(
       return true;
     }
 
-    res.setHeader("Access-Control-Allow-Origin", "*");
     res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
 
     try {
@@ -1982,25 +2012,10 @@ export async function handleCoreHubRoute(
     method === "GET" &&
     (pathname === "/api/cory/files" || pathname === "/api/corehub/cory/files")
   ) {
-    const auth =
-      options.auth ?? resolveGatewayAuth({ authConfig: cfg.gateway?.auth, env: process.env });
-
-    const authResult = await authorizeScopedGatewayHttpRequestOrReply({
-      req,
-      res,
-      auth,
-      trustedProxies: options.trustedProxies ?? cfg.gateway?.trustedProxies,
-      allowRealIpFallback: options.allowRealIpFallback ?? cfg.gateway?.allowRealIpFallback,
-      rateLimiter: options.rateLimiter,
-      operatorMethod: "doctor.memory.status",
-      resolveOperatorScopes: resolveCoreHubOperatorScopes,
-    });
-
-    if (!authResult) {
+    if (!(await authorizeProtectedRead("doctor.memory.status"))) {
       return true;
     }
 
-    res.setHeader("Access-Control-Allow-Origin", "*");
     res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
 
     try {
@@ -2018,6 +2033,9 @@ export async function handleCoreHubRoute(
     pathname,
   );
   if (method === "POST" && coryFileResetMatch) {
+    if (!checkOrigin()) {
+      return true;
+    }
     const fileId = decodeURIComponent(coryFileResetMatch[1] ?? "");
     const auth =
       options.auth ?? resolveGatewayAuth({ authConfig: cfg.gateway?.auth, env: process.env });
@@ -2037,7 +2055,6 @@ export async function handleCoreHubRoute(
       return true;
     }
 
-    res.setHeader("Access-Control-Allow-Origin", "*");
     res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
 
     // Strictly validate fileId allowlist
@@ -2062,6 +2079,9 @@ export async function handleCoreHubRoute(
   // PUT /api/cory/files/:fileId (and /api/corehub/cory/files/:fileId)
   const coryFilePutMatch = /^\/api\/(?:cory|corehub\/cory)\/files\/([^/]+)$/.exec(pathname);
   if (method === "PUT" && coryFilePutMatch) {
+    if (!checkOrigin()) {
+      return true;
+    }
     const fileId = decodeURIComponent(coryFilePutMatch[1] ?? "");
     const auth =
       options.auth ?? resolveGatewayAuth({ authConfig: cfg.gateway?.auth, env: process.env });
@@ -2081,7 +2101,6 @@ export async function handleCoreHubRoute(
       return true;
     }
 
-    res.setHeader("Access-Control-Allow-Origin", "*");
     res.setHeader("Access-Control-Allow-Methods", "PUT, OPTIONS");
 
     // Strictly validate fileId allowlist
@@ -2111,7 +2130,9 @@ export async function handleCoreHubRoute(
 
   // GET /api/corehub/providers/pools
   if (method === "GET" && pathname === "/api/corehub/providers/pools") {
-    res.setHeader("Access-Control-Allow-Origin", "*");
+    if (!(await authorizeProtectedRead("config.get"))) {
+      return true;
+    }
     res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
     const poolManager = getGlobalCredentialPoolManager();
     const result = poolManager.getMaskedPools();
@@ -2312,7 +2333,9 @@ export async function handleCoreHubRoute(
 
   // GET /api/corehub/sessions (Unified + Canonical Gateway Session Store list & search)
   if (method === "GET" && pathname === "/api/corehub/sessions") {
-    res.setHeader("Access-Control-Allow-Origin", "*");
+    if (!(await authorizeProtectedRead("sessions.list"))) {
+      return true;
+    }
     res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
     const q = url.searchParams.get("q") ?? url.searchParams.get("query") ?? undefined;
     const limit = url.searchParams.get("limit")
@@ -2329,7 +2352,9 @@ export async function handleCoreHubRoute(
 
   // GET /api/corehub/sessions/:id
   if (method === "GET" && pathname.startsWith("/api/corehub/sessions/")) {
-    res.setHeader("Access-Control-Allow-Origin", "*");
+    if (!(await authorizeProtectedRead("sessions.get"))) {
+      return true;
+    }
     res.setHeader("Access-Control-Allow-Methods", "GET, DELETE, OPTIONS");
     const rawId = pathname.slice("/api/corehub/sessions/".length).trim();
     const id = decodeURIComponent(rawId);
@@ -2344,7 +2369,9 @@ export async function handleCoreHubRoute(
 
   // GET /api/corehub/nodes or /api/nodes (List local + remote nodes with health & latency probes)
   if (method === "GET" && (pathname === "/api/corehub/nodes" || pathname === "/api/nodes")) {
-    res.setHeader("Access-Control-Allow-Origin", "*");
+    if (!(await authorizeProtectedRead("node.list"))) {
+      return true;
+    }
     res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
     const reg = getGlobalRemoteNodeRegistry();
     const shouldProbe = url.searchParams.get("probe") !== "false";
@@ -2391,7 +2418,9 @@ export async function handleCoreHubRoute(
 
   // GET /api/corehub/checkpoints (List filesystem checkpoints)
   if (method === "GET" && pathname === "/api/corehub/checkpoints") {
-    res.setHeader("Access-Control-Allow-Origin", "*");
+    if (!(await authorizeProtectedRead("sessions.list"))) {
+      return true;
+    }
     res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
     const sessionId = url.searchParams.get("sessionId") || undefined;
     const cm = getCheckpointManager();
@@ -2426,7 +2455,9 @@ export async function handleCoreHubRoute(
 
   // GET /api/corehub/mcp/servers
   if (method === "GET" && pathname === "/api/corehub/mcp/servers") {
-    res.setHeader("Access-Control-Allow-Origin", "*");
+    if (!(await authorizeProtectedRead("config.get"))) {
+      return true;
+    }
     res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
     const servers = listMcpServers();
     const catalog = getMcpCatalog();
@@ -2436,7 +2467,9 @@ export async function handleCoreHubRoute(
 
   // GET /api/corehub/pairing
   if (method === "GET" && pathname === "/api/corehub/pairing") {
-    res.setHeader("Access-Control-Allow-Origin", "*");
+    if (!(await authorizeProtectedRead("config.get"))) {
+      return true;
+    }
     res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
     const state = listPairingState();
     sendJson(res, 200, { ok: true, ...state });
@@ -2445,7 +2478,9 @@ export async function handleCoreHubRoute(
 
   // GET /api/corehub/channels
   if (method === "GET" && pathname === "/api/corehub/channels") {
-    res.setHeader("Access-Control-Allow-Origin", "*");
+    if (!(await authorizeProtectedRead("channels.status"))) {
+      return true;
+    }
     res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
     const channelsFilePath = path.join(resolveStateDir(), "channels", "config.json");
     let saved: Record<string, any> = {};
@@ -2551,22 +2586,9 @@ export async function handleCoreHubRoute(
 
   // GET /api/corehub/config (canonical redacted config snapshot + baseHash, mirroring WS RPC config.get)
   if (method === "GET" && pathname === "/api/corehub/config") {
-    const auth =
-      options.auth ?? resolveGatewayAuth({ authConfig: cfg.gateway?.auth, env: process.env });
-    const authResult = await authorizeScopedGatewayHttpRequestOrReply({
-      req,
-      res,
-      auth,
-      trustedProxies: options.trustedProxies ?? cfg.gateway?.trustedProxies,
-      allowRealIpFallback: options.allowRealIpFallback ?? cfg.gateway?.allowRealIpFallback,
-      rateLimiter: options.rateLimiter,
-      operatorMethod: "config.get",
-      resolveOperatorScopes: resolveCoreHubOperatorScopes,
-    });
-    if (!authResult) {
+    if (!(await authorizeProtectedRead("config.get"))) {
       return true;
     }
-    res.setHeader("Access-Control-Allow-Origin", "*");
     res.setHeader("Access-Control-Allow-Methods", "GET, PATCH, POST, OPTIONS");
     try {
       const snapshot = await readConfigFileSnapshot();
@@ -4662,7 +4684,7 @@ export async function handleCoreHubRoute(
           body.enabled !== undefined ? Boolean(body.enabled) : (existing.enabled ?? true);
 
         saved[platform] = { ...existing, token, enabled };
-        fs.writeFileSync(channelsFilePath, JSON.stringify(saved, null, 2), "utf8");
+        writeJsonFileAtomicPrivate(channelsFilePath, saved);
 
         // Sync canonical ~/.coreblow/coreblow.json (channels.* & plugins.entries.*)
         try {
@@ -4769,7 +4791,7 @@ export async function handleCoreHubRoute(
         // Update lastTestedAtMs
         saved[platform] = { ...savedChannelCfg, lastTestedAtMs: Date.now() };
         try {
-          fs.writeFileSync(channelsFilePath, JSON.stringify(saved, null, 2), "utf8");
+          writeJsonFileAtomicPrivate(channelsFilePath, saved);
         } catch {}
 
         sendJson(res, 200, {

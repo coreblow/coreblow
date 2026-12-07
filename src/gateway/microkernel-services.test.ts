@@ -8,6 +8,7 @@ import path from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { getCognitiveCoordinator } from "../agents/cognitive/coordinator.js";
+import { resolveStateDir } from "../config/paths.js";
 import type { CoreHubAppManifest } from "../plugins/app-store-contract.js";
 import type { ResolvedGatewayAuth } from "./auth.js";
 import {
@@ -2084,10 +2085,26 @@ describe("Microkernel Services Registry & Storefront Endpoints", () => {
         expect(postRes.data.ok).toBe(true);
         expect(postRes.data.session.id).toBe("sess_gateway_test_1");
 
-        // 2. GET /api/corehub/sessions
+        // 2. Unauthenticated GET /api/corehub/sessions is rejected with 401
+        const unauthListReqRes = createMockReqRes({
+          method: "GET",
+          url: "/api/corehub/sessions?query=Gateway",
+        });
+        expect(
+          await handleCoreHubRoute(unauthListReqRes.req, unauthListReqRes.res, microkernel, {
+            auth: testAuth,
+          }),
+        ).toBe(true);
+        expect((await unauthListReqRes.getResult()).statusCode).toBe(401);
+
+        // 2b. Authenticated GET /api/corehub/sessions
         const listReqRes = createMockReqRes({
           method: "GET",
           url: "/api/corehub/sessions?query=Gateway",
+          headers: {
+            authorization: "Bearer test-admin-secret-token",
+            "x-coreblow-scopes": "operator.read",
+          },
         });
         const handledList = await handleCoreHubRoute(listReqRes.req, listReqRes.res, microkernel, {
           auth: testAuth,
@@ -2095,6 +2112,7 @@ describe("Microkernel Services Registry & Storefront Endpoints", () => {
         expect(handledList).toBe(true);
         const listRes = await listReqRes.getResult();
         expect(listRes.statusCode).toBe(200);
+        expect(listRes.headers["access-control-allow-origin"]).toBeUndefined();
         expect(listRes.data.ok).toBe(true);
         expect(listRes.data.sessions.length).toBeGreaterThanOrEqual(1);
 
@@ -2102,6 +2120,10 @@ describe("Microkernel Services Registry & Storefront Endpoints", () => {
         const getReqRes = createMockReqRes({
           method: "GET",
           url: "/api/corehub/sessions/sess_gateway_test_1",
+          headers: {
+            authorization: "Bearer test-admin-secret-token",
+            "x-coreblow-scopes": "operator.read",
+          },
         });
         const handledGet = await handleCoreHubRoute(getReqRes.req, getReqRes.res, microkernel, {
           auth: testAuth,
@@ -2142,6 +2164,24 @@ describe("Microkernel Services Registry & Storefront Endpoints", () => {
       await microkernel.registry.startAll();
 
       try {
+        // 0. Cross-origin untrusted POST /api/cory/remember is blocked with 403
+        const evilRemReqRes = createMockReqRes({
+          method: "POST",
+          url: "/api/cory/remember",
+          headers: {
+            origin: "https://evil.example",
+            authorization: "Bearer test-admin-secret-token",
+            "x-coreblow-scopes": "operator.admin",
+          },
+          body: { content: "Untrusted memory write", layer: "durable" },
+        });
+        expect(
+          await handleCoreHubRoute(evilRemReqRes.req, evilRemReqRes.res, microkernel, {
+            auth: testAuth,
+          }),
+        ).toBe(true);
+        expect((await evilRemReqRes.getResult()).statusCode).toBe(403);
+
         // 1. POST /api/cory/remember
         const remReqRes = createMockReqRes({
           method: "POST",
@@ -2563,6 +2603,10 @@ describe("Microkernel Services Registry & Storefront Endpoints", () => {
         const listPoolsReqRes = createMockReqRes({
           method: "GET",
           url: "/api/corehub/providers/pools",
+          headers: {
+            authorization: "Bearer test-admin-secret-token",
+            "x-coreblow-scopes": "operator.read",
+          },
         });
         const handledListPools = await handleCoreHubRoute(
           listPoolsReqRes.req,
@@ -2635,6 +2679,10 @@ describe("Microkernel Services Registry & Storefront Endpoints", () => {
         const listNodesReqRes = createMockReqRes({
           method: "GET",
           url: "/api/corehub/nodes?probe=false",
+          headers: {
+            authorization: "Bearer test-admin-secret-token",
+            "x-coreblow-scopes": "operator.read",
+          },
         });
         const handledList = await handleCoreHubRoute(
           listNodesReqRes.req,
@@ -2811,8 +2859,18 @@ describe("Microkernel Services Registry & Storefront Endpoints", () => {
           "x-coreblow-scopes": "operator.admin",
         };
 
-        // 1. GET /api/corehub/mcp/servers
-        const mcpListReq = createMockReqRes({ method: "GET", url: "/api/corehub/mcp/servers" });
+        // 1. GET /api/corehub/mcp/servers (requires auth)
+        const unauthMcpReq = createMockReqRes({ method: "GET", url: "/api/corehub/mcp/servers" });
+        expect(
+          await handleCoreHubRoute(unauthMcpReq.req, unauthMcpReq.res, microkernel, { auth: testAuth }),
+        ).toBe(true);
+        expect((await unauthMcpReq.getResult()).statusCode).toBe(401);
+
+        const mcpListReq = createMockReqRes({
+          method: "GET",
+          url: "/api/corehub/mcp/servers",
+          headers: adminHeaders,
+        });
         expect(
           await handleCoreHubRoute(mcpListReq.req, mcpListReq.res, microkernel, { auth: testAuth }),
         ).toBe(true);
@@ -2868,7 +2926,11 @@ describe("Microkernel Services Registry & Storefront Endpoints", () => {
         expect(mcpDeleteRes.data.deleted).toBe(true);
 
         // 5. GET /api/corehub/pairing
-        const pairingGetReq = createMockReqRes({ method: "GET", url: "/api/corehub/pairing" });
+        const pairingGetReq = createMockReqRes({
+          method: "GET",
+          url: "/api/corehub/pairing",
+          headers: adminHeaders,
+        });
         expect(
           await handleCoreHubRoute(pairingGetReq.req, pairingGetReq.res, microkernel, {
             auth: testAuth,
@@ -2879,7 +2941,11 @@ describe("Microkernel Services Registry & Storefront Endpoints", () => {
         expect(Array.isArray(pairingGetRes.data.pending)).toBe(true);
 
         // 6. GET /api/corehub/channels
-        const channelsGetReq = createMockReqRes({ method: "GET", url: "/api/corehub/channels" });
+        const channelsGetReq = createMockReqRes({
+          method: "GET",
+          url: "/api/corehub/channels",
+          headers: adminHeaders,
+        });
         expect(
           await handleCoreHubRoute(channelsGetReq.req, channelsGetReq.res, microkernel, {
             auth: testAuth,
@@ -2889,7 +2955,7 @@ describe("Microkernel Services Registry & Storefront Endpoints", () => {
         expect(channelsGetRes.statusCode).toBe(200);
         expect(channelsGetRes.data.channels.length).toBeGreaterThanOrEqual(4);
 
-        // 7. POST /api/corehub/channels/telegram/configure
+        // 7. POST /api/corehub/channels/telegram/configure (persisted atomically with 0600 mode)
         const channelsCfgReq = createMockReqRes({
           method: "POST",
           url: "/api/corehub/channels/telegram/configure",
@@ -2904,6 +2970,10 @@ describe("Microkernel Services Registry & Storefront Endpoints", () => {
         const channelsCfgRes = await channelsCfgReq.getResult();
         expect(channelsCfgRes.statusCode).toBe(200);
         expect(channelsCfgRes.data.channel.token).toContain("...");
+        const channelsConfigPath = path.join(resolveStateDir(), "channels", "config.json");
+        if (fs.existsSync(channelsConfigPath)) {
+          expect(fs.statSync(channelsConfigPath).mode & 0o777).toBe(0o600);
+        }
 
         // 8. POST /api/corehub/channels/telegram/test
         const channelsTestReq = createMockReqRes({
