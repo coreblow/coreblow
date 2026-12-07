@@ -541,14 +541,37 @@ export const App: React.FC = () => {
     }));
   };
 
-  const handleSaveApiKey = (provider: "anthropic" | "openai" | "gemini" | "groq", key: string) => {
-    const map = {
-      anthropic: "anthropicApiKey",
-      openai: "openAiApiKey",
-      gemini: "geminiApiKey",
-      groq: "groqApiKey",
-    } as const;
-    setPreferences((p) => ({ ...p, [map[provider]]: key }));
+  const handleSaveApiKey = (provider: string, key: string) => {
+    const normalized = provider.trim().toLowerCase();
+    const map: Record<string, "anthropicApiKey" | "openAiApiKey" | "geminiApiKey" | "groqApiKey"> =
+      {
+        anthropic: "anthropicApiKey",
+        openai: "openAiApiKey",
+        google: "geminiApiKey",
+        gemini: "geminiApiKey",
+        groq: "groqApiKey",
+      };
+    const prefKey = map[normalized];
+    if (prefKey) {
+      setPreferences((p) => ({ ...p, [prefKey]: key }));
+    }
+  };
+
+  const handleSaveProviderSetup = async (params: {
+    provider: string;
+    apiKey?: string;
+    baseUrl?: string;
+    model?: string;
+  }) => {
+    const res = await gatewayClient.saveAuthCredential(params);
+    if (params.provider === "ollama" && params.baseUrl) {
+      setPreferences((p) => ({ ...p, localOllamaUrl: params.baseUrl }));
+    }
+    if (res.ok && res.model) {
+      setActiveModel(res.model);
+      setPreferences((p) => ({ ...p, activeModel: res.model }));
+    }
+    return res;
   };
 
   const handleSetupComplete = () => {
@@ -1180,6 +1203,7 @@ export const App: React.FC = () => {
                 setPreferences((p) => ({ ...p, layoutMode: mode, inspectorOpen: mode === "pro" }));
               },
               onSaveApiKey: handleSaveApiKey,
+              onSaveProviderSetup: handleSaveProviderSetup,
               onFinish: () => setPreferences((p) => ({ ...p, onboardingCompleted: true })),
               onSkip: () => setPreferences((p) => ({ ...p, onboardingCompleted: true })),
             }}

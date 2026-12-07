@@ -5,6 +5,7 @@ import { PassThrough } from "node:stream";
 import { render } from "ink";
 import React from "react";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
+import { validateProviderDiscoveryUrl } from "../../cli/provider-endpoint-discovery.js";
 import {
   isProviderConfigured,
   normalizeSetupModelId,
@@ -21,7 +22,7 @@ import {
   writeConfigFile,
 } from "../../config/config.js";
 import type { CoreBlowConfig } from "../../config/types.js";
-import { FirstRunWizard, fetchCustomEndpointModels } from "./FirstRunWizard.js";
+import { FirstRunWizard, WIZARD_PROVIDERS, fetchCustomEndpointModels } from "./FirstRunWizard.js";
 
 function createWizardHarness(
   props: {
@@ -165,6 +166,9 @@ describe("FirstRunWizard setup-state", () => {
     const content = fs.readFileSync(envFilePath, "utf8");
     expect(content).toContain("ANTHROPIC_API_KEY=sk-ant-persisted-secret");
     expect(content).toContain("COREBLOW_THEME=dark");
+    // Atomic write must leave no temporary .env.tmp-* files behind
+    const leftoverTmp = fs.readdirSync(tempDir).filter((name) => name.startsWith(".env.tmp-"));
+    expect(leftoverTmp).toEqual([]);
   });
 
   it("persists COREBLOW_CUSTOM_BASE_URL and COREBLOW_CUSTOM_API_KEY without colliding and normalizes custom model", async () => {
@@ -293,8 +297,9 @@ describe("FirstRunWizard setup-state", () => {
 
     // Step 1 -> Step 2 (provider)
     await h.send("\r");
-    // Move down 5 times to "Custom OpenAI-Compatible Endpoint" (index 5)
-    for (let i = 0; i < 5; i += 1) {
+    const customIdx = WIZARD_PROVIDERS.findIndex((p) => p.id === "custom");
+    expect(customIdx).toBeGreaterThan(0);
+    for (let i = 0; i < customIdx; i += 1) {
       await h.send("\x1b[B", 15);
     }
     expect(h.lastChunk()).toContain("Custom OpenAI-Compatible Endpoint");
@@ -387,7 +392,8 @@ describe("FirstRunWizard setup-state", () => {
     await new Promise((r) => setTimeout(r, 30));
 
     await h.send("\r"); // -> provider
-    for (let i = 0; i < 5; i += 1) {
+    const customIdx = WIZARD_PROVIDERS.findIndex((p) => p.id === "custom");
+    for (let i = 0; i < customIdx; i += 1) {
       await h.send("\x1b[B", 15);
     }
     await h.send("\r"); // -> custom credentials
@@ -441,7 +447,8 @@ describe("FirstRunWizard setup-state", () => {
     await new Promise((r) => setTimeout(r, 30));
 
     await h.send("\r"); // -> provider
-    for (let i = 0; i < 5; i += 1) {
+    const customIdx = WIZARD_PROVIDERS.findIndex((p) => p.id === "custom");
+    for (let i = 0; i < customIdx; i += 1) {
       await h.send("\x1b[B", 15);
     }
     await h.send("\r"); // -> credentials
@@ -596,16 +603,68 @@ describe("FirstRunWizard setup-state", () => {
     });
   });
 
-  it("opens directly to provider credentials when initialProviderId is supplied", async () => {
+  it("opens directly to provider credentials when initialProviderId is supplied and exposes canonical KNOWN_AUTH_PROVIDERS", async () => {
+    const providerIds = WIZARD_PROVIDERS.map((p) => p.id);
+    expect(providerIds).toContain("google");
+    expect(providerIds).not.toContain("gemini");
+    expect(providerIds).toContain("deepseek");
+    expect(providerIds).toContain("groq");
+    expect(providerIds).toContain("openrouter");
+    expect(providerIds).toContain("ollama");
+    expect(providerIds).toContain("custom");
+
     const hCustom = createWizardHarness({ initialProviderId: "custom" });
     await new Promise((r) => setTimeout(r, 30));
     expect(hCustom.lastChunk()).toContain("Configure Custom OpenAI-Compatible Endpoint");
     expect(hCustom.lastChunk()).toContain("Base URL:");
     hCustom.instance.unmount();
 
-    const hGemini = createWizardHarness({ initialProviderId: "google" });
+    const hGoogle = createWizardHarness({ initialProviderId: "google" });
     await new Promise((r) => setTimeout(r, 30));
-    expect(hGemini.lastChunk()).toContain("Enter API Key for Google Gemini");
-    hGemini.instance.unmount();
+    expect(hGoogle.lastChunk()).toContain("Enter API Key for Google AI (Gemini)");
+    hGoogle.instance.unmount();
+
+    // Legacy "gemini" alias still resolves cleanly to canonical "google"
+    const hLegacyGemini = createWizardHarness({ initialProviderId: "gemini" });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(hLegacyGemini.lastChunk()).toContain("Enter API Key for Google AI (Gemini)");
+    hLegacyGemini.instance.unmount();
+  });
+
+  it("blocks SSRF metadata IPs, non-http(s) schemes, and malicious redirects in provider endpoint discovery while permitting localhost", async () => {
+    expect(validateProviderDiscoveryUrl("http://127.0.0.1:11434").ok).toBe(true);
+    expect(validateProviderDiscoveryUrl("http://localhost:20128/v1").ok).toBe(true);
+    expect(validateProviderDiscoveryUrl("https://api.openai.com/v1").ok).toBe(true);
+
+    for (const bad of [
+      "file:///etc/passwd",
+      "ftp://example.com/v1",
+      "http://user:pass@localhost:11434",
+      "http://169.254.169.254/latest/meta-data",
+      "http://2852039166/latest/meta-data",
+      "http://0.0.0.0:11434",
+      "http://[::ffff:169.254.169.254]/v1",
+      "http://[fe80::1]/v1",
+      "http://[fd00:ec2::254]/latest/meta-data",
+      "http://metadata.google.internal/computeMetadata/v1",
+    ]) {
+      expect(validateProviderDiscoveryUrl(bad).ok).toBe(false);
+    }
+
+    // Redirect to IMDS must be rejected before following
+    const redirectFetch = vi.fn().mockResolvedValueOnce(
+      new Response(null, {
+        status: 302,
+        headers: { location: "http://169.254.169.254/latest/meta-data/" },
+      }),
+    );
+    const res = await fetchCustomEndpointModels(
+      "https://untrusted.example/v1",
+      undefined,
+      redirectFetch as unknown as typeof fetch,
+    );
+    expect(res.models).toEqual([]);
+    expect(res.error).toContain("Redirect blocked");
+    expect(redirectFetch).toHaveBeenCalledTimes(1);
   });
 });

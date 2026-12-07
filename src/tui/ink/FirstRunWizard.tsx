@@ -1,12 +1,16 @@
 import { Box, Text, useInput } from "ink";
 import React, { useEffect, useRef, useState } from "react";
+import { fetchCustomEndpointModels } from "../../cli/provider-endpoint-discovery.js";
 import {
   normalizeSetupModelId,
   saveProviderSetup,
   type ProviderSetupParams,
 } from "../../cli/setup-state.js";
+import { KNOWN_AUTH_PROVIDERS } from "../../commands/auth/known-providers.js";
 import { VERSION } from "../../version.js";
 import { inkPalette } from "./theme.js";
+
+export { fetchCustomEndpointModels };
 
 export interface FirstRunWizardProps {
   onComplete: (setup: ProviderSetupParams) => void;
@@ -32,21 +36,38 @@ type WizardInputKey = {
   escape?: boolean;
 };
 
-const PROVIDERS = [
-  {
-    id: "anthropic",
-    label: "Anthropic",
-    envVar: "ANTHROPIC_API_KEY",
-    placeholder: "sk-ant-api03-...",
-  },
-  { id: "openai", label: "OpenAI", envVar: "OPENAI_API_KEY", placeholder: "sk-proj-..." },
-  { id: "gemini", label: "Google Gemini", envVar: "GEMINI_API_KEY", placeholder: "AIzaSy..." },
-  {
-    id: "openrouter",
-    label: "OpenRouter",
-    envVar: "OPENROUTER_API_KEY",
-    placeholder: "sk-or-v1-...",
-  },
+const WIZARD_PROVIDER_ENV_VARS: Record<string, string> = {
+  anthropic: "ANTHROPIC_API_KEY",
+  openai: "OPENAI_API_KEY",
+  google: "GEMINI_API_KEY",
+  openrouter: "OPENROUTER_API_KEY",
+  groq: "GROQ_API_KEY",
+  deepseek: "DEEPSEEK_API_KEY",
+  mistral: "MISTRAL_API_KEY",
+  xai: "XAI_API_KEY",
+  moonshot: "MOONSHOT_API_KEY",
+  together: "TOGETHER_API_KEY",
+  perplexity: "PERPLEXITY_API_KEY",
+  cerebras: "CEREBRAS_API_KEY",
+};
+
+const WIZARD_PROVIDER_PLACEHOLDERS: Record<string, string> = {
+  anthropic: "sk-ant-api03-...",
+  openai: "sk-proj-...",
+  google: "AIzaSy...",
+  openrouter: "sk-or-v1-...",
+  groq: "gsk_...",
+  deepseek: "sk-...",
+};
+
+export const WIZARD_PROVIDERS = [
+  ...KNOWN_AUTH_PROVIDERS.map((known) => ({
+    id: known.id,
+    label: known.name,
+    envVar: WIZARD_PROVIDER_ENV_VARS[known.id] ?? `${known.id.toUpperCase()}_API_KEY`,
+    placeholder:
+      WIZARD_PROVIDER_PLACEHOLDERS[known.id] ?? (known.keyPrefix ? `${known.keyPrefix}...` : ""),
+  })),
   {
     id: "ollama",
     label: "Ollama (Local)",
@@ -61,6 +82,8 @@ const PROVIDERS = [
   },
 ];
 
+const PROVIDERS = WIZARD_PROVIDERS;
+
 const CURATED_MODELS_BY_PROVIDER: Record<string, string[]> = {
   anthropic: [
     "anthropic/claude-3-7-sonnet",
@@ -68,115 +91,22 @@ const CURATED_MODELS_BY_PROVIDER: Record<string, string[]> = {
     "anthropic/claude-3-5-haiku",
   ],
   openai: ["openai/gpt-4o", "openai/gpt-4o-mini", "openai/o3-mini"],
-  gemini: ["gemini/gemini-2.0-flash", "gemini/gemini-2.5-flash"],
+  google: ["google/gemini-2.5-flash", "google/gemini-2.5-pro", "google/gemini-2.0-flash"],
   openrouter: [
     "openrouter/anthropic/claude-3.7-sonnet",
     "openrouter/deepseek/deepseek-r1",
     "openrouter/openai/gpt-4o",
   ],
+  groq: ["groq/llama-3.3-70b-versatile", "groq/deepseek-r1-distill-llama-70b"],
+  deepseek: ["deepseek/deepseek-chat", "deepseek/deepseek-reasoner"],
+  mistral: ["mistral/mistral-large-latest", "mistral/codestral-latest"],
+  xai: ["xai/grok-3-mini", "xai/grok-3"],
+  moonshot: ["moonshot/kimi-k2", "moonshot/moonshot-v1-128k"],
+  together: ["together/meta-llama/Llama-3.3-70B-Instruct-Turbo", "together/deepseek-ai/DeepSeek-R1"],
+  perplexity: ["perplexity/sonar-pro", "perplexity/sonar"],
+  cerebras: ["cerebras/llama-3.3-70b", "cerebras/qwen-3-32b"],
   ollama: ["ollama/llama3.3", "ollama/qwen2.5-coder", "ollama/deepseek-r1"],
 };
-
-function extractEndpointModelIds(payload: unknown): string[] {
-  const rawList: unknown[] = Array.isArray(payload)
-    ? payload
-    : payload && typeof payload === "object"
-      ? Array.isArray((payload as { data?: unknown }).data)
-        ? (payload as { data: unknown[] }).data
-        : Array.isArray((payload as { models?: unknown }).models)
-          ? (payload as { models: unknown[] }).models
-          : []
-      : [];
-
-  const seen = new Set<string>();
-  const models: string[] = [];
-  for (const item of rawList) {
-    let rawId = "";
-    if (typeof item === "string") {
-      rawId = item.trim();
-    } else if (item && typeof item === "object") {
-      const candidate = item as { id?: unknown; name?: unknown; model?: unknown };
-      if (typeof candidate.id === "string") {
-        rawId = candidate.id.trim();
-      } else if (typeof candidate.model === "string") {
-        rawId = candidate.model.trim();
-      } else if (typeof candidate.name === "string") {
-        rawId = candidate.name.trim();
-      }
-    }
-    if (rawId && !seen.has(rawId)) {
-      seen.add(rawId);
-      models.push(rawId);
-    }
-  }
-  return models;
-}
-
-export async function fetchCustomEndpointModels(
-  baseUrl: string,
-  apiKey?: string,
-  fetchImpl: typeof fetch = globalThis.fetch,
-  callerSignal?: AbortSignal,
-): Promise<{ models: string[]; error?: string }> {
-  const trimmedUrl = baseUrl.trim().replace(/\/+$/, "");
-  if (!trimmedUrl) {
-    return { models: [], error: "Empty Base URL" };
-  }
-  const candidates = [`${trimmedUrl}/models`];
-  if (!/\/v1$/i.test(trimmedUrl)) {
-    candidates.push(`${trimmedUrl}/v1/models`);
-  }
-
-  const headers: Record<string, string> = { Accept: "application/json" };
-  if (apiKey?.trim()) {
-    headers.Authorization = `Bearer ${apiKey.trim()}`;
-  }
-
-  let lastError: string | undefined;
-  for (let i = 0; i < candidates.length; i += 1) {
-    const endpoint = candidates[i]!;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 4000);
-    const onCallerAbort = () => controller.abort();
-    if (callerSignal) {
-      if (callerSignal.aborted) {
-        clearTimeout(timer);
-        return { models: [] };
-      }
-      callerSignal.addEventListener("abort", onCallerAbort, { once: true });
-    }
-
-    try {
-      const res = await fetchImpl(endpoint, { headers, signal: controller.signal });
-      if (!res.ok) {
-        lastError = `HTTP ${res.status}`;
-        if (res.status === 404 && i < candidates.length - 1) {
-          continue;
-        }
-        return { models: [], error: lastError };
-      }
-      const payload: unknown = await res.json();
-      const models = extractEndpointModelIds(payload);
-      if (models.length === 0) {
-        return { models: [], error: "No models returned by endpoint" };
-      }
-      return { models };
-    } catch (err) {
-      if (callerSignal?.aborted) {
-        return { models: [] };
-      }
-      lastError = err instanceof Error ? err.message : String(err);
-      if (i < candidates.length - 1) {
-        continue;
-      }
-      return { models: [], error: lastError };
-    } finally {
-      clearTimeout(timer);
-      callerSignal?.removeEventListener("abort", onCallerAbort);
-    }
-  }
-  return { models: [], error: lastError };
-}
 
 function isValidHttpUrl(raw: string): boolean {
   const trimmed = raw.trim();
@@ -279,7 +209,7 @@ export const FirstRunWizard: React.FC<FirstRunWizardProps> = ({
 }) => {
   const normalizedInitialProvider = initialProviderId?.trim().toLowerCase();
   const mappedInitialProvider =
-    normalizedInitialProvider === "google" ? "gemini" : normalizedInitialProvider;
+    normalizedInitialProvider === "gemini" ? "google" : normalizedInitialProvider;
   const initialProviderIdx = mappedInitialProvider
     ? PROVIDERS.findIndex((p) => p.id === mappedInitialProvider)
     : -1;

@@ -1,6 +1,11 @@
 import React, { useState, useEffect, useRef, useMemo } from "react";
 import type { UpdateStatus } from "../../electron/preload";
-import { gatewayClient } from "../services/gateway-client";
+import {
+  DEFAULT_CANONICAL_AUTH_PROVIDERS,
+  gatewayClient,
+  type CanonicalAuthProviderInfo,
+  type UnifiedAuthCredentialInfo,
+} from "../services/gateway-client";
 import { storageService, type UiPreferences } from "../services/storage";
 import type {
   CoreHubSkill,
@@ -176,9 +181,23 @@ const SEARCH_INDEX: SearchableSetting[] = [
   {
     id: "model-vault",
     section: "models:fallback",
-    title: "Direct Vault Overrides",
-    description: "Anthropic, OpenAI, Gemini, Groq, Ollama keys",
-    keywords: ["api key", "anthropic", "openai", "gemini", "groq", "ollama"],
+    title: "Synced Auth Credentials (CLI / TUI / Gateway)",
+    description: "OpenRouter, OpenAI, Anthropic, Google, Groq, DeepSeek, Custom Endpoint, and Local Ollama synced with auth-profiles.json",
+    keywords: [
+      "api key",
+      "auth",
+      "openrouter",
+      "anthropic",
+      "openai",
+      "google",
+      "gemini",
+      "groq",
+      "deepseek",
+      "mistral",
+      "xai",
+      "custom",
+      "ollama",
+    ],
   },
 
   {
@@ -557,9 +576,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   // Credential Pool & Fallback state
   const [poolData, setPoolData] = useState<CredentialPoolPayload | null>(null);
   const [loadingPool, setLoadingPool] = useState(false);
-  const [newKeyProvider, setNewKeyProvider] = useState("anthropic");
+  const [newKeyProvider, setNewKeyProvider] = useState("openrouter");
   const [newKeyValue, setNewKeyValue] = useState("");
   const [newKeyLabel, setNewKeyLabel] = useState("");
+
+  // Canonical CLI/TUI/Gateway Auth Credentials state
+  const [authProviders, setAuthProviders] = useState<CanonicalAuthProviderInfo[]>([
+    ...DEFAULT_CANONICAL_AUTH_PROVIDERS,
+  ]);
+  const [authCredentials, setAuthCredentials] = useState<UnifiedAuthCredentialInfo[]>([]);
+  const [authSelectedProvider, setAuthSelectedProvider] = useState("openrouter");
+  const [authApiKeyDraft, setAuthApiKeyDraft] = useState("");
+  const [authCustomBaseUrl, setAuthCustomBaseUrl] = useState("");
+  const [authCustomModel, setAuthCustomModel] = useState("");
+  const [authOllamaUrl, setAuthOllamaUrl] = useState(
+    preferences.localOllamaUrl || "http://127.0.0.1:11434",
+  );
+  const [authSaving, setAuthSaving] = useState(false);
+  const [authStatusMsg, setAuthStatusMsg] = useState<string | null>(null);
 
   // Remote Nodes state
   const [remotesExpanded, setRemotesExpanded] = useState<boolean>(true);
@@ -654,6 +688,96 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setRemoteNodes(list);
     } finally {
       setLoadingNodes(false);
+    }
+  };
+
+  const fetchAuthProviders = async () => {
+    try {
+      const data = await gatewayClient.getAuthProviders();
+      if (data?.ok && Array.isArray(data.providers) && data.providers.length > 0) {
+        setAuthProviders(data.providers);
+        setAuthCredentials(Array.isArray(data.credentials) ? data.credentials : []);
+        const customProv = data.providers.find((p) => p.id === "custom");
+        if (customProv?.baseUrl) setAuthCustomBaseUrl(customProv.baseUrl);
+        const ollamaProv = data.providers.find((p) => p.id === "ollama");
+        if (ollamaProv?.baseUrl) setAuthOllamaUrl(ollamaProv.baseUrl);
+      }
+    } catch {
+      // Fall back to canonical static list when Gateway is offline
+    }
+  };
+
+  const handleSaveSyncedAuth = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthSaving(true);
+    setAuthStatusMsg(null);
+    try {
+      if (authSelectedProvider === "custom") {
+        if (!authCustomBaseUrl.trim()) {
+          setAuthStatusMsg("Base URL is required for Custom OpenAI-Compatible Endpoint.");
+          return;
+        }
+        const res = await gatewayClient.saveAuthCredential({
+          provider: "custom",
+          baseUrl: authCustomBaseUrl.trim(),
+          apiKey: authApiKeyDraft.trim() || undefined,
+          model: authCustomModel.trim() || undefined,
+        });
+        if (res.ok) {
+          setAuthApiKeyDraft("");
+          setAuthStatusMsg("✓ Saved Custom Endpoint to coreblow.json & .env (synced with CLI & TUI).");
+          await fetchAuthProviders();
+        } else {
+          setAuthStatusMsg(`✗ Failed: ${res.error || "Gateway unreachable"}`);
+        }
+        return;
+      }
+
+      if (authSelectedProvider === "ollama") {
+        const effectiveUrl = authOllamaUrl.trim() || "http://127.0.0.1:11434";
+        onUpdatePreferences({ localOllamaUrl: effectiveUrl });
+        const res = await gatewayClient.saveAuthCredential({
+          provider: "ollama",
+          baseUrl: effectiveUrl,
+        });
+        if (res.ok) {
+          setAuthStatusMsg("✓ Saved Local Ollama endpoint to coreblow.json & .env (synced with CLI & TUI).");
+          await fetchAuthProviders();
+        } else {
+          setAuthStatusMsg(`✗ Failed: ${res.error || "Gateway unreachable"}`);
+        }
+        return;
+      }
+
+      if (!authApiKeyDraft.trim()) {
+        setAuthStatusMsg("Enter an API key to save.");
+        return;
+      }
+      const res = await gatewayClient.saveAuthCredential({
+        provider: authSelectedProvider,
+        apiKey: authApiKeyDraft.trim(),
+      });
+      if (res.ok) {
+        setAuthApiKeyDraft("");
+        setAuthStatusMsg(
+          `✓ Saved ${authSelectedProvider} key to auth-profiles.json & coreblow.json (synced with CLI & TUI).`,
+        );
+        await fetchAuthProviders();
+      } else {
+        setAuthStatusMsg(`✗ Failed: ${res.error || "Gateway unreachable"}`);
+      }
+    } finally {
+      setAuthSaving(false);
+    }
+  };
+
+  const handleDeleteSyncedAuth = async (credentialId: string) => {
+    const res = await gatewayClient.deleteAuthCredential(credentialId);
+    if (res.ok) {
+      setAuthStatusMsg(`✓ Removed ${credentialId} from canonical auth store.`);
+      await fetchAuthProviders();
+    } else {
+      setAuthStatusMsg(`✗ Could not remove ${credentialId}: ${res.error || "not writable"}`);
     }
   };
 
@@ -816,6 +940,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       }
       if (activeSection.startsWith("models")) {
         fetchPools();
+        fetchAuthProviders();
         fetchGatewayConfig();
       }
       if (activeSection === "memory") {
@@ -958,6 +1083,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const handleReloadConfig = async () => {
     await Promise.all([
       fetchPools(),
+      fetchAuthProviders(),
       fetchNodes(),
       fetchMcpData(),
       fetchPairingData(),
@@ -2418,6 +2544,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       }}
                     >
                       <select
+                        aria-label="Pool Provider"
+                        data-testid="pool-provider-select"
                         value={newKeyProvider}
                         onChange={(e) => setNewKeyProvider(e.target.value)}
                         style={{
@@ -2429,10 +2557,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           fontSize: "12px",
                         }}
                       >
-                        <option value="anthropic">Anthropic</option>
-                        <option value="openai">OpenAI</option>
-                        <option value="gemini">Google Gemini</option>
-                        <option value="groq">Groq</option>
+                        {authProviders
+                          .filter((p) => p.kind === "cloud")
+                          .map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.name}
+                            </option>
+                          ))}
                       </select>
                       <input
                         type="password"
@@ -2545,33 +2676,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </div>
                   </SettingGroup>
 
-                  <SettingGroup title="DIRECT VAULT OVERRIDES">
-                    {[
-                      {
-                        key: "anthropicApiKey" as const,
-                        label: "Anthropic API Key",
-                        placeholder: "sk-ant-...",
-                      },
-                      {
-                        key: "openAiApiKey" as const,
-                        label: "OpenAI API Key",
-                        placeholder: "sk-proj-...",
-                      },
-                      {
-                        key: "geminiApiKey" as const,
-                        label: "Google Gemini API Key",
-                        placeholder: "AIzaSy...",
-                      },
-                      { key: "groqApiKey" as const, label: "Groq API Key", placeholder: "gsk_..." },
-                    ].map((item) => (
-                      <SettingRow key={item.key} label={item.label} badge="Vault Encrypted">
-                        <input
-                          type="password"
-                          value={preferences[item.key] || ""}
-                          placeholder={item.placeholder}
-                          onChange={(e) => onUpdatePreferences({ [item.key]: e.target.value })}
+                  <SettingGroup title="SYNCED AUTH CREDENTIALS (CLI / TUI / GATEWAY)">
+                    <form
+                      onSubmit={handleSaveSyncedAuth}
+                      data-testid="synced-auth-form"
+                      style={{ display: "flex", flexDirection: "column", gap: "8px", marginBottom: "12px" }}
+                    >
+                      <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
+                        <select
+                          aria-label="Canonical Auth Provider"
+                          data-testid="synced-auth-provider-select"
+                          value={authSelectedProvider}
+                          onChange={(e) => {
+                            setAuthSelectedProvider(e.target.value);
+                            setAuthStatusMsg(null);
+                          }}
                           style={{
-                            width: "220px",
                             padding: "5px 10px",
                             borderRadius: "6px",
                             background: "var(--bg-input)",
@@ -2579,25 +2699,204 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             color: "var(--ink-primary)",
                             fontSize: "12px",
                           }}
-                        />
-                      </SettingRow>
-                    ))}
-                    <SettingRow label="Local Ollama Endpoint">
-                      <input
-                        type="text"
-                        value={preferences.localOllamaUrl || "http://127.0.0.1:11434"}
-                        onChange={(e) => onUpdatePreferences({ localOllamaUrl: e.target.value })}
-                        style={{
-                          width: "220px",
-                          padding: "5px 10px",
-                          borderRadius: "6px",
-                          background: "var(--bg-input)",
-                          border: "1px solid var(--border-medium)",
-                          color: "var(--ink-primary)",
-                          fontSize: "12px",
-                        }}
-                      />
-                    </SettingRow>
+                        >
+                          {authProviders.map((prov) => (
+                            <option key={prov.id} value={prov.id}>
+                              {prov.name}
+                              {prov.configured ? " (Synced ✓)" : ""}
+                            </option>
+                          ))}
+                        </select>
+
+                        {authSelectedProvider === "custom" ? (
+                          <>
+                            <input
+                              type="url"
+                              data-testid="synced-auth-custom-url"
+                              placeholder="Base URL (e.g. http://localhost:20128/v1)"
+                              value={authCustomBaseUrl}
+                              onChange={(e) => setAuthCustomBaseUrl(e.target.value)}
+                              style={{
+                                flex: 1,
+                                minWidth: "180px",
+                                padding: "5px 10px",
+                                borderRadius: "6px",
+                                background: "var(--bg-input)",
+                                border: "1px solid var(--border-medium)",
+                                color: "var(--ink-primary)",
+                                fontSize: "12px",
+                              }}
+                            />
+                            <input
+                              type="password"
+                              data-testid="synced-auth-custom-key"
+                              placeholder="API Key (optional)"
+                              value={authApiKeyDraft}
+                              onChange={(e) => setAuthApiKeyDraft(e.target.value)}
+                              style={{
+                                width: "160px",
+                                padding: "5px 10px",
+                                borderRadius: "6px",
+                                background: "var(--bg-input)",
+                                border: "1px solid var(--border-medium)",
+                                color: "var(--ink-primary)",
+                                fontSize: "12px",
+                              }}
+                            />
+                            <input
+                              type="text"
+                              data-testid="synced-auth-custom-model"
+                              placeholder="Model ID (optional)"
+                              value={authCustomModel}
+                              onChange={(e) => setAuthCustomModel(e.target.value)}
+                              style={{
+                                width: "150px",
+                                padding: "5px 10px",
+                                borderRadius: "6px",
+                                background: "var(--bg-input)",
+                                border: "1px solid var(--border-medium)",
+                                color: "var(--ink-primary)",
+                                fontSize: "12px",
+                              }}
+                            />
+                          </>
+                        ) : authSelectedProvider === "ollama" ? (
+                          <input
+                            type="url"
+                            data-testid="synced-auth-ollama-url"
+                            placeholder="http://127.0.0.1:11434"
+                            value={authOllamaUrl}
+                            onChange={(e) => setAuthOllamaUrl(e.target.value)}
+                            style={{
+                              flex: 1,
+                              minWidth: "200px",
+                              padding: "5px 10px",
+                              borderRadius: "6px",
+                              background: "var(--bg-input)",
+                              border: "1px solid var(--border-medium)",
+                              color: "var(--ink-primary)",
+                              fontSize: "12px",
+                            }}
+                          />
+                        ) : (
+                          <input
+                            type="password"
+                            data-testid="synced-auth-key-input"
+                            placeholder={`Paste ${authProviders.find((p) => p.id === authSelectedProvider)?.name ?? authSelectedProvider} API key...`}
+                            value={authApiKeyDraft}
+                            onChange={(e) => setAuthApiKeyDraft(e.target.value)}
+                            style={{
+                              flex: 1,
+                              minWidth: "180px",
+                              padding: "5px 10px",
+                              borderRadius: "6px",
+                              background: "var(--bg-input)",
+                              border: "1px solid var(--border-medium)",
+                              color: "var(--ink-primary)",
+                              fontSize: "12px",
+                            }}
+                          />
+                        )}
+
+                        <button
+                          type="submit"
+                          disabled={authSaving}
+                          data-testid="synced-auth-save-btn"
+                          style={{
+                            padding: "5px 12px",
+                            borderRadius: "6px",
+                            background: "var(--accent-teal)",
+                            border: "none",
+                            color: "#000000",
+                            fontSize: "12px",
+                            fontWeight: 600,
+                            cursor: authSaving ? "wait" : "pointer",
+                          }}
+                        >
+                          {authSaving ? "Saving..." : "Save & Sync"}
+                        </button>
+                      </div>
+
+                      {authStatusMsg && (
+                        <div
+                          data-testid="synced-auth-status"
+                          style={{
+                            fontSize: "11px",
+                            color: authStatusMsg.startsWith("✓")
+                              ? "var(--accent-teal)"
+                              : "#ef4444",
+                          }}
+                        >
+                          {authStatusMsg}
+                        </div>
+                      )}
+                    </form>
+
+                    <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+                      {authCredentials.length === 0 ? (
+                        <div
+                          style={{
+                            fontSize: "11px",
+                            color: "var(--ink-muted)",
+                            fontStyle: "italic",
+                          }}
+                        >
+                          No credentials synced in auth-profiles.json or coreblow.json yet. Save a key above or run `coreblow auth set` in CLI.
+                        </div>
+                      ) : (
+                        authCredentials.map((cred) => (
+                          <div
+                            key={`${cred.source}:${cred.id}`}
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "space-between",
+                              padding: "6px 10px",
+                              borderRadius: "6px",
+                              background: "var(--bg-input)",
+                              border: "1px solid var(--border-subtle)",
+                              fontSize: "11.5px",
+                            }}
+                          >
+                            <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                              <span style={{ fontWeight: 600, color: "var(--ink-primary)" }}>
+                                {cred.provider}
+                              </span>
+                              <code style={{ fontSize: "11px", color: "var(--ink-muted)" }}>
+                                {cred.maskedPreview}
+                              </code>
+                              <span
+                                style={{
+                                  fontSize: "10.5px",
+                                  padding: "1px 6px",
+                                  borderRadius: "999px",
+                                  background: "rgba(45, 212, 191, 0.12)",
+                                  color: "var(--accent-teal)",
+                                }}
+                              >
+                                {cred.sourceDetail}
+                              </span>
+                            </div>
+                            {cred.writable && (
+                              <button
+                                type="button"
+                                aria-label={`Remove ${cred.provider} credential`}
+                                onClick={() => void handleDeleteSyncedAuth(cred.id)}
+                                style={{
+                                  background: "transparent",
+                                  border: "none",
+                                  color: "var(--ink-muted)",
+                                  cursor: "pointer",
+                                  padding: "2px",
+                                }}
+                              >
+                                <TrashIcon size={13} />
+                              </button>
+                            )}
+                          </div>
+                        ))
+                      )}
+                    </div>
                   </SettingGroup>
                 </div>
               )}

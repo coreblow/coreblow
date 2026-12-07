@@ -60,6 +60,87 @@ export interface StreamChatSecurityOptions {
   piiMaskingEnabled?: boolean;
 }
 
+export interface CanonicalAuthProviderInfo {
+  id: string;
+  name: string;
+  kind: "cloud" | "local" | "custom";
+  docsUrl?: string;
+  keyPrefix?: string;
+  baseUrl?: string;
+  configured: boolean;
+  maskedPreview?: string;
+  source?: string;
+  sourceDetail?: string;
+  credentialId?: string;
+  writable?: boolean;
+}
+
+export interface UnifiedAuthCredentialInfo {
+  id: string;
+  provider: string;
+  agentId?: string;
+  source: string;
+  sourceDetail: string;
+  credentialType: string;
+  maskedPreview: string;
+  label: string;
+  writable: boolean;
+  isEffective: boolean;
+  status: string;
+  statusText: string;
+}
+
+export interface AuthProvidersPayload {
+  ok: boolean;
+  providers: CanonicalAuthProviderInfo[];
+  credentials: UnifiedAuthCredentialInfo[];
+}
+
+export interface SaveAuthCredentialParams {
+  provider: string;
+  apiKey?: string;
+  baseUrl?: string;
+  model?: string;
+  profileId?: string;
+  agentId?: string;
+}
+
+export interface SaveAuthCredentialResult {
+  ok: boolean;
+  provider?: string;
+  profileId?: string;
+  baseUrl?: string;
+  model?: string;
+  maskedPreview?: string;
+  syncedTo?: string[];
+  error?: string;
+}
+
+export interface DiscoverProviderModelsResult {
+  ok: boolean;
+  provider?: string;
+  models: string[];
+  fallback?: boolean;
+  error?: string;
+}
+
+export const DEFAULT_CANONICAL_AUTH_PROVIDERS: readonly CanonicalAuthProviderInfo[] = [
+  { id: "openrouter", name: "OpenRouter", kind: "cloud", docsUrl: "https://openrouter.ai/keys", keyPrefix: "sk-or-", configured: false },
+  { id: "openai", name: "OpenAI", kind: "cloud", docsUrl: "https://platform.openai.com/api-keys", keyPrefix: "sk-", configured: false },
+  { id: "anthropic", name: "Anthropic", kind: "cloud", docsUrl: "https://console.anthropic.com/settings/keys", keyPrefix: "sk-ant-", configured: false },
+  { id: "google", name: "Google AI (Gemini)", kind: "cloud", docsUrl: "https://aistudio.google.com/apikey", keyPrefix: "AIza", configured: false },
+  { id: "groq", name: "Groq", kind: "cloud", docsUrl: "https://console.groq.com/keys", keyPrefix: "gsk_", configured: false },
+  { id: "deepseek", name: "DeepSeek", kind: "cloud", docsUrl: "https://platform.deepseek.com/api-keys", keyPrefix: "sk-", configured: false },
+  { id: "mistral", name: "Mistral AI", kind: "cloud", docsUrl: "https://console.mistral.ai/api-keys", configured: false },
+  { id: "xai", name: "xAI (Grok)", kind: "cloud", docsUrl: "https://console.x.ai", configured: false },
+  { id: "moonshot", name: "Moonshot (Kimi)", kind: "cloud", docsUrl: "https://platform.moonshot.ai", configured: false },
+  { id: "together", name: "Together AI", kind: "cloud", docsUrl: "https://api.together.xyz/settings/api-keys", configured: false },
+  { id: "perplexity", name: "Perplexity", kind: "cloud", docsUrl: "https://www.perplexity.ai/settings/api", configured: false },
+  { id: "cerebras", name: "Cerebras", kind: "cloud", docsUrl: "https://cloud.cerebras.ai", configured: false },
+  { id: "custom", name: "Custom OpenAI-Compatible Endpoint", kind: "custom", baseUrl: "", configured: false },
+  { id: "ollama", name: "Local Ollama", kind: "local", baseUrl: "http://127.0.0.1:11434", configured: false },
+];
+
 export interface StreamChatCredentials {
   anthropicApiKey?: string;
   openAiApiKey?: string;
@@ -1000,6 +1081,113 @@ export class CoreBlowGatewayClient {
       return res.ok;
     } catch {
       return false;
+    }
+  }
+
+  /**
+   * Fetch canonical Auth Provider catalog & masked CLI/TUI/Gateway credentials
+   * (GET /api/corehub/auth/providers).
+   */
+  async getAuthProviders(): Promise<AuthProvidersPayload | null> {
+    try {
+      const res = await fetch(`${this.baseUrl}/api/corehub/auth/providers`, {
+        method: "GET",
+        headers: this.authHeaders({ Accept: "application/json" }),
+        signal: AbortSignal.timeout(4000),
+      });
+      if (!res.ok) return null;
+      return (await res.json()) as AuthProvidersPayload;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Persist provider credentials to canonical CLI/TUI/Gateway store
+   * (POST /api/corehub/auth/credentials).
+   */
+  async saveAuthCredential(params: SaveAuthCredentialParams): Promise<SaveAuthCredentialResult> {
+    try {
+      const res = await fetch(`${this.baseUrl}/api/corehub/auth/credentials`, {
+        method: "POST",
+        headers: this.authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify(params),
+        signal: AbortSignal.timeout(6000),
+      });
+      const data = (await res.json().catch(() => ({}))) as SaveAuthCredentialResult;
+      if (!res.ok) {
+        return { ok: false, error: data.error || `HTTP ${res.status}` };
+      }
+      return { ok: true, ...data };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : "Gateway unreachable" };
+    }
+  }
+
+  /**
+   * Discover models from a Custom OpenAI-Compatible Endpoint or Local Ollama
+   * via Gateway (POST /api/corehub/auth/models/discover).
+   */
+  async discoverProviderModels(params: {
+    provider: "custom" | "ollama";
+    baseUrl?: string;
+    apiKey?: string;
+  }): Promise<DiscoverProviderModelsResult> {
+    try {
+      const res = await fetch(`${this.baseUrl}/api/corehub/auth/models/discover`, {
+        method: "POST",
+        headers: this.authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify(params),
+        signal: AbortSignal.timeout(6000),
+      });
+      const data = (await res.json().catch(() => ({}))) as Partial<DiscoverProviderModelsResult>;
+      if (!res.ok) {
+        return { ok: false, models: [], error: data.error || `HTTP ${res.status}` };
+      }
+      return {
+        ok: true,
+        provider: data.provider,
+        models: Array.isArray(data.models) ? data.models : [],
+        fallback: data.fallback,
+        error: data.error,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        models: [],
+        error: err instanceof Error ? err.message : "Gateway unreachable",
+      };
+    }
+  }
+
+  /**
+   * Remove a credential from canonical CLI/TUI/Gateway store
+   * (DELETE /api/corehub/auth/credentials/:id).
+   */
+  async deleteAuthCredential(
+    credentialId: string,
+  ): Promise<{ ok: boolean; error?: string; cleaned?: string[]; hints?: string[] }> {
+    try {
+      const res = await fetch(
+        `${this.baseUrl}/api/corehub/auth/credentials/${encodeURIComponent(credentialId)}`,
+        {
+          method: "DELETE",
+          headers: this.authHeaders(),
+          signal: AbortSignal.timeout(4000),
+        },
+      );
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        cleaned?: string[];
+        hints?: string[];
+      };
+      if (!res.ok) {
+        return { ok: false, error: data.error || `HTTP ${res.status}` };
+      }
+      return { ok: Boolean(data.ok), cleaned: data.cleaned, hints: data.hints };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : "Gateway unreachable" };
     }
   }
 

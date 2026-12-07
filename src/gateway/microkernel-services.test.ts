@@ -3179,5 +3179,279 @@ describe("Microkernel Services Registry & Storefront Endpoints", () => {
         await microkernel.registry.stopAll();
       }
     });
+
+    it("handles canonical /api/corehub/auth/* endpoints (providers catalog, cloud/custom/ollama save, delete, and OPTIONS preflight)", async () => {
+      const prevStateDir = process.env.COREBLOW_STATE_DIR;
+      const prevConfigPath = process.env.COREBLOW_CONFIG_PATH;
+      const prevCustomUrl = process.env.COREBLOW_CUSTOM_BASE_URL;
+      const prevCustomKey = process.env.COREBLOW_CUSTOM_API_KEY;
+      const prevOllamaHost = process.env.OLLAMA_HOST;
+
+      const isolatedState = path.join(testDir, "auth-ssot-state");
+      const isolatedConfig = path.join(isolatedState, "coreblow.json");
+      fs.mkdirSync(isolatedState, { recursive: true });
+      fs.writeFileSync(isolatedConfig, JSON.stringify({}), "utf8");
+      process.env.COREBLOW_STATE_DIR = isolatedState;
+      process.env.COREBLOW_CONFIG_PATH = isolatedConfig;
+      delete process.env.COREBLOW_CUSTOM_BASE_URL;
+      delete process.env.COREBLOW_CUSTOM_API_KEY;
+      delete process.env.OLLAMA_HOST;
+
+      const microkernel = createMicrokernelServiceRegistry({
+        stateDir: isolatedState,
+        coryDir,
+      });
+      await microkernel.registry.startAll();
+
+      try {
+        // 1. OPTIONS preflight for POST /api/corehub/auth/credentials honors local packaged origin
+        const preflightReqRes = createMockReqRes({
+          method: "OPTIONS",
+          url: "/api/corehub/auth/credentials",
+          headers: {
+            origin: "null",
+            "access-control-request-method": "POST",
+          },
+        });
+        expect(
+          await handleCoreHubRoute(preflightReqRes.req, preflightReqRes.res, microkernel, {
+            auth: testAuth,
+          }),
+        ).toBe(true);
+        const preflightRes = await preflightReqRes.getResult();
+        expect(preflightRes.statusCode).toBe(204);
+
+        // 1b. Cross-origin untrusted preflight and GET /api/corehub/auth/providers are rejected (no wildcard CORS)
+        const evilPreflightReqRes = createMockReqRes({
+          method: "OPTIONS",
+          url: "/api/corehub/auth/providers",
+          headers: {
+            origin: "https://evil.example",
+            "access-control-request-method": "GET",
+          },
+        });
+        expect(
+          await handleCoreHubRoute(evilPreflightReqRes.req, evilPreflightReqRes.res, microkernel, {
+            auth: testAuth,
+          }),
+        ).toBe(true);
+        const evilPreflightRes = await evilPreflightReqRes.getResult();
+        expect(evilPreflightRes.statusCode).toBe(403);
+        expect(evilPreflightRes.headers["access-control-allow-origin"]).toBeUndefined();
+
+        const evilGetReqRes = createMockReqRes({
+          method: "GET",
+          url: "/api/corehub/auth/providers",
+          headers: {
+            origin: "https://evil.example",
+            authorization: "Bearer test-admin-secret-token",
+          },
+        });
+        expect(
+          await handleCoreHubRoute(evilGetReqRes.req, evilGetReqRes.res, microkernel, {
+            auth: testAuth,
+          }),
+        ).toBe(true);
+        const evilGetRes = await evilGetReqRes.getResult();
+        expect(evilGetRes.statusCode).toBe(403);
+        expect(evilGetRes.headers["access-control-allow-origin"]).toBeUndefined();
+
+        // 1c. Unauthenticated GET /api/corehub/auth/providers returns 401
+        const unauthListReqRes = createMockReqRes({
+          method: "GET",
+          url: "/api/corehub/auth/providers",
+        });
+        expect(
+          await handleCoreHubRoute(unauthListReqRes.req, unauthListReqRes.res, microkernel, {
+            auth: testAuth,
+          }),
+        ).toBe(true);
+        const unauthListRes = await unauthListReqRes.getResult();
+        expect(unauthListRes.statusCode).toBe(401);
+
+        // 2. Authenticated GET /api/corehub/auth/providers returns full canonical catalog (12 cloud + custom + ollama)
+        const listReqRes = createMockReqRes({
+          method: "GET",
+          url: "/api/corehub/auth/providers",
+          headers: {
+            origin: "http://localhost:5173",
+            authorization: "Bearer test-admin-secret-token",
+            "x-coreblow-scopes": "operator.read",
+          },
+        });
+        expect(
+          await handleCoreHubRoute(listReqRes.req, listReqRes.res, microkernel, {
+            auth: testAuth,
+          }),
+        ).toBe(true);
+        const listRes = await listReqRes.getResult();
+        expect(listRes.statusCode).toBe(200);
+        expect(listRes.headers["access-control-allow-origin"]).toBe("http://localhost:5173");
+        expect(listRes.headers["access-control-allow-origin"]).not.toBe("*");
+        expect(listRes.data.ok).toBe(true);
+        const providerIds = (listRes.data.providers as Array<{ id: string }>).map((p) => p.id);
+        expect(providerIds).toContain("openrouter");
+        expect(providerIds).toContain("deepseek");
+        expect(providerIds).toContain("google");
+        expect(providerIds).toContain("custom");
+        expect(providerIds).toContain("ollama");
+
+        // 2b. POST /api/corehub/auth/models/discover & credentials reject SSRF / non-http(s) / metadata URLs
+        for (const blockedUrl of [
+          "file:///etc/passwd",
+          "http://169.254.169.254/latest/meta-data/",
+          "http://metadata.google.internal/computeMetadata/v1/",
+          "http://[::ffff:169.254.169.254]/v1",
+          "http://[fe80::1]/v1",
+        ]) {
+          const discoverBlocked = createMockReqRes({
+            method: "POST",
+            url: "/api/corehub/auth/models/discover",
+            headers: {
+              authorization: "Bearer test-admin-secret-token",
+              "x-coreblow-scopes": "operator.admin",
+            },
+            body: {
+              provider: "custom",
+              baseUrl: blockedUrl,
+            },
+          });
+          expect(
+            await handleCoreHubRoute(discoverBlocked.req, discoverBlocked.res, microkernel, {
+              auth: testAuth,
+            }),
+          ).toBe(true);
+          const discoverBlockedRes = await discoverBlocked.getResult();
+          expect(discoverBlockedRes.statusCode).toBe(400);
+          expect(discoverBlockedRes.data.ok).toBe(false);
+        }
+
+        const saveBlockedCustom = createMockReqRes({
+          method: "POST",
+          url: "/api/corehub/auth/credentials",
+          headers: {
+            authorization: "Bearer test-admin-secret-token",
+            "x-coreblow-scopes": "operator.admin",
+          },
+          body: {
+            provider: "custom",
+            baseUrl: "http://169.254.169.254/v1",
+          },
+        });
+        expect(
+          await handleCoreHubRoute(saveBlockedCustom.req, saveBlockedCustom.res, microkernel, {
+            auth: testAuth,
+          }),
+        ).toBe(true);
+        const saveBlockedCustomRes = await saveBlockedCustom.getResult();
+        expect(saveBlockedCustomRes.statusCode).toBe(400);
+        expect(saveBlockedCustomRes.data.ok).toBe(false);
+
+        // 3. POST /api/corehub/auth/credentials saves standard cloud key (openrouter) to auth-profiles.json + coreblow.json
+        const saveCloudReqRes = createMockReqRes({
+          method: "POST",
+          url: "/api/corehub/auth/credentials",
+          headers: {
+            authorization: "Bearer test-admin-secret-token",
+            "x-coreblow-scopes": "operator.admin",
+          },
+          body: {
+            provider: "openrouter",
+            apiKey: "sk-or-v1-test-canonical-sync-1234567890",
+          },
+        });
+        expect(
+          await handleCoreHubRoute(saveCloudReqRes.req, saveCloudReqRes.res, microkernel, {
+            auth: testAuth,
+          }),
+        ).toBe(true);
+        const saveCloudRes = await saveCloudReqRes.getResult();
+        expect(saveCloudRes.statusCode).toBe(200);
+        expect(saveCloudRes.data.ok).toBe(true);
+        expect(saveCloudRes.data.provider).toBe("openrouter");
+        expect(saveCloudRes.data.profileId).toBe("openrouter:default");
+
+        // 4. POST /api/corehub/auth/credentials saves 2-field Custom OpenAI-Compatible Endpoint + model
+        const saveCustomReqRes = createMockReqRes({
+          method: "POST",
+          url: "/api/corehub/auth/credentials",
+          headers: {
+            authorization: "Bearer test-admin-secret-token",
+            "x-coreblow-scopes": "operator.admin",
+          },
+          body: {
+            provider: "custom",
+            baseUrl: "http://localhost:20128/v1",
+            apiKey: "sk-custom-local-test-9999",
+            model: "qwen2.5-coder-32b",
+          },
+        });
+        expect(
+          await handleCoreHubRoute(saveCustomReqRes.req, saveCustomReqRes.res, microkernel, {
+            auth: testAuth,
+          }),
+        ).toBe(true);
+        const saveCustomRes = await saveCustomReqRes.getResult();
+        expect(saveCustomRes.statusCode).toBe(200);
+        expect(saveCustomRes.data.ok).toBe(true);
+        expect(saveCustomRes.data.provider).toBe("custom");
+        expect(saveCustomRes.data.model).toBe("custom/qwen2.5-coder-32b");
+
+        // 5. POST /api/corehub/auth/credentials saves Local Ollama without clobbering COREBLOW_CUSTOM_BASE_URL
+        const saveOllamaReqRes = createMockReqRes({
+          method: "POST",
+          url: "/api/corehub/auth/credentials",
+          headers: {
+            authorization: "Bearer test-admin-secret-token",
+            "x-coreblow-scopes": "operator.admin",
+          },
+          body: {
+            provider: "ollama",
+            baseUrl: "http://127.0.0.1:11434",
+            model: "ollama/qwen2.5-coder",
+          },
+        });
+        expect(
+          await handleCoreHubRoute(saveOllamaReqRes.req, saveOllamaReqRes.res, microkernel, {
+            auth: testAuth,
+          }),
+        ).toBe(true);
+        const saveOllamaRes = await saveOllamaReqRes.getResult();
+        expect(saveOllamaRes.statusCode).toBe(200);
+        expect(saveOllamaRes.data.ok).toBe(true);
+        expect(process.env.COREBLOW_CUSTOM_BASE_URL).toBe("http://localhost:20128/v1");
+        expect(process.env.OLLAMA_HOST).toBe("http://127.0.0.1:11434");
+
+        // 6. DELETE /api/corehub/auth/credentials/openrouter:default removes the synced profile
+        const delReqRes = createMockReqRes({
+          method: "DELETE",
+          url: "/api/corehub/auth/credentials/openrouter%3Adefault",
+          headers: {
+            authorization: "Bearer test-admin-secret-token",
+            "x-coreblow-scopes": "operator.admin",
+          },
+        });
+        expect(
+          await handleCoreHubRoute(delReqRes.req, delReqRes.res, microkernel, {
+            auth: testAuth,
+          }),
+        ).toBe(true);
+        const delRes = await delReqRes.getResult();
+        expect(delRes.statusCode).toBe(200);
+        expect(delRes.data.ok).toBe(true);
+      } finally {
+        await microkernel.registry.stopAll();
+        if (prevStateDir === undefined) delete process.env.COREBLOW_STATE_DIR;
+        else process.env.COREBLOW_STATE_DIR = prevStateDir;
+        if (prevConfigPath === undefined) delete process.env.COREBLOW_CONFIG_PATH;
+        else process.env.COREBLOW_CONFIG_PATH = prevConfigPath;
+        if (prevCustomUrl === undefined) delete process.env.COREBLOW_CUSTOM_BASE_URL;
+        else process.env.COREBLOW_CUSTOM_BASE_URL = prevCustomUrl;
+        if (prevCustomKey === undefined) delete process.env.COREBLOW_CUSTOM_API_KEY;
+        else process.env.COREBLOW_CUSTOM_API_KEY = prevCustomKey;
+        if (prevOllamaHost === undefined) delete process.env.OLLAMA_HOST;
+        else process.env.OLLAMA_HOST = prevOllamaHost;
+      }
+    });
   });
 });

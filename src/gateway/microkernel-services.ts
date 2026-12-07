@@ -16,13 +16,20 @@ import fs from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { resolveAgentWorkspaceDir, resolveDefaultAgentId } from "../agents/agent-scope.js";
+import {
+  listAgentIds,
+  resolveAgentDir,
+  resolveAgentWorkspaceDir,
+  resolveDefaultAgentId,
+} from "../agents/agent-scope.js";
+import { upsertAuthProfileWithLock } from "../agents/auth-profiles.js";
 import {
   runCoreBlowReActLoop,
   autoDiscoverRuntimeEndpoints,
   type ExecutionProfile,
   type CoreBlowReActResult,
 } from "../agents/coreblow-react-engine.js";
+import { normalizeProviderId } from "../agents/model-selection.js";
 import { PrWorkflowOrchestratorService } from "../agents/pr-workflow/index.js";
 import {
   WarRoomOrchestratorService,
@@ -30,6 +37,22 @@ import {
   type WarRoomSession,
 } from "../agents/war-room/index.js";
 import { cleanupBrowserSessionsForLifecycleEnd } from "../browser-lifecycle-cleanup.js";
+import {
+  fetchCustomEndpointModels,
+  fetchOllamaEndpointModels,
+  validateProviderDiscoveryUrl,
+} from "../cli/provider-endpoint-discovery.js";
+import {
+  normalizeSetupModelId,
+  saveDefaultModelConfig,
+  saveProviderSetup,
+} from "../cli/setup-state.js";
+import { KNOWN_AUTH_PROVIDERS } from "../commands/auth/known-providers.js";
+import {
+  listAllUnifiedCredentials,
+  removeUnifiedCredentialEntry,
+} from "../commands/auth/sources.js";
+import { updateConfig } from "../commands/models/shared.js";
 import {
   loadConfig,
   readConfigFileSnapshot,
@@ -103,6 +126,7 @@ import {
   resolveOfficialExternalPluginLabel,
   resolveOfficialExternalPluginInstall,
 } from "../plugins/official-external-plugin-catalog.js";
+import { applyAuthProfileConfig } from "../plugins/provider-auth-helpers.js";
 import { setPluginEnabledInConfig } from "../plugins/toggle-config.js";
 import { getGlobalCredentialPoolManager, maskApiKey } from "../providers/credential-pool.js";
 import { ProviderRegistry } from "../providers/provider-registry.js";
@@ -801,6 +825,8 @@ export async function handleCoreHubRoute(
     (pathname.startsWith("/api/corehub/skills/") && effectiveMethod === "POST") ||
     (pathname.startsWith("/api/corehub/providers/") &&
       (effectiveMethod === "POST" || effectiveMethod === "DELETE")) ||
+    (pathname.startsWith("/api/corehub/auth/") &&
+      (effectiveMethod === "POST" || effectiveMethod === "DELETE")) ||
     (pathname === "/api/corehub/nodes" && effectiveMethod === "POST") ||
     (pathname.startsWith("/api/corehub/nodes/") &&
       (effectiveMethod === "DELETE" || effectiveMethod === "POST")) ||
@@ -844,10 +870,15 @@ export async function handleCoreHubRoute(
   };
 
   if (method === "OPTIONS") {
-    if (isMutation) {
+    if (isMutation || pathname.startsWith("/api/corehub/auth/")) {
       if (!checkOrigin()) return true;
       res.statusCode = 204;
-      res.setHeader("Access-Control-Allow-Methods", "POST, PATCH, PUT, DELETE, OPTIONS");
+      res.setHeader(
+        "Access-Control-Allow-Methods",
+        pathname.startsWith("/api/corehub/auth/")
+          ? "GET, POST, DELETE, OPTIONS"
+          : "POST, PATCH, PUT, DELETE, OPTIONS",
+      );
       res.setHeader(
         "Access-Control-Allow-Headers",
         "Content-Type, Authorization, X-CoreBlow-Scopes",
@@ -2088,6 +2119,161 @@ export async function handleCoreHubRoute(
     return true;
   }
 
+  // GET /api/corehub/auth/providers (Canonical SSOT catalog + masked credential status)
+  if (method === "GET" && pathname === "/api/corehub/auth/providers") {
+    if (!checkOrigin()) {
+      return true;
+    }
+    const auth =
+      options.auth ?? resolveGatewayAuth({ authConfig: cfg.gateway?.auth, env: process.env });
+    const authResult = await authorizeScopedGatewayHttpRequestOrReply({
+      req,
+      res,
+      auth,
+      trustedProxies: options.trustedProxies ?? cfg.gateway?.trustedProxies,
+      allowRealIpFallback: options.allowRealIpFallback ?? cfg.gateway?.allowRealIpFallback,
+      rateLimiter: options.rateLimiter,
+      operatorMethod: "config.get",
+      resolveOperatorScopes: resolveCoreHubOperatorScopes,
+    });
+    if (!authResult) {
+      return true;
+    }
+    res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
+    const liveCfg = options.cfg ?? loadConfig();
+    const configuredAgentIds = listAgentIds(liveCfg);
+    const agentIds =
+      configuredAgentIds.length > 0 ? configuredAgentIds : [resolveDefaultAgentId(liveCfg)];
+    const targets = agentIds.map((agentId) => ({
+      agentId,
+      agentDir: resolveAgentDir(liveCfg, agentId),
+    }));
+    const credentials = listAllUnifiedCredentials({ cfg: liveCfg, targets });
+    const configuredProvidersMap = liveCfg.models?.providers ?? {};
+    const seenIds = new Set<string>();
+
+    const providers: Array<{
+      id: string;
+      name: string;
+      kind: "cloud" | "local" | "custom";
+      docsUrl?: string;
+      keyPrefix?: string;
+      baseUrl?: string;
+      configured: boolean;
+      maskedPreview?: string;
+      source?: string;
+      sourceDetail?: string;
+      credentialId?: string;
+      writable?: boolean;
+    }> = [];
+
+    for (const known of KNOWN_AUTH_PROVIDERS) {
+      seenIds.add(known.id);
+      const match =
+        credentials.find((c) => c.provider === known.id && c.isEffective) ??
+        credentials.find((c) => c.provider === known.id);
+      providers.push({
+        id: known.id,
+        name: known.name,
+        kind: "cloud",
+        docsUrl: known.docsUrl,
+        keyPrefix: known.keyPrefix,
+        configured: Boolean(match),
+        maskedPreview: match?.maskedPreview,
+        source: match?.source,
+        sourceDetail: match?.sourceDetail,
+        credentialId: match?.id,
+        writable: match?.writable,
+      });
+    }
+
+    // Extra configured custom/plugin providers in coreblow.json or credentials
+    for (const rawId of Object.keys(configuredProvidersMap)) {
+      const normalized = normalizeProviderId(rawId);
+      if (normalized === "ollama" || normalized === "custom" || seenIds.has(normalized)) {
+        continue;
+      }
+      seenIds.add(normalized);
+      const provCfg = configuredProvidersMap[rawId];
+      const match =
+        credentials.find((c) => c.provider === normalized && c.isEffective) ??
+        credentials.find((c) => c.provider === normalized);
+      providers.push({
+        id: normalized,
+        name: rawId,
+        kind: "cloud",
+        baseUrl: typeof provCfg?.baseUrl === "string" ? provCfg.baseUrl : undefined,
+        configured: Boolean(match || provCfg?.baseUrl),
+        maskedPreview: match?.maskedPreview,
+        source: match?.source,
+        sourceDetail: match?.sourceDetail,
+        credentialId: match?.id,
+        writable: match?.writable ?? true,
+      });
+    }
+
+    const customCfg = configuredProvidersMap.custom;
+    const customBaseUrl =
+      (typeof customCfg?.baseUrl === "string" ? customCfg.baseUrl.trim() : "") ||
+      process.env.COREBLOW_CUSTOM_BASE_URL?.trim() ||
+      "";
+    const customMatch =
+      credentials.find((c) => c.provider === "custom" && c.isEffective) ??
+      credentials.find((c) => c.provider === "custom");
+    providers.push({
+      id: "custom",
+      name: "Custom OpenAI-Compatible Endpoint",
+      kind: "custom",
+      baseUrl: customBaseUrl,
+      configured: Boolean(customBaseUrl || customMatch),
+      maskedPreview: customMatch?.maskedPreview,
+      source: customMatch?.source ?? (customBaseUrl ? "config" : undefined),
+      sourceDetail: customMatch?.sourceDetail ?? (customBaseUrl ? "models.providers.custom" : undefined),
+      credentialId: customMatch?.id,
+      writable: true,
+    });
+
+    const ollamaCfg = configuredProvidersMap.ollama;
+    const ollamaBaseUrl =
+      (typeof ollamaCfg?.baseUrl === "string" ? ollamaCfg.baseUrl.trim() : "") ||
+      process.env.OLLAMA_HOST?.trim() ||
+      "http://127.0.0.1:11434";
+    const ollamaConfigured = Boolean(
+      (typeof ollamaCfg?.baseUrl === "string" && ollamaCfg.baseUrl.trim()) ||
+        process.env.OLLAMA_HOST?.trim(),
+    );
+    providers.push({
+      id: "ollama",
+      name: "Local Ollama",
+      kind: "local",
+      baseUrl: ollamaBaseUrl,
+      configured: ollamaConfigured,
+      source: ollamaConfigured ? "config" : undefined,
+      sourceDetail: ollamaConfigured ? "models.providers.ollama" : undefined,
+      writable: true,
+    });
+
+    sendJson(res, 200, {
+      ok: true,
+      providers,
+      credentials: credentials.map((c) => ({
+        id: c.id,
+        provider: c.provider,
+        agentId: c.agentId,
+        source: c.source,
+        sourceDetail: c.sourceDetail,
+        credentialType: c.credentialType,
+        maskedPreview: c.maskedPreview,
+        label: c.label,
+        writable: c.writable,
+        isEffective: c.isEffective,
+        status: c.status,
+        statusText: c.statusText,
+      })),
+    });
+    return true;
+  }
+
   // GET /api/corehub/pr-workflow/drafts
   if (method === "GET" && pathname === "/api/corehub/pr-workflow/drafts") {
     if (!services.prWorkflow) {
@@ -3099,6 +3285,223 @@ export async function handleCoreHubRoute(
         const poolManager = getGlobalCredentialPoolManager();
         const updatedChain = poolManager.setFallbackChain(chain);
         sendJson(res, 200, { ok: true, fallbackChain: updatedChain });
+        return true;
+      } catch (err) {
+        sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        return true;
+      }
+    }
+
+    // POST /api/corehub/auth/credentials (Canonical CLI/TUI/Desktop credential sync)
+    if (method === "POST" && pathname === "/api/corehub/auth/credentials") {
+      try {
+        const body = (await parseJsonBody(req)) as Record<string, unknown>;
+        const rawProvider =
+          typeof body.provider === "string"
+            ? body.provider.trim()
+            : typeof body.providerId === "string"
+              ? body.providerId.trim()
+              : "";
+        if (!rawProvider) {
+          sendJson(res, 400, { ok: false, error: "Missing required 'provider' field." });
+          return true;
+        }
+        const provider = normalizeProviderId(rawProvider);
+        const apiKey = typeof body.apiKey === "string" ? body.apiKey.trim() : "";
+        const baseUrl = typeof body.baseUrl === "string" ? body.baseUrl.trim() : "";
+        const model = typeof body.model === "string" ? body.model.trim() : undefined;
+        const requestedProfileId =
+          typeof body.profileId === "string" ? body.profileId.trim() : undefined;
+
+        if (provider === "custom") {
+          if (!baseUrl) {
+            sendJson(res, 400, {
+              ok: false,
+              error: "Missing required 'baseUrl' for Custom OpenAI-Compatible Endpoint.",
+            });
+            return true;
+          }
+          const validatedBaseUrl = validateProviderDiscoveryUrl(baseUrl);
+          if (!validatedBaseUrl.ok) {
+            sendJson(res, 400, { ok: false, error: validatedBaseUrl.error });
+            return true;
+          }
+          await saveProviderSetup({
+            provider: "custom",
+            baseUrl: validatedBaseUrl.normalizedUrl,
+            apiKey: apiKey || undefined,
+            model,
+          });
+          sendJson(res, 200, {
+            ok: true,
+            provider: "custom",
+            baseUrl: validatedBaseUrl.normalizedUrl,
+            model: normalizeSetupModelId("custom", model),
+            maskedPreview: apiKey ? maskApiKey(apiKey) : undefined,
+            syncedTo: ["coreblow.json", ".env"],
+          });
+          return true;
+        }
+
+        if (provider === "ollama") {
+          const effectiveBaseUrl = baseUrl || "http://127.0.0.1:11434";
+          const validatedOllamaUrl = validateProviderDiscoveryUrl(effectiveBaseUrl);
+          if (!validatedOllamaUrl.ok) {
+            sendJson(res, 400, { ok: false, error: validatedOllamaUrl.error });
+            return true;
+          }
+          await saveProviderSetup({
+            provider: "ollama",
+            baseUrl: validatedOllamaUrl.normalizedUrl,
+            model,
+          });
+          sendJson(res, 200, {
+            ok: true,
+            provider: "ollama",
+            baseUrl: validatedOllamaUrl.normalizedUrl,
+            model,
+            syncedTo: ["coreblow.json", ".env"],
+          });
+          return true;
+        }
+
+        if (!apiKey) {
+          sendJson(res, 400, {
+            ok: false,
+            error: `Missing required 'apiKey' field for provider '${provider}'.`,
+          });
+          return true;
+        }
+
+        const liveCfg = options.cfg ?? loadConfig();
+        const agentId =
+          (typeof body.agentId === "string" && body.agentId.trim()) ||
+          resolveDefaultAgentId(liveCfg);
+        const agentDir = resolveAgentDir(liveCfg, agentId);
+        const profileId = requestedProfileId || `${provider}:default`;
+        const savedStore = await upsertAuthProfileWithLock({
+          profileId,
+          credential: {
+            type: "api_key",
+            provider,
+            key: apiKey,
+          },
+          agentDir,
+        });
+        if (!savedStore) {
+          sendJson(res, 500, {
+            ok: false,
+            error: `Failed to save credential to auth-profiles.json for agent '${agentId}'.`,
+          });
+          return true;
+        }
+
+        await updateConfig((current) =>
+          applyAuthProfileConfig(current, {
+            profileId,
+            provider,
+            mode: "api_key",
+          }),
+        );
+        if (model) {
+          await saveDefaultModelConfig({ model });
+        }
+
+        sendJson(res, 200, {
+          ok: true,
+          provider,
+          profileId,
+          agentId,
+          maskedPreview: maskApiKey(apiKey),
+          syncedTo: ["auth-profiles.json", "coreblow.json"],
+        });
+        return true;
+      } catch (err) {
+        sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        return true;
+      }
+    }
+
+    // POST /api/corehub/auth/models/discover (Custom OpenAI-Compatible /models & Ollama /api/tags)
+    if (method === "POST" && pathname === "/api/corehub/auth/models/discover") {
+      try {
+        const body = (await parseJsonBody(req)) as Record<string, unknown>;
+        const rawProvider =
+          typeof body.provider === "string" ? body.provider.trim().toLowerCase() : "custom";
+        const baseUrl = typeof body.baseUrl === "string" ? body.baseUrl.trim() : "";
+        const apiKey = typeof body.apiKey === "string" ? body.apiKey.trim() : undefined;
+
+        if (rawProvider === "ollama") {
+          const effectiveOllamaUrl = baseUrl || "http://127.0.0.1:11434";
+          const validatedOllama = validateProviderDiscoveryUrl(effectiveOllamaUrl);
+          if (!validatedOllama.ok) {
+            sendJson(res, 400, { ok: false, error: validatedOllama.error });
+            return true;
+          }
+          const discovered = await fetchOllamaEndpointModels(validatedOllama.normalizedUrl);
+          sendJson(res, 200, {
+            ok: true,
+            provider: "ollama",
+            models: discovered.models,
+            fallback: discovered.fallback,
+            error: discovered.error,
+          });
+          return true;
+        }
+
+        if (!baseUrl) {
+          sendJson(res, 400, { ok: false, error: "Missing required 'baseUrl' field." });
+          return true;
+        }
+        const validatedCustom = validateProviderDiscoveryUrl(baseUrl);
+        if (!validatedCustom.ok) {
+          sendJson(res, 400, { ok: false, error: validatedCustom.error });
+          return true;
+        }
+        const discovered = await fetchCustomEndpointModels(validatedCustom.normalizedUrl, apiKey);
+        sendJson(res, 200, {
+          ok: true,
+          provider: "custom",
+          models: discovered.models.map((id) => (id.startsWith("custom/") ? id : `custom/${id}`)),
+          error: discovered.error,
+        });
+        return true;
+      } catch (err) {
+        sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        return true;
+      }
+    }
+
+    // DELETE /api/corehub/auth/credentials/:id
+    const deleteAuthCredMatch = /^\/api\/corehub\/auth\/credentials\/(.+)$/.exec(pathname);
+    if (method === "DELETE" && deleteAuthCredMatch) {
+      try {
+        const targetId = decodeURIComponent(deleteAuthCredMatch[1]);
+        const liveCfg = options.cfg ?? loadConfig();
+        const configuredAgentIds = listAgentIds(liveCfg);
+        const agentIds =
+          configuredAgentIds.length > 0 ? configuredAgentIds : [resolveDefaultAgentId(liveCfg)];
+        const targets = agentIds.map((agentId) => ({
+          agentId,
+          agentDir: resolveAgentDir(liveCfg, agentId),
+        }));
+        const entries = listAllUnifiedCredentials({ cfg: liveCfg, targets });
+        const normalizedTarget = normalizeProviderId(targetId);
+        const match =
+          entries.find((e) => e.id === targetId || e.rawProfileId === targetId) ??
+          entries.find((e) => e.provider === normalizedTarget && e.writable);
+        if (!match) {
+          sendJson(res, 404, { ok: false, error: `Credential '${targetId}' not found.` });
+          return true;
+        }
+        const result = await removeUnifiedCredentialEntry({ entry: match });
+        sendJson(res, 200, {
+          ok: result.removed,
+          id: match.id,
+          provider: match.provider,
+          cleaned: result.cleaned,
+          hints: result.hints,
+        });
         return true;
       } catch (err) {
         sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });

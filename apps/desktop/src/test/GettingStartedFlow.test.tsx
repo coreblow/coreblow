@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { GettingStartedFlow, type GettingStartedFlowProps } from "../components/GettingStartedFlow";
+import { gatewayClient } from "../services/gateway-client";
 
 // Enable React act environment in jsdom
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
@@ -150,5 +151,126 @@ describe("GettingStartedFlow Component", () => {
     });
 
     expect(props.onFinish).toHaveBeenCalledTimes(1);
+  });
+
+  it("exposes canonical 12+ providers, 2-field Custom Endpoint, and editable Local Ollama synced to Gateway", async () => {
+    const onSaveProviderSetup = vi.fn().mockResolvedValue({ ok: true });
+    const props = createProps({ userName: "Alex", onSaveProviderSetup });
+    act(() => {
+      root.render(<GettingStartedFlow {...props} />);
+    });
+
+    // Advance Steps 1 -> 4
+    for (let i = 0; i < 3; i += 1) {
+      const btn = Array.from(container.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("Continue →"),
+      );
+      act(() => {
+        btn?.click();
+      });
+    }
+
+    const select = container.querySelector(
+      '[data-testid="onboarding-provider-select"]',
+    ) as HTMLSelectElement;
+    expect(select).toBeDefined();
+    const values = Array.from(select.options).map((o) => o.value);
+    expect(values).toContain("openrouter");
+    expect(values).toContain("deepseek");
+    expect(values).toContain("google");
+    expect(values).toContain("custom");
+
+    // Switch to Custom OpenAI-Compatible Endpoint (2-field TUI flow)
+    const selectSetter = Object.getOwnPropertyDescriptor(
+      window.HTMLSelectElement.prototype,
+      "value",
+    )?.set;
+    act(() => {
+      selectSetter?.call(select, "custom");
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+
+    const baseUrlInput = container.querySelector(
+      '[data-testid="onboarding-custom-base-url"]',
+    ) as HTMLInputElement;
+    expect(baseUrlInput).not.toBeNull();
+    const inputSetter = Object.getOwnPropertyDescriptor(
+      window.HTMLInputElement.prototype,
+      "value",
+    )?.set;
+    act(() => {
+      inputSetter?.call(baseUrlInput, "http://localhost:20128/v1");
+      baseUrlInput.dispatchEvent(new Event("input", { bubbles: true }));
+      baseUrlInput.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+
+    const finishBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Finish & Start →"),
+    );
+    await act(async () => {
+      finishBtn?.click();
+    });
+
+    expect(onSaveProviderSetup).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider: "custom",
+        baseUrl: "http://localhost:20128/v1",
+      }),
+    );
+    expect(props.onFinish).toHaveBeenCalledTimes(1);
+  });
+
+  it("clears stale Ollama discovery notes when switching back to Cloud Provider / Custom Endpoint", async () => {
+    const discoverSpy = vi.spyOn(gatewayClient, "discoverProviderModels").mockResolvedValue({
+      ok: true,
+      provider: "ollama",
+      models: ["ollama/llama3.3"],
+      fallback: true,
+      error: "fetch failed",
+    });
+    try {
+      const props = createProps({ userName: "Alex" });
+      act(() => {
+        root.render(<GettingStartedFlow {...props} />);
+      });
+
+      // Advance Steps 1 -> 4
+      for (let i = 0; i < 3; i += 1) {
+        const btn = Array.from(container.querySelectorAll("button")).find((b) =>
+          b.textContent?.includes("Continue →"),
+        );
+        act(() => {
+          btn?.click();
+        });
+      }
+
+      // Switch to Local Ollama and click Detect Models
+      const ollamaLabel = Array.from(container.querySelectorAll("label")).find((l) =>
+        l.textContent?.includes("Local Ollama"),
+      );
+      act(() => {
+        ollamaLabel?.click();
+      });
+
+      const detectBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("Detect"),
+      );
+      expect(detectBtn).toBeDefined();
+      await act(async () => {
+        detectBtn?.click();
+      });
+      expect(container.textContent).toContain("Ollama unreachable");
+
+      // Switch back to Cloud Provider / Custom Endpoint -> stale Ollama error must clear
+      const cloudLabel = Array.from(container.querySelectorAll("label")).find((l) =>
+        l.textContent?.includes("Cloud Provider / Custom Endpoint"),
+      );
+      act(() => {
+        cloudLabel?.click();
+      });
+      expect(container.textContent).not.toContain("Ollama unreachable");
+    } finally {
+      discoverSpy.mockRestore();
+    }
   });
 });

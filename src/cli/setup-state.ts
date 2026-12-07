@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
@@ -27,10 +28,17 @@ export interface ProviderSetupParams {
 const PROVIDER_ENV_KEYS: Record<string, string> = {
   anthropic: "ANTHROPIC_API_KEY",
   openai: "OPENAI_API_KEY",
+  google: "GEMINI_API_KEY",
   gemini: "GEMINI_API_KEY",
   openrouter: "OPENROUTER_API_KEY",
   groq: "GROQ_API_KEY",
   deepseek: "DEEPSEEK_API_KEY",
+  mistral: "MISTRAL_API_KEY",
+  xai: "XAI_API_KEY",
+  moonshot: "MOONSHOT_API_KEY",
+  together: "TOGETHER_API_KEY",
+  perplexity: "PERPLEXITY_API_KEY",
+  cerebras: "CEREBRAS_API_KEY",
   ollama: "OLLAMA_HOST",
   custom: "COREBLOW_CUSTOM_API_KEY",
 };
@@ -204,20 +212,30 @@ export async function saveProviderSetup(params: ProviderSetupParams): Promise<vo
     if (!trimmed || trimmed.startsWith("#")) return true;
     const key = trimmed.split("=")[0]?.trim();
     if (key === envKey) return false;
-    if (trimmedBaseUrl && key === "COREBLOW_CUSTOM_BASE_URL") return false;
+    if (trimmedBaseUrl && params.provider === "custom" && key === "COREBLOW_CUSTOM_BASE_URL") {
+      return false;
+    }
     if (params.theme && key === "COREBLOW_THEME") return false;
     return true;
   });
 
-  if (trimmedApiKey) {
-    lines.push(`${envKey}=${trimmedApiKey}`);
-    process.env[envKey] = trimmedApiKey;
-  } else if (params.provider === "custom") {
-    delete process.env[envKey];
-  }
-  if (trimmedBaseUrl) {
-    lines.push(`COREBLOW_CUSTOM_BASE_URL=${trimmedBaseUrl}`);
-    process.env.COREBLOW_CUSTOM_BASE_URL = trimmedBaseUrl;
+  if (params.provider === "ollama") {
+    const ollamaHost = trimmedBaseUrl || trimmedApiKey;
+    if (ollamaHost) {
+      lines.push(`OLLAMA_HOST=${ollamaHost}`);
+      process.env.OLLAMA_HOST = ollamaHost;
+    }
+  } else {
+    if (trimmedApiKey) {
+      lines.push(`${envKey}=${trimmedApiKey}`);
+      process.env[envKey] = trimmedApiKey;
+    } else if (params.provider === "custom") {
+      delete process.env[envKey];
+    }
+    if (trimmedBaseUrl && params.provider === "custom") {
+      lines.push(`COREBLOW_CUSTOM_BASE_URL=${trimmedBaseUrl}`);
+      process.env.COREBLOW_CUSTOM_BASE_URL = trimmedBaseUrl;
+    }
   }
   if (params.theme) {
     lines.push(`COREBLOW_THEME=${params.theme}`);
@@ -225,7 +243,22 @@ export async function saveProviderSetup(params: ProviderSetupParams): Promise<vo
   }
 
   const newEnvContent = lines.filter(Boolean).join("\n") + "\n";
-  fs.writeFileSync(envPath, newEnvContent, { mode: 0o600 });
+  const tmpEnvPath = path.join(
+    stateDir,
+    `.env.tmp-${process.pid}-${crypto.randomUUID()}`,
+  );
+  try {
+    fs.writeFileSync(tmpEnvPath, newEnvContent, { encoding: "utf8", mode: 0o600 });
+    fs.chmodSync(tmpEnvPath, 0o600);
+    fs.renameSync(tmpEnvPath, envPath);
+  } catch (err) {
+    try {
+      fs.unlinkSync(tmpEnvPath);
+    } catch {
+      // Ignore cleanup failures
+    }
+    throw err;
+  }
 
   // 2. Update CoreBlow Config safely using a snapshot-free deep clone
   await mutatePersistedConfig((nextCfg) => {
@@ -295,7 +328,7 @@ export async function saveProviderSetup(params: ProviderSetupParams): Promise<vo
   });
 
   // 3. Register in CredentialPoolManager
-  if (trimmedApiKey) {
+  if (trimmedApiKey && params.provider !== "ollama") {
     try {
       const pool = getGlobalCredentialPoolManager();
       pool.addCredential({

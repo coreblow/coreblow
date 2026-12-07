@@ -680,4 +680,60 @@ describe("CoreBlowGatewayClient", () => {
       { id: "f2", summary: "Loaded" },
     ]);
   });
+
+  it("handles canonical auth provider catalog, credential sync, model discovery, and deletion", async () => {
+    client.setTargetNode("http://127.0.0.1:19496", "tok_auth_sync");
+
+    // 1. getAuthProviders
+    (global as any).fetch = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        ok: true,
+        providers: [
+          { id: "openrouter", name: "OpenRouter", kind: "cloud", configured: true, maskedPreview: "sk-or-...1234" },
+          { id: "custom", name: "Custom OpenAI-Compatible Endpoint", kind: "custom", baseUrl: "http://localhost:20128/v1", configured: true },
+        ],
+        credentials: [],
+      }),
+    } as any);
+    const catalog = await client.getAuthProviders();
+    expect(catalog?.ok).toBe(true);
+    expect(catalog?.providers[0]?.id).toBe("openrouter");
+
+    // 2. saveAuthCredential
+    (global as any).fetch = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ ok: true, provider: "openrouter", profileId: "openrouter:default" }),
+    } as any);
+    const saved = await client.saveAuthCredential({ provider: "openrouter", apiKey: "sk-or-test" });
+    expect(saved.ok).toBe(true);
+    expect(global.fetch).toHaveBeenCalledWith(
+      "http://127.0.0.1:19496/api/corehub/auth/credentials",
+      expect.objectContaining({ method: "POST" }),
+    );
+
+    // 3. discoverProviderModels
+    (global as any).fetch = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ ok: true, provider: "custom", models: ["custom/qwen2.5-coder-32b"] }),
+    } as any);
+    const discovered = await client.discoverProviderModels({
+      provider: "custom",
+      baseUrl: "http://localhost:20128/v1",
+    });
+    expect(discovered.ok).toBe(true);
+    expect(discovered.models).toEqual(["custom/qwen2.5-coder-32b"]);
+
+    // 4. deleteAuthCredential
+    (global as any).fetch = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ ok: true, cleaned: ["Removed openrouter:default"] }),
+    } as any);
+    const deleted = await client.deleteAuthCredential("openrouter:default");
+    expect(deleted.ok).toBe(true);
+    expect(global.fetch).toHaveBeenCalledWith(
+      "http://127.0.0.1:19496/api/corehub/auth/credentials/openrouter%3Adefault",
+      expect.objectContaining({ method: "DELETE" }),
+    );
+  });
 });

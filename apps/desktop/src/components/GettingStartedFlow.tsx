@@ -1,6 +1,12 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { CoreBlowEmblem, CheckIcon, ShieldIcon, TerminalIcon, SparklesIcon } from "./Icons";
-import { gatewayClient } from "../services/gateway-client";
+import {
+  DEFAULT_CANONICAL_AUTH_PROVIDERS,
+  gatewayClient,
+  type CanonicalAuthProviderInfo,
+  type SaveAuthCredentialParams,
+  type SaveAuthCredentialResult,
+} from "../services/gateway-client";
 
 export interface GettingStartedFlowProps {
   userName?: string;
@@ -11,7 +17,10 @@ export interface GettingStartedFlowProps {
   onUpdateThemeMode: (mode: "dark" | "light") => void;
   layoutMode: "basic" | "pro";
   onUpdateLayoutMode: (mode: "basic" | "pro") => void;
-  onSaveApiKey: (provider: "anthropic" | "openai" | "gemini" | "groq", key: string) => void;
+  onSaveApiKey: (provider: string, key: string) => void;
+  onSaveProviderSetup?: (
+    params: SaveAuthCredentialParams,
+  ) => Promise<SaveAuthCredentialResult | void> | void;
   onFinish: () => void;
   onSkip: () => void;
 }
@@ -37,14 +46,110 @@ export const GettingStartedFlow: React.FC<GettingStartedFlowProps> = ({
   layoutMode,
   onUpdateLayoutMode,
   onSaveApiKey,
+  onSaveProviderSetup,
   onFinish,
   onSkip,
 }) => {
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const [nameInput, setNameInput] = useState(userName);
-  const [selectedProvider, setSelectedProvider] = useState<"anthropic" | "openai" | "gemini" | "groq">("anthropic");
+  const [providers, setProviders] = useState<CanonicalAuthProviderInfo[]>([
+    ...DEFAULT_CANONICAL_AUTH_PROVIDERS,
+  ]);
+  const [selectedProvider, setSelectedProvider] = useState<string>("openrouter");
   const [apiKeyInput, setApiKeyInput] = useState("");
+  const [customBaseUrl, setCustomBaseUrl] = useState("");
+  const [customModels, setCustomModels] = useState<string[]>([]);
+  const [selectedCustomModel, setSelectedCustomModel] = useState<string>("__manual__");
+  const [customManualModel, setCustomManualModel] = useState("");
+  const [discoveringModels, setDiscoveringModels] = useState(false);
+  const [discoverNote, setDiscoverNote] = useState<string | null>(null);
   const [useOllama, setUseOllama] = useState(false);
+  const [ollamaUrl, setOllamaUrl] = useState("http://127.0.0.1:11434");
+  const [ollamaModels, setOllamaModels] = useState<string[]>([
+    "ollama/llama3.3",
+    "ollama/qwen2.5-coder",
+    "ollama/deepseek-r1",
+  ]);
+  const [selectedOllamaModel, setSelectedOllamaModel] = useState<string>("ollama/llama3.3");
+  const [savingConnection, setSavingConnection] = useState(false);
+  const [connectionStatus, setConnectionStatus] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (step !== 4) return;
+    let active = true;
+    gatewayClient
+      .getAuthProviders()
+      .then((res) => {
+        if (!active || !res?.ok || !Array.isArray(res.providers) || res.providers.length === 0) {
+          return;
+        }
+        setProviders(res.providers);
+        const customProv = res.providers.find((p) => p.id === "custom");
+        if (customProv?.baseUrl) {
+          setCustomBaseUrl(customProv.baseUrl);
+        }
+        const ollamaProv = res.providers.find((p) => p.id === "ollama");
+        if (ollamaProv?.baseUrl) {
+          setOllamaUrl(ollamaProv.baseUrl);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [step]);
+
+  const cloudAndCustomProviders = providers.filter((p) => p.kind !== "local");
+  const activeProviderMeta =
+    cloudAndCustomProviders.find((p) => p.id === selectedProvider) ?? cloudAndCustomProviders[0];
+
+  const handleDiscoverCustomModels = async () => {
+    const trimmedUrl = customBaseUrl.trim();
+    if (!trimmedUrl) {
+      setDiscoverNote("Enter a Base URL first (e.g. http://localhost:20128/v1).");
+      return;
+    }
+    setDiscoveringModels(true);
+    setDiscoverNote(null);
+    const res = await gatewayClient.discoverProviderModels({
+      provider: "custom",
+      baseUrl: trimmedUrl,
+      apiKey: apiKeyInput.trim() || undefined,
+    });
+    setDiscoveringModels(false);
+    if (res.ok && res.models.length > 0) {
+      setCustomModels(res.models);
+      setSelectedCustomModel(res.models[0]);
+      setDiscoverNote(`Fetched ${res.models.length} model(s) from endpoint.`);
+    } else {
+      setCustomModels([]);
+      setSelectedCustomModel("__manual__");
+      setDiscoverNote(
+        res.error
+          ? `Could not auto-list models (${res.error}) — enter Model ID manually.`
+          : "No models returned — enter Model ID manually.",
+      );
+    }
+  };
+
+  const handleDiscoverOllamaModels = async () => {
+    setDiscoveringModels(true);
+    setDiscoverNote(null);
+    const res = await gatewayClient.discoverProviderModels({
+      provider: "ollama",
+      baseUrl: ollamaUrl.trim() || "http://127.0.0.1:11434",
+    });
+    setDiscoveringModels(false);
+    if (res.ok && res.models.length > 0) {
+      setOllamaModels(res.models);
+      setSelectedOllamaModel(res.models[0]);
+      setDiscoverNote(
+        res.fallback
+          ? `Ollama unreachable (${res.error || "offline"}) — using curated defaults.`
+          : `Detected ${res.models.length} local Ollama model(s).`,
+      );
+    }
+  };
 
   const handleNameSubmit = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -72,9 +177,61 @@ export const GettingStartedFlow: React.FC<GettingStartedFlowProps> = ({
     onUpdateLayoutMode(mode);
   };
 
-  const handleFinishConnection = () => {
-    if (!useOllama && apiKeyInput.trim()) {
-      onSaveApiKey(selectedProvider, apiKeyInput.trim());
+  const handleFinishConnection = async () => {
+    const saveFn = onSaveProviderSetup ?? ((p: SaveAuthCredentialParams) => gatewayClient.saveAuthCredential(p));
+
+    if (useOllama) {
+      setSavingConnection(true);
+      setConnectionStatus("Syncing Local Ollama to Gateway...");
+      const res = await saveFn({
+        provider: "ollama",
+        baseUrl: ollamaUrl.trim() || "http://127.0.0.1:11434",
+        model: selectedOllamaModel,
+      });
+      setSavingConnection(false);
+      if (res && res.ok === false && res.error) {
+        setConnectionStatus(`Sync warning: ${res.error}`);
+      }
+      onFinish();
+      return;
+    }
+
+    if (selectedProvider === "custom") {
+      if (customBaseUrl.trim()) {
+        const chosenModel =
+          selectedCustomModel === "__manual__"
+            ? customManualModel.trim() || undefined
+            : selectedCustomModel;
+        setSavingConnection(true);
+        setConnectionStatus("Syncing Custom Endpoint to Gateway...");
+        const res = await saveFn({
+          provider: "custom",
+          baseUrl: customBaseUrl.trim(),
+          apiKey: apiKeyInput.trim() || undefined,
+          model: chosenModel,
+        });
+        setSavingConnection(false);
+        if (res && res.ok === false && res.error) {
+          setConnectionStatus(`Sync warning: ${res.error}`);
+        }
+      }
+      onFinish();
+      return;
+    }
+
+    if (apiKeyInput.trim()) {
+      const trimmedKey = apiKeyInput.trim();
+      onSaveApiKey(selectedProvider, trimmedKey);
+      setSavingConnection(true);
+      setConnectionStatus(`Syncing ${activeProviderMeta?.name ?? selectedProvider} to Gateway...`);
+      const res = await saveFn({
+        provider: selectedProvider,
+        apiKey: trimmedKey,
+      });
+      setSavingConnection(false);
+      if (res && res.ok === false && res.error) {
+        setConnectionStatus(`Sync warning: ${res.error}`);
+      }
     }
     onFinish();
   };
@@ -569,7 +726,7 @@ export const GettingStartedFlow: React.FC<GettingStartedFlowProps> = ({
               marginLeft: "44px",
             }}
           >
-            {/* Option 1: Cloud Provider Key */}
+            {/* Option 1: Cloud Provider / Custom Endpoint */}
             <div
               style={{
                 padding: "12px",
@@ -578,34 +735,67 @@ export const GettingStartedFlow: React.FC<GettingStartedFlowProps> = ({
                 border: !useOllama ? "1px solid var(--border-medium)" : "1px solid var(--border-subtle)",
               }}
             >
-              <label
-                onClick={() => setUseOllama(false)}
+              <div
                 style={{
                   display: "flex",
                   alignItems: "center",
+                  justifyContent: "space-between",
                   gap: "8px",
-                  fontSize: "13px",
-                  fontWeight: 600,
-                  color: "var(--ink-primary)",
-                  cursor: "pointer",
                   marginBottom: "10px",
                 }}
               >
-                <input
-                  type="radio"
-                  name="ai_choice"
-                  checked={!useOllama}
-                  onChange={() => setUseOllama(false)}
-                />
-                Cloud Provider API Key
-              </label>
+                <label
+                  onClick={() => {
+                    setUseOllama(false);
+                    setDiscoverNote(null);
+                  }}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "8px",
+                    fontSize: "13px",
+                    fontWeight: 600,
+                    color: "var(--ink-primary)",
+                    cursor: "pointer",
+                  }}
+                >
+                  <input
+                    type="radio"
+                    name="ai_choice"
+                    checked={!useOllama}
+                    onChange={() => {
+                      setUseOllama(false);
+                      setDiscoverNote(null);
+                    }}
+                  />
+                  Cloud Provider / Custom Endpoint
+                </label>
+                <span
+                  style={{
+                    fontSize: "11px",
+                    fontWeight: 600,
+                    padding: "2px 8px",
+                    borderRadius: "999px",
+                    background: "rgba(16, 185, 129, 0.14)",
+                    color: "#10B981",
+                    border: "1px solid rgba(16, 185, 129, 0.35)",
+                  }}
+                >
+                  Synced with CLI &amp; TUI
+                </span>
+              </div>
 
               {!useOllama && (
                 <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginTop: "8px" }}>
-                  <div style={{ display: "flex", gap: "8px" }}>
+                  <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
                     <select
+                      aria-label="Select AI Provider"
+                      data-testid="onboarding-provider-select"
                       value={selectedProvider}
-                      onChange={(e) => setSelectedProvider(e.target.value as any)}
+                      onChange={(e) => {
+                        setSelectedProvider(e.target.value);
+                        setDiscoverNote(null);
+                      }}
                       style={{
                         background: "var(--bg-input)",
                         border: "1px solid var(--border-medium)",
@@ -616,28 +806,167 @@ export const GettingStartedFlow: React.FC<GettingStartedFlowProps> = ({
                         outline: "none",
                       }}
                     >
-                      <option value="anthropic">Anthropic</option>
-                      <option value="openai">OpenAI</option>
-                      <option value="gemini">Google Gemini</option>
-                      <option value="groq">Groq</option>
+                      {cloudAndCustomProviders.map((prov) => (
+                        <option key={prov.id} value={prov.id}>
+                          {prov.name}
+                          {prov.configured ? " (Synced ✓)" : ""}
+                        </option>
+                      ))}
                     </select>
 
-                    <input
-                      type="password"
-                      value={apiKeyInput}
-                      onChange={(e) => setApiKeyInput(e.target.value)}
-                      placeholder={`Paste ${selectedProvider} API key`}
-                      style={{
-                        flex: 1,
-                        background: "var(--bg-input)",
-                        border: "1px solid var(--border-medium)",
-                        borderRadius: "6px",
-                        padding: "6px 10px",
-                        fontSize: "12px",
-                        color: "var(--ink-primary)",
-                        outline: "none",
-                      }}
-                    />
+                    {selectedProvider !== "custom" && (
+                      <input
+                        type="password"
+                        data-testid="onboarding-api-key-input"
+                        value={apiKeyInput}
+                        onChange={(e) => setApiKeyInput(e.target.value)}
+                        placeholder={
+                          activeProviderMeta?.configured
+                            ? `Already synced (${activeProviderMeta.maskedPreview || "configured"}) — paste to replace`
+                            : `Paste ${activeProviderMeta?.name ?? selectedProvider} API key${activeProviderMeta?.keyPrefix ? ` (${activeProviderMeta.keyPrefix}...)` : ""}`
+                        }
+                        style={{
+                          flex: 1,
+                          minWidth: "180px",
+                          background: "var(--bg-input)",
+                          border: "1px solid var(--border-medium)",
+                          borderRadius: "6px",
+                          padding: "6px 10px",
+                          fontSize: "12px",
+                          color: "var(--ink-primary)",
+                          outline: "none",
+                        }}
+                      />
+                    )}
+                  </div>
+
+                  {selectedProvider === "custom" && (
+                    <div
+                      data-testid="onboarding-custom-endpoint-form"
+                      style={{ display: "flex", flexDirection: "column", gap: "8px", marginTop: "4px" }}
+                    >
+                      <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                        <input
+                          type="url"
+                          data-testid="onboarding-custom-base-url"
+                          value={customBaseUrl}
+                          onChange={(e) => setCustomBaseUrl(e.target.value)}
+                          placeholder="Base URL (e.g. http://localhost:20128/v1 or https://api.example.com/v1)"
+                          style={{
+                            flex: 1,
+                            minWidth: "200px",
+                            background: "var(--bg-input)",
+                            border: "1px solid var(--border-medium)",
+                            borderRadius: "6px",
+                            padding: "6px 10px",
+                            fontSize: "12px",
+                            color: "var(--ink-primary)",
+                            outline: "none",
+                          }}
+                        />
+                        <input
+                          type="password"
+                          data-testid="onboarding-custom-api-key"
+                          value={apiKeyInput}
+                          onChange={(e) => setApiKeyInput(e.target.value)}
+                          placeholder="API Key (optional)"
+                          style={{
+                            width: "180px",
+                            background: "var(--bg-input)",
+                            border: "1px solid var(--border-medium)",
+                            borderRadius: "6px",
+                            padding: "6px 10px",
+                            fontSize: "12px",
+                            color: "var(--ink-primary)",
+                            outline: "none",
+                          }}
+                        />
+                      </div>
+
+                      <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+                        <button
+                          type="button"
+                          data-testid="onboarding-fetch-custom-models"
+                          disabled={discoveringModels}
+                          onClick={() => void handleDiscoverCustomModels()}
+                          style={{
+                            padding: "5px 10px",
+                            borderRadius: "6px",
+                            background: "var(--bg-card)",
+                            border: "1px solid var(--border-medium)",
+                            color: "var(--ink-primary)",
+                            fontSize: "11px",
+                            cursor: "pointer",
+                          }}
+                        >
+                          {discoveringModels ? "Fetching..." : "Fetch Models (/models)"}
+                        </button>
+                        <select
+                          aria-label="Select Custom Endpoint Model"
+                          value={selectedCustomModel}
+                          onChange={(e) => setSelectedCustomModel(e.target.value)}
+                          style={{
+                            flex: 1,
+                            minWidth: "160px",
+                            background: "var(--bg-input)",
+                            border: "1px solid var(--border-medium)",
+                            borderRadius: "6px",
+                            padding: "5px 10px",
+                            fontSize: "12px",
+                            color: "var(--ink-primary)",
+                          }}
+                        >
+                          {customModels.map((m) => (
+                            <option key={m} value={m}>
+                              {m}
+                            </option>
+                          ))}
+                          <option value="__manual__">Enter Model ID manually...</option>
+                        </select>
+                      </div>
+
+                      {selectedCustomModel === "__manual__" && (
+                        <input
+                          type="text"
+                          data-testid="onboarding-custom-manual-model"
+                          value={customManualModel}
+                          onChange={(e) => setCustomManualModel(e.target.value)}
+                          placeholder="Model ID (auto-prefixed with custom/)"
+                          style={{
+                            background: "var(--bg-input)",
+                            border: "1px solid var(--border-medium)",
+                            borderRadius: "6px",
+                            padding: "6px 10px",
+                            fontSize: "12px",
+                            color: "var(--ink-primary)",
+                            outline: "none",
+                          }}
+                        />
+                      )}
+                    </div>
+                  )}
+
+                  <div
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      gap: "8px",
+                      flexWrap: "wrap",
+                      fontSize: "11px",
+                      color: "var(--ink-muted)",
+                    }}
+                  >
+                    <span>
+                      {selectedProvider === "custom"
+                        ? "Saves models.providers.custom to coreblow.json & .env (0600) for CLI & TUI."
+                        : "Saves directly to auth-profiles.json & coreblow.json via Gateway."}
+                    </span>
+                    {activeProviderMeta?.docsUrl && (
+                      <span style={{ color: "var(--accent-teal)" }}>
+                        {activeProviderMeta.docsUrl.replace(/^https?:\/\//, "")}
+                      </span>
+                    )}
                   </div>
                 </div>
               )}
@@ -653,7 +982,10 @@ export const GettingStartedFlow: React.FC<GettingStartedFlowProps> = ({
               }}
             >
               <label
-                onClick={() => setUseOllama(true)}
+                onClick={() => {
+                  setUseOllama(true);
+                  setDiscoverNote(null);
+                }}
                 style={{
                   display: "flex",
                   alignItems: "center",
@@ -668,16 +1000,92 @@ export const GettingStartedFlow: React.FC<GettingStartedFlowProps> = ({
                   type="radio"
                   name="ai_choice"
                   checked={useOllama}
-                  onChange={() => setUseOllama(true)}
+                  onChange={() => {
+                    setUseOllama(true);
+                    setDiscoverNote(null);
+                  }}
                 />
-                Local Ollama (127.0.0.1:11434)
+                Local Ollama
               </label>
               {useOllama && (
-                <div style={{ fontSize: "11px", color: "var(--ink-secondary)", marginTop: "6px", marginLeft: "24px" }}>
-                  CoreBlow will route requests locally to your active Ollama instance without external keys.
+                <div
+                  data-testid="onboarding-ollama-form"
+                  style={{
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: "8px",
+                    marginTop: "8px",
+                    marginLeft: "24px",
+                  }}
+                >
+                  <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                    <input
+                      type="url"
+                      data-testid="onboarding-ollama-url"
+                      value={ollamaUrl}
+                      onChange={(e) => setOllamaUrl(e.target.value)}
+                      placeholder="http://127.0.0.1:11434"
+                      style={{
+                        flex: 1,
+                        minWidth: "180px",
+                        background: "var(--bg-input)",
+                        border: "1px solid var(--border-medium)",
+                        borderRadius: "6px",
+                        padding: "6px 10px",
+                        fontSize: "12px",
+                        color: "var(--ink-primary)",
+                        outline: "none",
+                      }}
+                    />
+                    <button
+                      type="button"
+                      data-testid="onboarding-detect-ollama-models"
+                      disabled={discoveringModels}
+                      onClick={() => void handleDiscoverOllamaModels()}
+                      style={{
+                        padding: "5px 10px",
+                        borderRadius: "6px",
+                        background: "var(--bg-card)",
+                        border: "1px solid var(--border-medium)",
+                        color: "var(--ink-primary)",
+                        fontSize: "11px",
+                        cursor: "pointer",
+                      }}
+                    >
+                      {discoveringModels ? "Detecting..." : "Detect Models"}
+                    </button>
+                  </div>
+                  <select
+                    aria-label="Select Local Ollama Model"
+                    value={selectedOllamaModel}
+                    onChange={(e) => setSelectedOllamaModel(e.target.value)}
+                    style={{
+                      background: "var(--bg-input)",
+                      border: "1px solid var(--border-medium)",
+                      borderRadius: "6px",
+                      padding: "5px 10px",
+                      fontSize: "12px",
+                      color: "var(--ink-primary)",
+                    }}
+                  >
+                    {ollamaModels.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                  <div style={{ fontSize: "11px", color: "var(--ink-secondary)" }}>
+                    Saves OLLAMA_HOST &amp; default model to coreblow.json so CLI, TUI, and Desktop share your local Ollama instance.
+                  </div>
                 </div>
               )}
             </div>
+
+            {(discoverNote || connectionStatus) && (
+              <div style={{ fontSize: "11px", color: "var(--accent-teal)" }}>
+                {connectionStatus || discoverNote}
+              </div>
+            )}
 
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: "8px" }}>
               <button
@@ -697,7 +1105,8 @@ export const GettingStartedFlow: React.FC<GettingStartedFlowProps> = ({
 
               <button
                 type="button"
-                onClick={handleFinishConnection}
+                disabled={savingConnection}
+                onClick={() => void handleFinishConnection()}
                 style={{
                   background: "var(--accent-teal)",
                   color: "#08110F",
@@ -706,10 +1115,11 @@ export const GettingStartedFlow: React.FC<GettingStartedFlowProps> = ({
                   padding: "10px 24px",
                   fontSize: "13px",
                   fontWeight: 600,
-                  cursor: "pointer",
+                  cursor: savingConnection ? "wait" : "pointer",
+                  opacity: savingConnection ? 0.75 : 1,
                 }}
               >
-                Finish & Start →
+                {savingConnection ? "Syncing..." : "Finish & Start →"}
               </button>
             </div>
           </div>
