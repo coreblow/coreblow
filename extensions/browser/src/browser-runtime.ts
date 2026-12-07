@@ -63,7 +63,12 @@ export {
   trackSessionBrowserTab,
   untrackSessionBrowserTab,
 } from "./browser/session-tab-registry.js";
-export { ensureBrowserControlAuth, resolveBrowserControlAuth } from "./browser/control-auth.js";
+export {
+  ensureBrowserControlAuth,
+  resolveBrowserControlAuth,
+  shouldAutoGenerateBrowserAuth,
+  type BrowserControlAuth,
+} from "./browser/control-auth.js";
 export { movePathToTrash } from "./browser/trash.js";
 export {
   createBrowserControlContext,

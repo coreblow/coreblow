@@ -1,1 +1,18 @@
-export { runBrowserProxyCommand } from "../../extensions/browser/src/node-host/invoke-browser.js";
+// Manual facade. Keep loader boundary explicit.
+import { createLazyFacadeValue, loadBundledPluginPublicSurfaceModuleSync } from "./facade-runtime.js";
+
+type FacadeModule = {
+  runBrowserProxyCommand: (paramsJSON?: string | null) => Promise<string>;
+};
+
+function loadFacadeModule(): FacadeModule {
+  return loadBundledPluginPublicSurfaceModuleSync<FacadeModule>({
+    dirName: "browser",
+    artifactBasename: "runtime-api.js",
+  });
+}
+
+export const runBrowserProxyCommand: FacadeModule["runBrowserProxyCommand"] = createLazyFacadeValue(
+  loadFacadeModule,
+  "runBrowserProxyCommand",
+);
