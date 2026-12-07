@@ -212,6 +212,29 @@ export function stripShellCommentsForReview(command: string): string {
 }
 
 /**
+ * Returns true ONLY when every chained/multiline subcommand matches the operator allowlist
+ * and the command contains no command-substitution or process-substitution constructs.
+ */
+export function matchesAllowlistSafely(command: string, allowlist: string[]): boolean {
+  const trimmed = command.trim();
+  if (
+    !trimmed ||
+    allowlist.length === 0 ||
+    trimmed.includes("$(") ||
+    trimmed.includes("`") ||
+    trimmed.includes("<(") ||
+    trimmed.includes(">(")
+  ) {
+    return false;
+  }
+  const parts = trimmed
+    .split(/[|;&\r\n]+/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  return parts.length > 0 && parts.every((part) => matchesCommandPattern(part, allowlist));
+}
+
+/**
  * Classifies a command into hardline block, manual-only, flagged, or safe tiers.
  */
 export function classifyCommandRisk(
@@ -263,20 +286,14 @@ export function classifyCommandRisk(
     };
   }
 
-  // If operator allowlist matches every chained subcommand without command substitution, allow cleanly
+  // If operator allowlist matches every chained/multiline subcommand without substitution, allow cleanly
   const allowlist = customAllowlist ?? [];
-  if (allowlist.length > 0 && !trimmed.includes("$(") && !trimmed.includes("`")) {
-    const parts = trimmed
-      .split(/[|;&]+/)
-      .map((p) => p.trim())
-      .filter(Boolean);
-    if (parts.length > 0 && parts.every((part) => matchesCommandPattern(part, allowlist))) {
-      return {
-        tier: "safe",
-        matchedPattern: "custom-allowlist",
-        reason: "Matched operator allowlist.",
-      };
-    }
+  if (matchesAllowlistSafely(trimmed, allowlist)) {
+    return {
+      tier: "safe",
+      matchedPattern: "custom-allowlist",
+      reason: "Matched operator allowlist.",
+    };
   }
 
   for (const flag of FLAGGED_PATTERNS) {

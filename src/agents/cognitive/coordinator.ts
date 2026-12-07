@@ -61,8 +61,38 @@ export {
 const log = createChildLogger("cognitive-coordinator");
 
 function normalizeTrustZone(zone?: string): CoryTrustZone | undefined {
-  if (zone === "operator" || zone === "authenticated" || zone === "public") return zone;
-  if (zone === "internal" || zone === "trusted_partner") return "authenticated";
+  if (!zone) return undefined;
+  const normalized = zone.trim().toLowerCase();
+  if (
+    normalized === "public" ||
+    normalized === "zone0" ||
+    normalized === "zone_0" ||
+    normalized === "0" ||
+    normalized === "untrusted" ||
+    normalized === "external" ||
+    normalized === "anonymous" ||
+    normalized === "webhook"
+  ) {
+    return "public";
+  }
+  if (
+    normalized === "authenticated" ||
+    normalized === "internal" ||
+    normalized === "trusted_partner" ||
+    normalized === "zone1" ||
+    normalized === "zone_1" ||
+    normalized === "1"
+  ) {
+    return "authenticated";
+  }
+  if (
+    normalized === "operator" ||
+    normalized === "zone2" ||
+    normalized === "zone_2" ||
+    normalized === "2"
+  ) {
+    return "operator";
+  }
   return undefined;
 }
 
@@ -565,7 +595,8 @@ export class CognitiveCoordinator {
         const stateDir = microkernel.cory.getStateDir();
         const dialecticModel = getGlobalDialecticUserModel(stateDir);
         const proposalStore = getGlobalMemoryProposalStore(stateDir);
-        const isPublic = params.isPublicChannel === true || params.trustZone === "public";
+        const normalizedZone = normalizeTrustZone(params.trustZone);
+        const isPublic = params.isPublicChannel === true || normalizedZone === "public";
 
         const textToAnalyze = [params.userGoal, params.userCorrectionText].filter(Boolean).join("\n");
         const signals = extractDialecticSignals({

@@ -5,6 +5,7 @@ import {
   evaluateSmartCommandRisk,
   formatDenialCircuitBreakerNotice,
   getCommandDenialCount,
+  matchesAllowlistSafely,
   matchesCommandPattern,
   parseCommandList,
   recordCommandDenial,
@@ -79,6 +80,15 @@ describe("smart-approval", () => {
       const allowlist = ["npm run build", "git status"];
       expect(classifyCommandRisk("git status && npm run build", [], allowlist).tier).toBe("safe");
       expect(classifyCommandRisk("echo $(cat ~/.ssh/id_rsa)", [], ["echo"]).tier).not.toBe("safe");
+    });
+
+    it("blocks newline, carriage-return, and process-substitution allowlist bypasses", () => {
+      const allowlist = ["git status", "echo"];
+      expect(matchesAllowlistSafely("git status\nrm -rf dist", allowlist)).toBe(false);
+      expect(matchesAllowlistSafely("git status\rrm -rf dist", allowlist)).toBe(false);
+      expect(matchesAllowlistSafely("echo <(cat ~/.ssh/id_rsa)", allowlist)).toBe(false);
+      expect(matchesAllowlistSafely("echo >(sh)", allowlist)).toBe(false);
+      expect(classifyCommandRisk("git status\nrm -r dist", [], allowlist).tier).toBe("flagged");
     });
   });
 

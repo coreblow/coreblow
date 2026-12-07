@@ -29,7 +29,7 @@ import {
   classifyCommandRisk,
   evaluateSmartCommandRisk,
   formatDenialCircuitBreakerNotice,
-  matchesCommandPattern,
+  matchesAllowlistSafely,
   parseCommandList,
   recordCommandDenial,
   resetCommandDenials,
@@ -102,6 +102,7 @@ export interface CoreBlowToolSecurityConfig {
   enableOsSandbox?: boolean;
   scrubSubprocessEnv?: boolean;
   iterationBudget?: IterationBudget;
+  trustZone?: string;
 }
 
 export interface CoreBlowToolResult {
@@ -1477,16 +1478,7 @@ export class CoreBlowToolExecutor {
       }
 
       if (executionProfile === "Guarded") {
-        const subCommands = trimmed
-          .split(/[|;&]+/)
-          .map((s) => s.trim())
-          .filter(Boolean);
-        const inAllowlist =
-          allowlist.length > 0 &&
-          !trimmed.includes("$(") &&
-          !trimmed.includes("`") &&
-          subCommands.length > 0 &&
-          subCommands.every((sub) => matchesCommandPattern(sub, allowlist));
+        const inAllowlist = matchesAllowlistSafely(trimmed, allowlist);
 
         if (inAllowlist) {
           resetCommandDenials(sessionKey);
@@ -2307,6 +2299,14 @@ export class CoreBlowToolExecutor {
       "identity",
     ]);
     const targetLayer = validLayers.has(layer) ? layer : "durable";
+
+    if (!canPersistDurablePromptMemory(this.securityConfig?.trustZone) && targetLayer !== "episodic") {
+      return {
+        success: false,
+        output: `Blocked: untrusted Trust Zone (${this.securityConfig?.trustZone}) cannot mutate "${targetLayer}" memory.`,
+        error: "TRUST_ZONE_MEMORY_BLOCKED",
+      };
+    }
 
     const activeMk = getActiveMicrokernel();
     if (!activeMk?.cory?.memoryStore) {
@@ -3970,6 +3970,42 @@ function getFallbackDefaultModel(providerId: string, currentModel?: string): str
 /**
  * Runs the CoreBlow Autonomous ReAct tool execution loop.
  */
+/**
+ * Enforces Trust Zone isolation for prompt-driven durable Cory memory writes
+ * (`remember:` / `ingat:`). Zone 0 / public / untrusted webhook & channel inputs
+ * must never mutate durable memory.
+ */
+export function canPersistDurablePromptMemory(trustZone?: string): boolean {
+  if (!trustZone) {
+    return true;
+  }
+  const normalized = trustZone.trim().toLowerCase();
+  if (
+    normalized === "zone0" ||
+    normalized === "zone_0" ||
+    normalized === "0" ||
+    normalized === "public" ||
+    normalized === "untrusted" ||
+    normalized === "external" ||
+    normalized === "anonymous" ||
+    normalized === "webhook"
+  ) {
+    return false;
+  }
+  return (
+    normalized === "operator" ||
+    normalized === "authenticated" ||
+    normalized === "internal" ||
+    normalized === "trusted_partner" ||
+    normalized === "zone1" ||
+    normalized === "zone_1" ||
+    normalized === "1" ||
+    normalized === "zone2" ||
+    normalized === "zone_2" ||
+    normalized === "2"
+  );
+}
+
 export async function runCoreBlowReActLoop(
   options: CoreBlowReActOptions,
 ): Promise<CoreBlowReActResult> {
@@ -4140,8 +4176,9 @@ export async function runCoreBlowReActLoop(
   }
 
   // Pre-persist explicit memory directives so facts survive even on interrupted turns
+  // ONLY for trusted operator/authenticated turns (never Zone 0 / public inputs).
   const activeMk = getActiveMicrokernel();
-  if (activeMk?.cory?.memoryStore) {
+  if (activeMk?.cory?.memoryStore && canPersistDurablePromptMemory(options.trustZone)) {
     const lowerPrompt = options.prompt.toLowerCase();
     if (lowerPrompt.startsWith("remember:") || lowerPrompt.startsWith("ingat:")) {
       const toRemember = options.prompt.replace(/^(remember|ingat):\s*/i, "").trim();
@@ -4171,6 +4208,7 @@ export async function runCoreBlowReActLoop(
     checkpointSnapshotLimit: options.checkpointSnapshotLimit,
     secretRedactionEnabled: options.secretRedactionEnabled,
     guardrailsPolicy: options.guardrailsPolicy,
+    trustZone: options.trustZone,
     piiMaskingEnabled: options.piiMaskingEnabled,
     enableOsSandbox: options.enableOsSandbox,
     iterationBudget,
@@ -4614,8 +4652,9 @@ export async function runCoreBlowReActLoop(
     });
 
     // Also persist explicit user preferences if detected or durable instructions
+    // ONLY for trusted operator/authenticated turns (never Zone 0 / public inputs).
     const microkernel = getActiveMicrokernel();
-    if (microkernel?.cory?.memoryStore) {
+    if (microkernel?.cory?.memoryStore && canPersistDurablePromptMemory(options.trustZone)) {
       const lowerPrompt = options.prompt.toLowerCase();
       if (lowerPrompt.startsWith("remember:") || lowerPrompt.startsWith("ingat:")) {
         const toRemember = options.prompt.replace(/^(remember|ingat):\s*/i, "").trim();
