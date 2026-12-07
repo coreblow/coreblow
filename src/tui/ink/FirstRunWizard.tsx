@@ -1,5 +1,5 @@
 import { Box, Text, useInput } from "ink";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { fetchCustomEndpointModels } from "../../cli/provider-endpoint-discovery.js";
 import {
   normalizeSetupModelId,
@@ -310,8 +310,10 @@ export const FirstRunWizard: React.FC<FirstRunWizardProps> = ({
       });
   };
 
-  useInput(
-    (input, key) => {
+  // Keep a stable callback for Ink's useInput so stdin listeners are never torn down
+  // and re-subscribed across state renders (preventing dropped/stale keystrokes).
+  const inputHandlerRef = useRef<(input: string, key: WizardInputKey) => void>(() => {});
+  inputHandlerRef.current = (input, key) => {
       if (step === "saving") {
         return;
       }
@@ -521,9 +523,13 @@ export const FirstRunWizard: React.FC<FirstRunWizardProps> = ({
           submitSetup(chosenModel);
         }
       }
-    },
-    { isActive },
-  );
+    };
+
+  const handleWizardInput = useCallback((input: string, key: WizardInputKey) => {
+    inputHandlerRef.current(input, key);
+  }, []);
+
+  useInput(handleWizardInput, { isActive });
 
   return (
     <Box

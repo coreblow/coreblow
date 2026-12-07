@@ -98,6 +98,10 @@ function createWizardHarness(
   };
 
   const sendAndWait = async (data: string, predicate: () => boolean, timeoutMs = 2000) => {
+    await waitFor(
+      () => stdin.listenerCount("readable") > 0 || stdin.listenerCount("data") > 0,
+      timeoutMs,
+    );
     stdin.write(data);
     await waitFor(predicate, timeoutMs);
   };
