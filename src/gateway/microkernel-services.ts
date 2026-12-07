@@ -4074,6 +4074,58 @@ export async function handleCoreHubRoute(
             : typeof securityObj?.piiMaskingEnabled === "boolean"
               ? securityObj.piiMaskingEnabled
               : effectivePolicy === "standard" || effectivePolicy === "strict";
+        const browserPrivateUrlGuard =
+          typeof body.browserPrivateUrlGuard === "boolean"
+            ? body.browserPrivateUrlGuard
+            : typeof securityObj?.browserPrivateUrlGuard === "boolean"
+              ? securityObj.browserPrivateUrlGuard
+              : true;
+        const runtimeObj =
+          body.runtime && typeof body.runtime === "object"
+            ? (body.runtime as Record<string, unknown>)
+            : undefined;
+        const maxSubagentDepthRaw =
+          typeof body.maxSubagentDepth === "number"
+            ? body.maxSubagentDepth
+            : typeof runtimeObj?.maxSubagentDepth === "number"
+              ? runtimeObj.maxSubagentDepth
+              : undefined;
+        const maxSubagentDepth =
+          typeof maxSubagentDepthRaw === "number" && Number.isFinite(maxSubagentDepthRaw)
+            ? Math.max(1, Math.min(6, Math.floor(maxSubagentDepthRaw)))
+            : undefined;
+        const maxParallelSubagentsRaw =
+          typeof body.maxParallelSubagents === "number"
+            ? body.maxParallelSubagents
+            : typeof runtimeObj?.maxParallelSubagents === "number"
+              ? runtimeObj.maxParallelSubagents
+              : undefined;
+        const maxParallelSubagents =
+          typeof maxParallelSubagentsRaw === "number" && Number.isFinite(maxParallelSubagentsRaw)
+            ? Math.max(1, Math.min(16, Math.floor(maxParallelSubagentsRaw)))
+            : undefined;
+        const contextCompressionEnabled =
+          typeof body.contextCompressionEnabled === "boolean"
+            ? body.contextCompressionEnabled
+            : typeof runtimeObj?.contextCompressionEnabled === "boolean"
+              ? runtimeObj.contextCompressionEnabled
+              : undefined;
+        const protectLastMessagesRaw =
+          typeof body.protectLastMessages === "number"
+            ? body.protectLastMessages
+            : typeof runtimeObj?.protectLastMessages === "number"
+              ? runtimeObj.protectLastMessages
+              : undefined;
+        const protectLastMessages =
+          typeof protectLastMessagesRaw === "number" && Number.isFinite(protectLastMessagesRaw)
+            ? Math.max(2, Math.min(40, Math.floor(protectLastMessagesRaw)))
+            : undefined;
+        const persistentShell =
+          typeof body.persistentShell === "boolean"
+            ? body.persistentShell
+            : typeof runtimeObj?.persistentShell === "boolean"
+              ? runtimeObj.persistentShell
+              : undefined;
 
         const guardrails = new GuardrailsEngine({
           policy: effectivePolicy,
@@ -4150,6 +4202,12 @@ export async function handleCoreHubRoute(
             secretRedactionEnabled,
             guardrailsPolicy: effectivePolicy,
             piiMaskingEnabled,
+            browserPrivateUrlGuard,
+            maxSubagentDepth,
+            maxParallelSubagents,
+            contextCompressionEnabled,
+            protectLastMessages,
+            persistentShell,
             onProgressStep: (step) => {
               res.write(`data: ${JSON.stringify({ step })}\n\n`);
             },
@@ -4224,6 +4282,12 @@ export async function handleCoreHubRoute(
           secretRedactionEnabled,
           guardrailsPolicy: effectivePolicy,
           piiMaskingEnabled,
+          browserPrivateUrlGuard,
+          maxSubagentDepth,
+          maxParallelSubagents,
+          contextCompressionEnabled,
+          protectLastMessages,
+          persistentShell,
         });
 
         const outputScan =

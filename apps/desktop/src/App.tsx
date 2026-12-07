@@ -957,8 +957,26 @@ export const App: React.FC = () => {
     if (isAgentMode && activeAgent.systemPrompt) {
       contextMessages.push({ role: "system", content: activeAgent.systemPrompt });
     }
-    for (const m of historySource) {
-      contextMessages.push({ role: m.role, content: m.content });
+    const compressionEnabled = preferences.contextCompressionEnabled ?? true;
+    const protectLastCount = Math.max(2, preferences.protectLastMessages ?? 6);
+    if (compressionEnabled && historySource.length > protectLastCount + 4) {
+      const older = historySource.slice(0, historySource.length - protectLastCount);
+      const recent = historySource.slice(historySource.length - protectLastCount);
+      const compactSummary = older
+        .map((m) => `${m.role}: ${m.content.replace(/\s+/g, " ").slice(0, 140)}`)
+        .join("\n")
+        .slice(0, 1600);
+      contextMessages.push({
+        role: "system",
+        content: `[Compacted earlier conversation (${older.length} messages)]\n${compactSummary}`,
+      });
+      for (const m of recent) {
+        contextMessages.push({ role: m.role, content: m.content });
+      }
+    } else {
+      for (const m of historySource) {
+        contextMessages.push({ role: m.role, content: m.content });
+      }
     }
     contextMessages.push({ role: "user", content: currentPrompt });
 
@@ -983,6 +1001,14 @@ export const App: React.FC = () => {
             secretRedactionEnabled: preferences.secretRedactionEnabled,
             guardrailsPolicy: preferences.guardrailsPolicy,
             piiMaskingEnabled: preferences.piiMaskingEnabled,
+            browserPrivateUrlGuard: preferences.browserPrivateUrlGuard,
+          },
+          runtime: {
+            maxSubagentDepth: preferences.maxSubagentDepth,
+            maxParallelSubagents: preferences.maxParallelSubagents,
+            contextCompressionEnabled: preferences.contextCompressionEnabled,
+            protectLastMessages: preferences.protectLastMessages,
+            persistentShell: preferences.persistentShell,
           },
           signal: abortController.signal,
           credentials: {

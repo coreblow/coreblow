@@ -32,6 +32,7 @@ function runGit(cwd, args) {
 
 function checkVersionSync(repo, checkoutDir, canonicalVersion) {
   if (!repo.syncVersion || repo.name === "coreblow" || !canonicalVersion) return "n/a";
+  if (canonicalVersion.includes("-")) return "prerelease-skip";
   const files = repo.syncFiles ?? [];
   if (files.length === 0) return "n/a";
   for (const rel of files) {

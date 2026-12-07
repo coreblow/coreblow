@@ -576,5 +576,13 @@ describe("PIIScanner", () => {
       expect(sensitive.hasPII).toBe(true);
       expect(sensitive.matches.map((m) => m.type)).toEqual(["credit_card", "ip_address"]);
     });
+
+    it("uses single-pass offset replacement so repeated or substring-overlapping matches never corrupt text", () => {
+      const s = new PIIScanner();
+      const res = s.scan("Contact alice@b.com and alice@b.com from 8.8.8.8 and 8.8.8.8");
+      expect(res.maskedText).toBe(
+        "Contact al***@b.com and al***@b.com from 8.8.8.*** and 8.8.8.***",
+      );
+    });
   });
 });

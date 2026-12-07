@@ -103,6 +103,10 @@ export interface CoreBlowToolSecurityConfig {
   scrubSubprocessEnv?: boolean;
   iterationBudget?: IterationBudget;
   trustZone?: string;
+  browserPrivateUrlGuard?: boolean;
+  maxSubagentDepth?: number;
+  maxParallelSubagents?: number;
+  persistentShell?: boolean;
 }
 
 export interface CoreBlowToolResult {
@@ -159,6 +163,12 @@ export interface CoreBlowReActOptions {
   guardrailsPolicy?: EnforcementPolicy;
   piiMaskingEnabled?: boolean;
   enableOsSandbox?: boolean;
+  browserPrivateUrlGuard?: boolean;
+  maxSubagentDepth?: number;
+  maxParallelSubagents?: number;
+  contextCompressionEnabled?: boolean;
+  protectLastMessages?: number;
+  persistentShell?: boolean;
   iterationBudget?: IterationBudget;
   onProgressStep?: (stepDescription: string) => void;
   processRunner?: (
@@ -2059,6 +2069,53 @@ export class CoreBlowToolExecutor {
         success: false,
         output: `Invalid URL: "${rawUrl}". Only http:// and https:// URLs are supported.`,
         error: "Invalid URL",
+      };
+    }
+
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(trimmed);
+    } catch {
+      return {
+        success: false,
+        output: `Invalid URL: "${rawUrl}".`,
+        error: "Invalid URL",
+      };
+    }
+
+    const host = parsedUrl.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
+    const isMetadataHost =
+      host === "169.254.169.254" ||
+      host.startsWith("169.254.") ||
+      host === "metadata.google.internal" ||
+      host === "metadata.goog" ||
+      host === "fd00:ec2::254" ||
+      host.startsWith("::ffff:a9fe:") ||
+      /^fe[89ab][0-9a-f](:|$)/.test(host);
+    if (isMetadataHost) {
+      return {
+        success: false,
+        output: `Blocked web_fetch to link-local / cloud metadata host "${host}".`,
+        error: "BLOCKED_METADATA_URL",
+      };
+    }
+
+    const guardPrivateUrls = this.securityConfig?.browserPrivateUrlGuard !== false;
+    const isPrivateOrLoopback =
+      host === "localhost" ||
+      host === "::1" ||
+      host === "::" ||
+      host.startsWith("127.") ||
+      host.startsWith("0.") ||
+      host.startsWith("10.") ||
+      host.startsWith("192.168.") ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+      host.endsWith(".local");
+    if (guardPrivateUrls && isPrivateOrLoopback) {
+      return {
+        success: false,
+        output: `Blocked web_fetch to private/loopback host "${host}" (browserPrivateUrlGuard enabled).`,
+        error: "PRIVATE_URL_BLOCKED",
       };
     }
 
@@ -4209,6 +4266,10 @@ export async function runCoreBlowReActLoop(
     secretRedactionEnabled: options.secretRedactionEnabled,
     guardrailsPolicy: options.guardrailsPolicy,
     trustZone: options.trustZone,
+    browserPrivateUrlGuard: options.browserPrivateUrlGuard,
+    maxSubagentDepth: options.maxSubagentDepth,
+    maxParallelSubagents: options.maxParallelSubagents,
+    persistentShell: options.persistentShell,
     piiMaskingEnabled: options.piiMaskingEnabled,
     enableOsSandbox: options.enableOsSandbox,
     iterationBudget,

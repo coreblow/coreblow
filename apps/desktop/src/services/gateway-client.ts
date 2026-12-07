@@ -58,6 +58,15 @@ export interface StreamChatSecurityOptions {
   secretRedactionEnabled?: boolean;
   guardrailsPolicy?: string;
   piiMaskingEnabled?: boolean;
+  browserPrivateUrlGuard?: boolean;
+}
+
+export interface StreamChatRuntimeOptions {
+  maxSubagentDepth?: number;
+  maxParallelSubagents?: number;
+  contextCompressionEnabled?: boolean;
+  protectLastMessages?: number;
+  persistentShell?: boolean;
 }
 
 export interface CanonicalAuthProviderInfo {
@@ -334,6 +343,7 @@ export class CoreBlowGatewayClient {
       modelTier?: ModelTier;
       agentTeamwork?: boolean;
       security?: StreamChatSecurityOptions;
+      runtime?: StreamChatRuntimeOptions;
       credentials?: StreamChatCredentials;
       signal?: AbortSignal;
     },
@@ -367,6 +377,7 @@ export class CoreBlowGatewayClient {
           ...(params.auxiliaryModel ? { auxiliaryModel: params.auxiliaryModel } : {}),
           ...(params.modelTier ? { modelTier: params.modelTier } : {}),
           ...(params.security ? { security: params.security } : {}),
+          ...(params.runtime ? { runtime: params.runtime } : {}),
           agentTeamwork: params.agentTeamwork,
           apiKey: params.credentials?.customApiKey,
           anthropicApiKey: params.credentials?.anthropicApiKey,

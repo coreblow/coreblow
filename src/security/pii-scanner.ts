@@ -117,13 +117,15 @@ export class PIIScanner {
   scan(text: string): PIIScanResult {
     this.stats.scanned++;
     const matches: PIIMatch[] = [];
-    let maskedText = text;
-
     for (const { type, regex, mask } of this.patterns) {
       const re = new RegExp(regex.source, regex.flags);
       let m: RegExpExecArray | null;
       while ((m = re.exec(text)) !== null) {
         const value = m[0];
+        if (!value) {
+          re.lastIndex += 1;
+          continue;
+        }
         if (type === "phone" && this.options.skipUnformattedPhones) {
           const prevChar = m.index > 0 ? text[m.index - 1]! : "";
           const nextChar =
@@ -146,8 +148,32 @@ export class PIIScanner {
           startIndex: m.index,
           endIndex: m.index + value.length,
         });
-        maskedText = maskedText.replace(value, masked);
       }
+    }
+
+    // Single-pass offset-based replacement prevents sequential String.prototype.replace
+    // from corrupting earlier masked tokens or hitting non-matching prefix substrings.
+    let maskedText = text;
+    if (matches.length > 0) {
+      const sorted = [...matches].toSorted((a, b) =>
+        a.startIndex !== b.startIndex ? a.startIndex - b.startIndex : b.endIndex - a.endIndex,
+      );
+      const nonOverlapping: PIIMatch[] = [];
+      let cursor = -1;
+      for (const item of sorted) {
+        if (item.startIndex >= cursor) {
+          nonOverlapping.push(item);
+          cursor = item.endIndex;
+        }
+      }
+      let out = "";
+      let pos = 0;
+      for (const item of nonOverlapping) {
+        out += text.slice(pos, item.startIndex) + item.masked;
+        pos = item.endIndex;
+      }
+      out += text.slice(pos);
+      maskedText = out;
     }
 
     this.stats.piiFound += matches.length;
