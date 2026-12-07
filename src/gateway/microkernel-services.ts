@@ -65,6 +65,7 @@ import {
 } from "../config/config.js";
 import { applyMergePatch } from "../config/merge-patch.js";
 import { resolveStateDir } from "../config/paths.js";
+import { resolveCoreBlowScopedEnv } from "../config/state-env.js";
 import {
   redactConfigObject,
   redactConfigSnapshot,
@@ -2233,10 +2234,11 @@ export async function handleCoreHubRoute(
       });
     }
 
+    const scopedEnv = resolveCoreBlowScopedEnv({ cfg: liveCfg });
     const customCfg = configuredProvidersMap.custom;
     const customBaseUrl =
       (typeof customCfg?.baseUrl === "string" ? customCfg.baseUrl.trim() : "") ||
-      process.env.COREBLOW_CUSTOM_BASE_URL?.trim() ||
+      scopedEnv.COREBLOW_CUSTOM_BASE_URL?.trim() ||
       "";
     const customMatch =
       credentials.find((c) => c.provider === "custom" && c.isEffective) ??
@@ -2257,11 +2259,11 @@ export async function handleCoreHubRoute(
     const ollamaCfg = configuredProvidersMap.ollama;
     const ollamaBaseUrl =
       (typeof ollamaCfg?.baseUrl === "string" ? ollamaCfg.baseUrl.trim() : "") ||
-      process.env.OLLAMA_HOST?.trim() ||
+      scopedEnv.OLLAMA_HOST?.trim() ||
       "http://127.0.0.1:11434";
     const ollamaConfigured = Boolean(
       (typeof ollamaCfg?.baseUrl === "string" && ollamaCfg.baseUrl.trim()) ||
-        process.env.OLLAMA_HOST?.trim(),
+        scopedEnv.OLLAMA_HOST?.trim(),
     );
     providers.push({
       id: "ollama",

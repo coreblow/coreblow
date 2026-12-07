@@ -15,6 +15,7 @@ import {
   writeConfigFile,
   type CoreBlowConfig,
 } from "../../config/config.js";
+import { resolveCoreBlowScopedEnv } from "../../config/state-env.js";
 import { coerceSecretRef } from "../../config/types.secrets.js";
 import { getShellEnvAppliedKeys } from "../../infra/shell-env.js";
 import {
@@ -213,7 +214,7 @@ export function listAllUnifiedCredentials(params: {
   now?: number;
 }): UnifiedCredentialEntry[] {
   const now = params.now ?? Date.now();
-  const env = params.env ?? process.env;
+  const env = resolveCoreBlowScopedEnv({ explicitEnv: params.env, cfg: params.cfg });
   const normalizedFilter = params.providerFilter?.trim()
     ? normalizeProviderId(params.providerFilter)
     : undefined;

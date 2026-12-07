@@ -180,4 +180,57 @@ describe("live model discovery & readiness", () => {
     expect(result.providers.map((p) => p.id)).toEqual(["custom"]);
     expect(result.models.map((m) => m.id)).toEqual(["custom/ag/gemini-4-hydrogen-medium"]);
   });
+
+  it("ignores ambient host shell ANTHROPIC_API_KEY on clean install unless configured in CoreBlow or opted in via COREBLOW_IMPORT_SHELL_ENV=1", async () => {
+    const stateDir = makeEmptyAgentDir();
+    const prevStateDir = process.env.COREBLOW_STATE_DIR;
+    const prevAnthropic = process.env.ANTHROPIC_API_KEY;
+    const prevImportShell = process.env.COREBLOW_IMPORT_SHELL_ENV;
+    process.env.COREBLOW_STATE_DIR = stateDir;
+    process.env.ANTHROPIC_API_KEY = "sk-ant-ambient-shell-other-tool";
+    delete process.env.COREBLOW_IMPORT_SHELL_ENV;
+
+    const offlineFetch = vi.fn(async () => {
+      throw new Error("ECONNREFUSED");
+    }) as unknown as typeof fetch;
+
+    try {
+      // Clean install with ambient shell ANTHROPIC_API_KEY -> 0 providers (all setup needed)
+      const clean = await discoverLiveReadyModels({
+        config: {},
+        agentDir: makeEmptyAgentDir(),
+        fetchFn: offlineFetch,
+      });
+      expect(clean.providers).toEqual([]);
+      expect(clean.models).toEqual([]);
+
+      // When saved in CoreBlow's own ~/.coreblow/.env -> discovered cleanly
+      fs.writeFileSync(path.join(stateDir, ".env"), "ANTHROPIC_API_KEY=sk-ant-coreblow-saved\n", {
+        mode: 0o600,
+      });
+      const configured = await discoverLiveReadyModels({
+        config: {},
+        agentDir: makeEmptyAgentDir(),
+        fetchFn: offlineFetch,
+      });
+      expect(configured.providers.map((p) => p.id)).toEqual(["anthropic"]);
+
+      // Remove .env and opt in via COREBLOW_IMPORT_SHELL_ENV=1 -> discovers ambient shell key
+      fs.rmSync(path.join(stateDir, ".env"), { force: true });
+      process.env.COREBLOW_IMPORT_SHELL_ENV = "1";
+      const optedIn = await discoverLiveReadyModels({
+        config: {},
+        agentDir: makeEmptyAgentDir(),
+        fetchFn: offlineFetch,
+      });
+      expect(optedIn.providers.map((p) => p.id)).toEqual(["anthropic"]);
+    } finally {
+      if (prevStateDir === undefined) delete process.env.COREBLOW_STATE_DIR;
+      else process.env.COREBLOW_STATE_DIR = prevStateDir;
+      if (prevAnthropic === undefined) delete process.env.ANTHROPIC_API_KEY;
+      else process.env.ANTHROPIC_API_KEY = prevAnthropic;
+      if (prevImportShell === undefined) delete process.env.COREBLOW_IMPORT_SHELL_ENV;
+      else process.env.COREBLOW_IMPORT_SHELL_ENV = prevImportShell;
+    }
+  });
 });

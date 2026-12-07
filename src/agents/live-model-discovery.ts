@@ -1,6 +1,6 @@
-import process from "node:process";
 import { loadConfig, type CoreBlowConfig } from "../config/config.js";
 import { resolveAgentModelPrimaryValue } from "../config/model-input.js";
+import { resolveCoreBlowScopedEnv } from "../config/state-env.js";
 import { splitModelRef } from "../tui/ink/model-picker-utils.js";
 import type { TuiModelChoice } from "../tui/tui-backend.js";
 import { loadPersistedAuthProfileStore } from "./auth-profiles/persisted.js";
@@ -188,8 +188,8 @@ export async function discoverLiveReadyModels(params?: {
   fetchFn?: typeof fetch;
   agentDir?: string;
 }): Promise<LiveModelDiscoveryResult> {
-  const env = params?.env ?? process.env;
   const cfg = params?.config ?? loadConfig();
+  const env = resolveCoreBlowScopedEnv({ explicitEnv: params?.env, cfg });
   const fetchFn = params?.fetchFn ?? fetch;
   const timeoutMs = params?.probeTimeoutMs ?? 2500;
   // Perform synchronous auth-profile and config resolution before starting the probe timer.
@@ -344,8 +344,8 @@ export async function checkDefaultModelReadiness(params?: {
   agentDir?: string;
   discovery?: LiveModelDiscoveryResult;
 }): Promise<DefaultModelReadiness> {
-  const env = params?.env ?? process.env;
   const cfg = params?.config ?? loadConfig();
+  const env = resolveCoreBlowScopedEnv({ explicitEnv: params?.env, cfg });
   const rawPrimary = resolveAgentModelPrimaryValue(cfg.agents?.defaults?.model)?.trim() ?? "";
 
   const discovery =
