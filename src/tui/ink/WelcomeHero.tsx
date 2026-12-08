@@ -7,19 +7,12 @@ import { VERSION } from "../../version.js";
 import type { InstalledSkillMetadata } from "../slash-registry.js";
 import {
   COREBLOW_BRAND_SWATCHES,
+  isMonochromeMode,
   renderSpiralInkRows,
   SPIRAL_DIMENSIONS,
+  type PixelSegment,
   type SpiralSize,
 } from "./coreblow-spiral.js";
-import {
-  isMonochromeMode,
-  OCTOPUS_COMPACT_GRID,
-  OCTOPUS_STANDARD_GRID,
-  renderPixelGridRows,
-  renderWordmarkRows,
-  type OctopusVariant,
-  type PixelSegment,
-} from "./pixel-octopus.js";
 import { inkPalette } from "./theme.js";
 
 const CORE_ORANGE = "#E95420";
@@ -54,11 +47,6 @@ export interface WelcomeHeroProps {
   sessionKey?: string;
   skills?: readonly InstalledSkillMetadata[];
   lightMode?: boolean;
-}
-
-export interface PixelOctopusProps {
-  variant?: OctopusVariant;
-  monochrome?: boolean;
 }
 
 /**
@@ -128,20 +116,6 @@ function PixelRowBlock({
     </Box>
   );
 }
-
-export const PixelOctopus: React.FC<PixelOctopusProps> = ({
-  variant = "standard",
-  monochrome,
-}) => {
-  const grid = variant === "standard" ? OCTOPUS_STANDARD_GRID : OCTOPUS_COMPACT_GRID;
-  const rows = renderPixelGridRows(grid, monochrome === undefined ? {} : { monochrome });
-  return <PixelRowBlock rows={rows} keyPrefix="octo" />;
-};
-
-export const CoreBlowWordmark: React.FC<{ monochrome?: boolean }> = ({ monochrome }) => {
-  const rows = renderWordmarkRows(monochrome === undefined ? {} : { monochrome });
-  return <PixelRowBlock rows={rows} keyPrefix="wordmark" />;
-};
 
 export const CoreBlowSpiral: React.FC<{
   monochrome?: boolean;

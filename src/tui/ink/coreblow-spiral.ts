@@ -1,6 +1,17 @@
 import process from "node:process";
-import type { PixelSegment } from "./pixel-octopus.js";
 import { detectLightMode } from "./theme.js";
+
+export interface PixelSegment {
+  char: string;
+  color?: string;
+  backgroundColor?: string;
+  inverse?: boolean;
+  bold?: boolean;
+}
+
+export function isMonochromeMode(env: NodeJS.ProcessEnv = process.env): boolean {
+  return Boolean(env.NO_COLOR && env.NO_COLOR !== "0");
+}
 
 export type AnsiColorMode = "truecolor" | "256" | "none";
 export type SpiralSize = "lg" | "md" | "sm";
