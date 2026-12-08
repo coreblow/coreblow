@@ -71,6 +71,66 @@ json_bool() {
   fi
 }
 
+IS_TTY=0
+C_ACCENT=""
+C_GREEN=""
+C_CYAN=""
+C_YELLOW=""
+C_RED=""
+C_DIM=""
+C_BOLD=""
+C_RESET=""
+ACTIVE_SPINNER_PID=""
+
+init_ui() {
+  if [ "$JSON_OUTPUT" != "1" ] && [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-}" != "dumb" ]; then
+    IS_TTY=1
+    C_ACCENT=$(printf '\033[38;5;202m')
+    C_GREEN=$(printf '\033[32m')
+    C_CYAN=$(printf '\033[36m')
+    C_YELLOW=$(printf '\033[33m')
+    C_RED=$(printf '\033[31m')
+    C_DIM=$(printf '\033[2m')
+    C_BOLD=$(printf '\033[1m')
+    C_RESET=$(printf '\033[0m')
+  fi
+}
+
+cleanup_spinner_on_signal() {
+  if [ -n "$ACTIVE_SPINNER_PID" ]; then
+    kill "$ACTIVE_SPINNER_PID" 2>/dev/null || true
+    ACTIVE_SPINNER_PID=""
+  fi
+  if [ "$IS_TTY" = "1" ]; then
+    printf '\r\033[K\n'
+  fi
+  exit 130
+}
+
+trap cleanup_spinner_on_signal INT TERM
+
+print_installer_banner() {
+  if [ "$JSON_OUTPUT" = "1" ]; then
+    return 0
+  fi
+  _pib_ascii="CoreBlow Installer  v${COREBLOW_VERSION}"
+  _pib_title="◉ ${_pib_ascii}"
+  # Count visual columns directly (◉ + space = 2 columns + ASCII tail) so BSD/GNU awk agree
+  _pib_len=$(( ${#_pib_ascii} + 2 ))
+  _pib_pad_l=$(( (60 - _pib_len) / 2 ))
+  if [ "$_pib_pad_l" -lt 2 ]; then _pib_pad_l=2; fi
+  _pib_pad_r=$(( 60 - _pib_pad_l - _pib_len ))
+  if [ "$_pib_pad_r" -lt 1 ]; then _pib_pad_r=1; fi
+  _pib_sp_l=$(awk -v n="$_pib_pad_l" 'BEGIN { for (i=0;i<n;i++) printf " " }')
+  _pib_sp_r=$(awk -v n="$_pib_pad_r" 'BEGIN { for (i=0;i<n;i++) printf " " }')
+  printf '\n'
+  printf '%s┌────────────────────────────────────────────────────────────┐%s\n' "$C_ACCENT" "$C_RESET"
+  printf '%s│%s%s%s%s%s%s│%s\n' "$C_ACCENT" "$_pib_sp_l" "$C_BOLD" "$_pib_title" "$C_RESET" "$C_ACCENT" "$_pib_sp_r" "$C_RESET"
+  printf '%s├────────────────────────────────────────────────────────────┤%s\n' "$C_ACCENT" "$C_RESET"
+  printf '%s│%s  Self-hosted AI Agent-OS & enterprise gateway.             %s│%s\n' "$C_ACCENT" "$C_DIM" "$C_ACCENT" "$C_RESET"
+  printf '%s└────────────────────────────────────────────────────────────┘%s\n\n' "$C_ACCENT" "$C_RESET"
+}
+
 emit_stage() {
   _es_stage="$1"
   _es_status="$2"
@@ -83,19 +143,19 @@ emit_stage() {
   else
     case "$_es_status" in
       start)
-        printf '==> [%s] %s\n' "$_es_stage" "$_es_detail"
+        printf '%s→%s %s\n' "$C_CYAN" "$C_RESET" "$_es_detail"
         ;;
       ok)
-        printf '✓ [%s] %s\n' "$_es_stage" "$_es_detail"
+        printf '%s✓%s %s\n' "$C_GREEN" "$C_RESET" "$_es_detail"
         ;;
       skip)
-        printf '· [%s] %s\n' "$_es_stage" "$_es_detail"
+        printf '%s· %s%s\n' "$C_DIM" "$_es_detail" "$C_RESET"
         ;;
       dry-run)
-        printf '[dry-run] [%s] %s\n' "$_es_stage" "$_es_detail"
+        printf '%s[dry-run]%s %s\n' "$C_YELLOW" "$C_RESET" "$_es_detail"
         ;;
       warn)
-        printf '⚠ [%s] %s\n' "$_es_stage" "$_es_detail" >&2
+        printf '%s⚠%s %s\n' "$C_YELLOW" "$C_RESET" "$_es_detail" >&2
         ;;
     esac
   fi
@@ -109,7 +169,7 @@ die_with_error() {
       "$(json_escape "$_dwe_stage")" \
       "$(json_escape "$_dwe_msg")"
   else
-    printf 'Error [%s]: %s\n' "$_dwe_stage" "$_dwe_msg" >&2
+    printf '%s✖ Error [%s]:%s %s\n' "$C_RED" "$_dwe_stage" "$C_RESET" "$_dwe_msg" >&2
   fi
   exit 1
 }
@@ -118,7 +178,7 @@ log_info() {
   if [ "$JSON_OUTPUT" = "1" ]; then
     return 0
   fi
-  printf '  %s\n' "$1"
+  printf '%s  %s%s\n' "$C_DIM" "$1" "$C_RESET"
 }
 
 run_quiet_or_verbose() {
@@ -137,6 +197,70 @@ run_quiet_or_verbose() {
       rm -f "$_rqv_log"
       return "$_rqv_rc"
     fi
+  fi
+}
+
+run_with_spinner() {
+  _rws_label="$1"
+  _rws_done_label="$2"
+  shift 2
+
+  if [ "$IS_TTY" != "1" ] || [ "$VERBOSE" = "1" ] || [ "$JSON_OUTPUT" = "1" ]; then
+    if run_quiet_or_verbose "$@"; then
+      if [ "$JSON_OUTPUT" != "1" ] && [ -n "$_rws_done_label" ]; then
+        printf '%s✓%s %s\n' "$C_GREEN" "$C_RESET" "$_rws_done_label"
+      fi
+      return 0
+    fi
+    return $?
+  fi
+
+  _rws_log=$(mktemp "${TMPDIR:-/tmp}/coreblow-install-log.XXXXXX")
+  _rws_start=$(date +%s 2>/dev/null || printf '0')
+  "$@" >"$_rws_log" 2>&1 &
+  _rws_pid=$!
+  ACTIVE_SPINNER_PID="$_rws_pid"
+  _rws_idx=0
+
+  while kill -0 "$_rws_pid" 2>/dev/null; do
+    case "$_rws_idx" in
+      0) _rws_ch="⠋" ;;
+      1) _rws_ch="⠙" ;;
+      2) _rws_ch="⠹" ;;
+      3) _rws_ch="⠸" ;;
+      4) _rws_ch="⠼" ;;
+      5) _rws_ch="⠴" ;;
+      6) _rws_ch="⠦" ;;
+      7) _rws_ch="⠧" ;;
+      8) _rws_ch="⠇" ;;
+      *) _rws_ch="⠏" ;;
+    esac
+    _rws_now=$(date +%s 2>/dev/null || printf '0')
+    _rws_elapsed=$(( _rws_now - _rws_start ))
+    printf '\r\033[K  %s%s%s %s %s(%ss)%s' \
+      "$C_ACCENT" "$_rws_ch" "$C_RESET" "$_rws_label" "$C_DIM" "$_rws_elapsed" "$C_RESET"
+    _rws_idx=$(( (_rws_idx + 1) % 10 ))
+    sleep 0.12 2>/dev/null || sleep 1
+  done
+
+  _rws_rc=0
+  wait "$_rws_pid" || _rws_rc=$?
+  ACTIVE_SPINNER_PID=""
+  _rws_now=$(date +%s 2>/dev/null || printf '0')
+  _rws_elapsed=$(( _rws_now - _rws_start ))
+  printf '\r\033[K'
+
+  if [ "$_rws_rc" -eq 0 ]; then
+    rm -f "$_rws_log"
+    if [ -n "$_rws_done_label" ]; then
+      printf '%s✓%s %s %s(%ss)%s\n' "$C_GREEN" "$C_RESET" "$_rws_done_label" "$C_DIM" "$_rws_elapsed" "$C_RESET"
+    fi
+    return 0
+  else
+    printf '%s✖%s %s failed %s(%ss)%s\n' "$C_RED" "$C_RESET" "$_rws_label" "$C_DIM" "$_rws_elapsed" "$C_RESET" >&2
+    cat "$_rws_log" >&2
+    rm -f "$_rws_log"
+    return "$_rws_rc"
   fi
 }
 
@@ -429,12 +553,6 @@ elif [ -n "$LOCAL_REPO_ROOT" ] && [ "$CHANNEL" = "stable" ] && [ "$DIR_EXPLICIT"
   EFFECTIVE_SOURCE_DIR="$LOCAL_REPO_ROOT"
 fi
 
-if [ "$JSON_OUTPUT" != "1" ]; then
-  printf '\n'
-  printf '  COREBLOW v%s — Sovereign Single-Brain Agent OS\n' "$COREBLOW_VERSION"
-  printf '  ──────────────────────────────────────────────────────\n'
-fi
-
 OS_RAW=$(uname -s 2>/dev/null || printf 'unknown')
 ARCH_RAW=$(uname -m 2>/dev/null || printf 'unknown')
 DETECTED_NODE_VERSION=""
@@ -660,7 +778,8 @@ run_stage_acquire() {
         log_info "Stashing local modifications before updating $EFFECTIVE_SOURCE_DIR..."
         git -C "$EFFECTIVE_SOURCE_DIR" stash push -u -m "coreblow-installer-autostash" >/dev/null 2>&1 || true
       fi
-      run_quiet_or_verbose git -C "$EFFECTIVE_SOURCE_DIR" fetch --depth 1 origin "$BRANCH" || \
+      run_with_spinner "Fetching latest CoreBlow ($BRANCH)..." "Fetched branch $BRANCH" \
+        git -C "$EFFECTIVE_SOURCE_DIR" fetch --depth 1 origin "$BRANCH" || \
         die_with_error "acquire" "Failed to fetch branch '$BRANCH' in $EFFECTIVE_SOURCE_DIR."
       if [ -n "$COMMIT" ]; then
         run_quiet_or_verbose git -C "$EFFECTIVE_SOURCE_DIR" fetch --depth 1 origin "$COMMIT" || true
@@ -674,7 +793,8 @@ run_stage_acquire() {
       _rsa_quarantine="${EFFECTIVE_SOURCE_DIR}.broken.$(date +%s)"
       log_info "Quarantining broken directory to $_rsa_quarantine..."
       mv "$EFFECTIVE_SOURCE_DIR" "$_rsa_quarantine"
-      run_quiet_or_verbose git clone --depth 1 --branch "$BRANCH" "$COREBLOW_REPO_URL" "$EFFECTIVE_SOURCE_DIR" || \
+      run_with_spinner "Cloning CoreBlow repository ($BRANCH)..." "CoreBlow repository cloned" \
+        git clone --depth 1 --branch "$BRANCH" "$COREBLOW_REPO_URL" "$EFFECTIVE_SOURCE_DIR" || \
         die_with_error "acquire" "Failed to clone $COREBLOW_REPO_URL."
       if [ -n "$COMMIT" ]; then
         run_quiet_or_verbose git -C "$EFFECTIVE_SOURCE_DIR" fetch --depth 1 origin "$COMMIT" || true
@@ -683,7 +803,8 @@ run_stage_acquire() {
       fi
     fi
   else
-    run_quiet_or_verbose git clone --depth 1 --branch "$BRANCH" "$COREBLOW_REPO_URL" "$EFFECTIVE_SOURCE_DIR" || \
+    run_with_spinner "Cloning CoreBlow repository ($BRANCH)..." "CoreBlow repository cloned" \
+      git clone --depth 1 --branch "$BRANCH" "$COREBLOW_REPO_URL" "$EFFECTIVE_SOURCE_DIR" || \
       die_with_error "acquire" "Failed to clone $COREBLOW_REPO_URL."
     if [ -n "$COMMIT" ]; then
       run_quiet_or_verbose git -C "$EFFECTIVE_SOURCE_DIR" fetch --depth 1 origin "$COMMIT" || true
@@ -704,12 +825,12 @@ run_stage_install() {
       emit_stage "install" "dry-run" "Would run npm install -g $NPM_SPEC (with \$HOME/.local fallback if unwritable)"
       return 0
     fi
-    if run_quiet_or_verbose npm install -g "$NPM_SPEC"; then
+    if run_with_spinner "Installing $NPM_SPEC via npm..." "" npm install -g "$NPM_SPEC"; then
       RESOLVED_BIN_PATH=$(command -v coreblow 2>/dev/null || true)
     else
       log_info "Global npm prefix not writable; falling back to \$HOME/.local prefix..."
       mkdir -p "$HOME/.local/bin"
-      run_quiet_or_verbose npm install -g --prefix "$HOME/.local" "$NPM_SPEC" || \
+      run_with_spinner "Installing $NPM_SPEC into \$HOME/.local..." "" npm install -g --prefix "$HOME/.local" "$NPM_SPEC" || \
         die_with_error "install" "Failed to install $NPM_SPEC into \$HOME/.local."
       RESOLVED_BIN_PATH="$HOME/.local/bin/coreblow"
       case ":$PATH:" in
@@ -732,24 +853,24 @@ run_stage_install() {
   fi
 
   if command -v pnpm >/dev/null 2>&1; then
-    (cd "$EFFECTIVE_SOURCE_DIR" && run_quiet_or_verbose pnpm install) || \
+    (cd "$EFFECTIVE_SOURCE_DIR" && run_with_spinner "Installing dependencies (pnpm)..." "Dependencies installed" pnpm install) || \
       die_with_error "install" "pnpm install failed in $EFFECTIVE_SOURCE_DIR."
     if [ "$SKIP_BUILD" != "1" ] && [ ! -f "$EFFECTIVE_SOURCE_DIR/dist/entry.js" ]; then
-      (cd "$EFFECTIVE_SOURCE_DIR" && run_quiet_or_verbose pnpm build) || \
+      (cd "$EFFECTIVE_SOURCE_DIR" && run_with_spinner "Building CoreBlow runtime & Control UI..." "CoreBlow build ready" pnpm build) || \
         die_with_error "install" "pnpm build failed in $EFFECTIVE_SOURCE_DIR."
     fi
   elif command -v corepack >/dev/null 2>&1; then
-    (cd "$EFFECTIVE_SOURCE_DIR" && run_quiet_or_verbose corepack pnpm install) || \
+    (cd "$EFFECTIVE_SOURCE_DIR" && run_with_spinner "Installing dependencies (corepack pnpm)..." "Dependencies installed" corepack pnpm install) || \
       die_with_error "install" "corepack pnpm install failed in $EFFECTIVE_SOURCE_DIR."
     if [ "$SKIP_BUILD" != "1" ] && [ ! -f "$EFFECTIVE_SOURCE_DIR/dist/entry.js" ]; then
-      (cd "$EFFECTIVE_SOURCE_DIR" && run_quiet_or_verbose corepack pnpm build) || \
+      (cd "$EFFECTIVE_SOURCE_DIR" && run_with_spinner "Building CoreBlow runtime & Control UI..." "CoreBlow build ready" corepack pnpm build) || \
         die_with_error "install" "corepack pnpm build failed in $EFFECTIVE_SOURCE_DIR."
     fi
   else
-    (cd "$EFFECTIVE_SOURCE_DIR" && run_quiet_or_verbose npm install) || \
+    (cd "$EFFECTIVE_SOURCE_DIR" && run_with_spinner "Installing dependencies (npm)..." "Dependencies installed" npm install) || \
       die_with_error "install" "npm install failed in $EFFECTIVE_SOURCE_DIR."
     if [ "$SKIP_BUILD" != "1" ] && [ ! -f "$EFFECTIVE_SOURCE_DIR/dist/entry.js" ]; then
-      (cd "$EFFECTIVE_SOURCE_DIR" && run_quiet_or_verbose npm run build) || \
+      (cd "$EFFECTIVE_SOURCE_DIR" && run_with_spinner "Building CoreBlow runtime & Control UI..." "CoreBlow build ready" npm run build) || \
         die_with_error "install" "npm run build failed in $EFFECTIVE_SOURCE_DIR."
     fi
   fi
@@ -961,7 +1082,9 @@ enforce_stage_safety() {
   scrub_git_env
 }
 
+init_ui
 enforce_stage_safety
+print_installer_banner
 
 if [ -n "$STAGE_ONLY" ]; then
   dispatch_stage "$STAGE_ONLY"
