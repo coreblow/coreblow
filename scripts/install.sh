@@ -127,7 +127,7 @@ print_installer_banner() {
   printf '%s┌────────────────────────────────────────────────────────────┐%s\n' "$C_ACCENT" "$C_RESET"
   printf '%s│%s%s%s%s%s%s│%s\n' "$C_ACCENT" "$_pib_sp_l" "$C_BOLD" "$_pib_title" "$C_RESET" "$C_ACCENT" "$_pib_sp_r" "$C_RESET"
   printf '%s├────────────────────────────────────────────────────────────┤%s\n' "$C_ACCENT" "$C_RESET"
-  printf '%s│%s  Self-hosted AI Agent-OS & enterprise gateway.             %s│%s\n' "$C_ACCENT" "$C_DIM" "$C_ACCENT" "$C_RESET"
+  printf '%s│%s%s  Self-hosted AI Agent-OS & enterprise gateway.             %s%s│%s\n' "$C_ACCENT" "$C_RESET" "$C_DIM" "$C_RESET" "$C_ACCENT" "$C_RESET"
   printf '%s└────────────────────────────────────────────────────────────┘%s\n\n' "$C_ACCENT" "$C_RESET"
 }
 
@@ -852,24 +852,31 @@ run_stage_install() {
     return 0
   fi
 
+  _rsi_need_build=0
+  if [ "$SKIP_BUILD" != "1" ]; then
+    if [ "$INSTALL_MODE" = "git-source" ] || [ ! -f "$EFFECTIVE_SOURCE_DIR/dist/entry.js" ]; then
+      _rsi_need_build=1
+    fi
+  fi
+
   if command -v pnpm >/dev/null 2>&1; then
     (cd "$EFFECTIVE_SOURCE_DIR" && run_with_spinner "Installing dependencies (pnpm)..." "Dependencies installed" pnpm install) || \
       die_with_error "install" "pnpm install failed in $EFFECTIVE_SOURCE_DIR."
-    if [ "$SKIP_BUILD" != "1" ] && [ ! -f "$EFFECTIVE_SOURCE_DIR/dist/entry.js" ]; then
+    if [ "$_rsi_need_build" = "1" ]; then
       (cd "$EFFECTIVE_SOURCE_DIR" && run_with_spinner "Building CoreBlow runtime & Control UI..." "CoreBlow build ready" pnpm build) || \
         die_with_error "install" "pnpm build failed in $EFFECTIVE_SOURCE_DIR."
     fi
   elif command -v corepack >/dev/null 2>&1; then
     (cd "$EFFECTIVE_SOURCE_DIR" && run_with_spinner "Installing dependencies (corepack pnpm)..." "Dependencies installed" corepack pnpm install) || \
       die_with_error "install" "corepack pnpm install failed in $EFFECTIVE_SOURCE_DIR."
-    if [ "$SKIP_BUILD" != "1" ] && [ ! -f "$EFFECTIVE_SOURCE_DIR/dist/entry.js" ]; then
+    if [ "$_rsi_need_build" = "1" ]; then
       (cd "$EFFECTIVE_SOURCE_DIR" && run_with_spinner "Building CoreBlow runtime & Control UI..." "CoreBlow build ready" corepack pnpm build) || \
         die_with_error "install" "corepack pnpm build failed in $EFFECTIVE_SOURCE_DIR."
     fi
   else
     (cd "$EFFECTIVE_SOURCE_DIR" && run_with_spinner "Installing dependencies (npm)..." "Dependencies installed" npm install) || \
       die_with_error "install" "npm install failed in $EFFECTIVE_SOURCE_DIR."
-    if [ "$SKIP_BUILD" != "1" ] && [ ! -f "$EFFECTIVE_SOURCE_DIR/dist/entry.js" ]; then
+    if [ "$_rsi_need_build" = "1" ]; then
       (cd "$EFFECTIVE_SOURCE_DIR" && run_with_spinner "Building CoreBlow runtime & Control UI..." "CoreBlow build ready" npm run build) || \
         die_with_error "install" "npm run build failed in $EFFECTIVE_SOURCE_DIR."
     fi
@@ -1016,10 +1023,20 @@ run_stage_finalize() {
   emit_stage "finalize" "start" "Recording bootstrap stamp, install receipt, and verifying CLI"
   _rf_timestamp=$(date -u +"%Y-%m-%dT%H:%M:%SZ" 2>/dev/null || printf 'unknown')
   _rf_cli_ver="$COREBLOW_VERSION"
-  if [ "$DRY_RUN" != "1" ] && command -v coreblow >/dev/null 2>&1; then
-    _rf_cli_ver=$(coreblow --version 2>/dev/null | head -n 1 || printf '%s' "$COREBLOW_VERSION")
-    if [ -z "$RESOLVED_BIN_PATH" ]; then
-      RESOLVED_BIN_PATH=$(command -v coreblow 2>/dev/null || true)
+  _rf_bin=""
+  if [ -n "$RESOLVED_BIN_PATH" ] && [ -x "$RESOLVED_BIN_PATH" ]; then
+    _rf_bin="$RESOLVED_BIN_PATH"
+  elif command -v coreblow >/dev/null 2>&1; then
+    _rf_bin=$(command -v coreblow 2>/dev/null || true)
+    RESOLVED_BIN_PATH="$_rf_bin"
+  fi
+  if [ "$DRY_RUN" != "1" ] && [ -n "$_rf_bin" ]; then
+    _rf_cli_ver=$("$_rf_bin" --version 2>/dev/null | head -n 1 || printf '%s' "$COREBLOW_VERSION")
+  fi
+  if [ "$DRY_RUN" != "1" ] && [ -n "$_rf_bin" ] && command -v coreblow >/dev/null 2>&1; then
+    _rf_path_bin=$(command -v coreblow 2>/dev/null || true)
+    if [ -n "$_rf_path_bin" ] && [ "$_rf_path_bin" != "$_rf_bin" ]; then
+      emit_stage "finalize" "warn" "Another 'coreblow' earlier in PATH ($_rf_path_bin) shadows $_rf_bin. Remove stale install with: rm -f $_rf_path_bin"
     fi
   fi
   if [ -z "$DETECTED_NODE_VERSION" ] && command -v node >/dev/null 2>&1; then
@@ -1053,10 +1070,10 @@ completedAt=${_rf_timestamp}
 
   handle_desktop_companion
 
-  if [ "$DRY_RUN" != "1" ] && [ "$NON_INTERACTIVE" != "1" ] && [ "${CI:-false}" != "true" ] && [ -r /dev/tty ] && command -v coreblow >/dev/null 2>&1; then
+  if [ "$DRY_RUN" != "1" ] && [ "$NON_INTERACTIVE" != "1" ] && [ "${CI:-false}" != "true" ] && [ -r /dev/tty ] && [ -n "$_rf_bin" ]; then
     if [ "$JSON_OUTPUT" != "1" ]; then
       printf '\n'
-      coreblow setup </dev/tty || true
+      "$_rf_bin" setup </dev/tty || true
     fi
   fi
 }
