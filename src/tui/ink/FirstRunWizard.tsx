@@ -1,16 +1,36 @@
 import { Box, Text, useInput } from "ink";
-import React, { useCallback, useEffect, useRef, useState } from "react";
-import { fetchCustomEndpointModels } from "../../cli/provider-endpoint-discovery.js";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  fetchCustomEndpointModels,
+  fetchOllamaEndpointModels,
+} from "../../cli/provider-endpoint-discovery.js";
+import {
+  detectConfiguredSetupState,
   normalizeSetupModelId,
   saveProviderSetup,
   type ProviderSetupParams,
+  type SetupSecurityPreset,
 } from "../../cli/setup-state.js";
-import { KNOWN_AUTH_PROVIDERS } from "../../commands/auth/known-providers.js";
 import { VERSION } from "../../version.js";
+import {
+  CURATED_MODELS_BY_PROVIDER,
+  DEFAULT_OLLAMA_HOST,
+  SECURITY_PRESET_OPTIONS,
+  WIZARD_PROVIDERS,
+  WIZARD_SETUP_PATHS,
+  applyTextInputEdit,
+  isValidHttpUrl,
+  type WizardInputKey,
+  type WizardProviderOption,
+} from "./first-run-wizard-data.js";
 import { inkPalette } from "./theme.js";
 
-export { fetchCustomEndpointModels };
+export {
+  WIZARD_PROVIDERS,
+  WIZARD_SETUP_PATHS,
+  fetchCustomEndpointModels,
+  fetchOllamaEndpointModels,
+};
 
 export interface FirstRunWizardProps {
   onComplete: (setup: ProviderSetupParams) => void;
@@ -19,137 +39,21 @@ export interface FirstRunWizardProps {
   initialProviderId?: string;
 }
 
-type WizardStep = "mode_theme" | "provider" | "credentials" | "model" | "saving";
+type WizardStep = "path" | "provider" | "credentials" | "model" | "environment" | "saving";
 type CustomCredentialField = "baseUrl" | "apiKey";
+type ProviderScope = "all" | "local_custom";
 
-type WizardInputKey = {
-  backspace?: boolean;
-  delete?: boolean;
-  ctrl?: boolean;
-  meta?: boolean;
-  leftArrow?: boolean;
-  rightArrow?: boolean;
-  upArrow?: boolean;
-  downArrow?: boolean;
-  tab?: boolean;
-  return?: boolean;
-  escape?: boolean;
-};
+type ProviderMenuItem =
+  | { kind: "provider"; provider: WizardProviderOption }
+  | { kind: "environment"; label: string; description: string }
+  | { kind: "cancel"; label: string; description: string };
 
-const WIZARD_PROVIDER_ENV_VARS: Record<string, string> = {
-  anthropic: "ANTHROPIC_API_KEY",
-  openai: "OPENAI_API_KEY",
-  google: "GEMINI_API_KEY",
-  openrouter: "OPENROUTER_API_KEY",
-  groq: "GROQ_API_KEY",
-  deepseek: "DEEPSEEK_API_KEY",
-  mistral: "MISTRAL_API_KEY",
-  xai: "XAI_API_KEY",
-  moonshot: "MOONSHOT_API_KEY",
-  together: "TOGETHER_API_KEY",
-  perplexity: "PERPLEXITY_API_KEY",
-  cerebras: "CEREBRAS_API_KEY",
-};
-
-const WIZARD_PROVIDER_PLACEHOLDERS: Record<string, string> = {
-  anthropic: "sk-ant-api03-...",
-  openai: "sk-proj-...",
-  google: "AIzaSy...",
-  openrouter: "sk-or-v1-...",
-  groq: "gsk_...",
-  deepseek: "sk-...",
-};
-
-export const WIZARD_PROVIDERS = [
-  ...KNOWN_AUTH_PROVIDERS.map((known) => ({
-    id: known.id,
-    label: known.name,
-    envVar: WIZARD_PROVIDER_ENV_VARS[known.id] ?? `${known.id.toUpperCase()}_API_KEY`,
-    placeholder:
-      WIZARD_PROVIDER_PLACEHOLDERS[known.id] ?? (known.keyPrefix ? `${known.keyPrefix}...` : ""),
-  })),
-  {
-    id: "ollama",
-    label: "Ollama (Local)",
-    envVar: "OLLAMA_HOST",
-    placeholder: "http://localhost:11434",
-  },
-  {
-    id: "custom",
-    label: "Custom OpenAI-Compatible Endpoint",
-    envVar: "COREBLOW_CUSTOM_API_KEY",
-    placeholder: "",
-  },
-];
-
-const PROVIDERS = WIZARD_PROVIDERS;
-
-const CURATED_MODELS_BY_PROVIDER: Record<string, string[]> = {
-  anthropic: [
-    "anthropic/claude-3-7-sonnet",
-    "anthropic/claude-3-5-sonnet",
-    "anthropic/claude-3-5-haiku",
-  ],
-  openai: ["openai/gpt-4o", "openai/gpt-4o-mini", "openai/o3-mini"],
-  google: ["google/gemini-2.5-flash", "google/gemini-2.5-pro", "google/gemini-2.0-flash"],
-  openrouter: [
-    "openrouter/anthropic/claude-3.7-sonnet",
-    "openrouter/deepseek/deepseek-r1",
-    "openrouter/openai/gpt-4o",
-  ],
-  groq: ["groq/llama-3.3-70b-versatile", "groq/deepseek-r1-distill-llama-70b"],
-  deepseek: ["deepseek/deepseek-chat", "deepseek/deepseek-reasoner"],
-  mistral: ["mistral/mistral-large-latest", "mistral/codestral-latest"],
-  xai: ["xai/grok-3-mini", "xai/grok-3"],
-  moonshot: ["moonshot/kimi-k2", "moonshot/moonshot-v1-128k"],
-  together: ["together/meta-llama/Llama-3.3-70B-Instruct-Turbo", "together/deepseek-ai/DeepSeek-R1"],
-  perplexity: ["perplexity/sonar-pro", "perplexity/sonar"],
-  cerebras: ["cerebras/llama-3.3-70b", "cerebras/qwen-3-32b"],
-  ollama: ["ollama/llama3.3", "ollama/qwen2.5-coder", "ollama/deepseek-r1"],
-};
-
-function isValidHttpUrl(raw: string): boolean {
-  const trimmed = raw.trim();
-  if (!trimmed) {
-    return false;
-  }
-  try {
-    const parsed = new URL(trimmed);
-    return (parsed.protocol === "http:" || parsed.protocol === "https:") && Boolean(parsed.host);
-  } catch {
-    return false;
-  }
-}
-
-function applyTextInputEdit(
-  current: string,
-  input: string,
-  key: WizardInputKey,
-): { handled: boolean; next: string } {
-  if ((key.ctrl && input.toLowerCase() === "u") || input === "\x15") {
-    return { handled: true, next: "" };
-  }
-  if (key.backspace || key.delete || input === "\x7f" || input === "\x08") {
-    return { handled: true, next: current.slice(0, -1) };
-  }
-  if (
-    key.leftArrow ||
-    key.rightArrow ||
-    key.upArrow ||
-    key.downArrow ||
-    key.tab ||
-    key.return ||
-    key.escape
-  ) {
-    return { handled: false, next: current };
-  }
-  if (input && !key.ctrl && !key.meta) {
-    const sanitized = input.replace(/[\r\n\x00-\x1f\x7f]/g, "");
-    if (sanitized.length > 0) {
-      return { handled: true, next: current + sanitized };
-    }
-  }
-  return { handled: false, next: current };
+interface RadioOptionRow {
+  key: string;
+  label: string;
+  description?: string;
+  badge?: string;
+  italic?: boolean;
 }
 
 interface WizardTextFieldProps {
@@ -169,11 +73,13 @@ const WizardTextField: React.FC<WizardTextFieldProps> = ({
 }) => {
   const displayValue = masked ? "•".repeat(value.length) : value;
   return (
-    <Box>
-      <Text bold={focused} color={focused ? inkPalette.accent : inkPalette.dim}>
-        {focused ? "❯ " : "  "}
+    <Text>
+      <Text bold={focused} color={focused ? inkPalette.success : inkPalette.dim}>
+        {focused ? "→ " : "  "}
       </Text>
-      <Text color={focused ? inkPalette.text : inkPalette.dim}>{label}: </Text>
+      <Text bold={focused} color={focused ? inkPalette.text : inkPalette.dim}>
+        {label}:{" "}
+      </Text>
       {displayValue.length > 0 ? (
         <>
           <Text color={focused ? inkPalette.accent : inkPalette.text}>{displayValue}</Text>
@@ -197,6 +103,77 @@ const WizardTextField: React.FC<WizardTextFieldProps> = ({
           ) : null}
         </>
       )}
+    </Text>
+  );
+};
+
+interface RadioOptionListProps {
+  items: ReadonlyArray<RadioOptionRow>;
+  selectedIndex: number;
+  windowSize?: number;
+}
+
+const RadioOptionList: React.FC<RadioOptionListProps> = ({
+  items,
+  selectedIndex,
+  windowSize = 12,
+}) => {
+  const clampedIndex = Math.max(0, Math.min(selectedIndex, Math.max(0, items.length - 1)));
+  const windowStart = Math.max(
+    0,
+    Math.min(
+      clampedIndex - Math.floor(windowSize / 2),
+      Math.max(0, items.length - windowSize),
+    ),
+  );
+  const visibleItems = items.slice(windowStart, windowStart + windowSize);
+  const hiddenBelow = items.length - (windowStart + visibleItems.length);
+
+  return (
+    <Box flexDirection="column" marginTop={1}>
+      {windowStart > 0 && (
+        <Text color={inkPalette.dim} dimColor>
+          {"  "}↑ {windowStart} more above
+        </Text>
+      )}
+      {visibleItems.map((item, offset) => {
+        const idx = windowStart + offset;
+        const isSelected = idx === clampedIndex;
+        return (
+          <Text key={item.key}>
+            <Text bold={isSelected} color={isSelected ? inkPalette.success : inkPalette.text}>
+              {isSelected ? "→ (●) " : "  (○) "}
+            </Text>
+            <Text
+              bold={isSelected}
+              italic={item.italic}
+              color={isSelected ? inkPalette.success : inkPalette.text}
+            >
+              {item.label}
+            </Text>
+            {item.description ? (
+              <Text
+                bold={isSelected}
+                color={isSelected ? inkPalette.success : inkPalette.dim}
+              >
+                {" "}
+                {item.description}
+              </Text>
+            ) : null}
+            {item.badge ? (
+              <Text bold color={inkPalette.success}>
+                {" "}
+                {item.badge}
+              </Text>
+            ) : null}
+          </Text>
+        );
+      })}
+      {hiddenBelow > 0 && (
+        <Text color={inkPalette.dim} dimColor>
+          {"  "}↓ {hiddenBelow} more below
+        </Text>
+      )}
     </Box>
   );
 };
@@ -207,240 +184,328 @@ export const FirstRunWizard: React.FC<FirstRunWizardProps> = ({
   isActive = true,
   initialProviderId,
 }) => {
+  const detectedState = useMemo(() => detectConfiguredSetupState(), []);
+
   const normalizedInitialProvider = initialProviderId?.trim().toLowerCase();
   const mappedInitialProvider =
     normalizedInitialProvider === "gemini" ? "google" : normalizedInitialProvider;
-  const initialProviderIdx = mappedInitialProvider
-    ? PROVIDERS.findIndex((p) => p.id === mappedInitialProvider)
-    : -1;
-  const hasInitialProvider = initialProviderIdx >= 0;
+  const initialProvider = mappedInitialProvider
+    ? WIZARD_PROVIDERS.find((p) => p.id === mappedInitialProvider)
+    : undefined;
 
-  const [step, setStep] = useState<WizardStep>(() => {
-    if (!hasInitialProvider) {
-      return "mode_theme";
-    }
-    return PROVIDERS[initialProviderIdx]?.id === "ollama" ? "model" : "credentials";
-  });
-  const [mode, setMode] = useState<"basic" | "pro">("pro");
-  const [theme, setTheme] = useState<"auto" | "dark" | "light">("auto");
-  const [providerIndex, setProviderIndex] = useState(() =>
-    hasInitialProvider ? initialProviderIdx : 0,
+  const [step, setStep] = useState<WizardStep>(() => (initialProvider ? "credentials" : "path"));
+  const [pathIndex, setPathIndex] = useState(0);
+  const [providerScope, setProviderScope] = useState<ProviderScope>("all");
+  const [isFullSetup, setIsFullSetup] = useState(false);
+
+  const [selectedProvider, setSelectedProvider] = useState<WizardProviderOption>(
+    () => initialProvider ?? WIZARD_PROVIDERS[0]!,
   );
-  const providerIndexRef = useRef(hasInitialProvider ? initialProviderIdx : 0);
+  const [providerIndex, setProviderIndex] = useState(0);
+  const providerIndexRef = useRef(0);
+
   const [credentialField, setCredentialField] = useState<CustomCredentialField>("baseUrl");
   const [apiKey, setApiKey] = useState("");
   const [baseUrl, setBaseUrl] = useState("");
-  const [customModel, setCustomModel] = useState("");
-  const [customModelMode, setCustomModelMode] = useState<"select" | "manual">("manual");
-  const [customModelIndex, setCustomModelIndex] = useState(0);
+  const [ollamaHost, setOllamaHost] = useState(DEFAULT_OLLAMA_HOST);
+
+  const [modelIndex, setModelIndex] = useState(0);
+  const [manualModel, setManualModel] = useState("");
+  const [modelInputMode, setModelInputMode] = useState<"select" | "manual">("select");
   const [fetchedModels, setFetchedModels] = useState<string[]>([]);
   const [fetchingModels, setFetchingModels] = useState(false);
   const [fetchModelNote, setFetchModelNote] = useState<string | null>(null);
   const userEditedManualRef = useRef(false);
-  const [modelIndex, setModelIndex] = useState(0);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [pendingModel, setPendingModel] = useState<string | null>(null);
 
-  const selectedProvider = PROVIDERS[providerIndex] || PROVIDERS[0]!;
+  const [envRowIndex, setEnvRowIndex] = useState(0);
+  const [mode, setMode] = useState<"basic" | "pro">("pro");
+  const [theme, setTheme] = useState<"auto" | "dark" | "light">("auto");
+  const [securityPreset, setSecurityPreset] = useState<SetupSecurityPreset>("coding-safe");
+
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [statusNote, setStatusNote] = useState<string | null>(null);
+
   const isCustomProvider = selectedProvider.id === "custom";
-  const availableModels = CURATED_MODELS_BY_PROVIDER[selectedProvider.id] || ["coreblow/native"];
+  const isOllamaProvider = selectedProvider.id === "ollama";
+
+  const providerMenuItems = useMemo<ReadonlyArray<ProviderMenuItem>>(() => {
+    const filtered =
+      providerScope === "local_custom"
+        ? WIZARD_PROVIDERS.filter((p) => p.category === "local")
+        : WIZARD_PROVIDERS;
+    return [
+      ...filtered.map((provider): ProviderMenuItem => ({ kind: "provider", provider })),
+      {
+        kind: "environment",
+        label: "Workspace mode, theme & security preset...",
+        description: "",
+      },
+      {
+        kind: "cancel",
+        label: "Leave unchanged",
+        description: "",
+      },
+    ];
+  }, [providerScope]);
+
+  const curatedModels = CURATED_MODELS_BY_PROVIDER[selectedProvider.id] ?? ["coreblow/native"];
+  const selectableModels = isCustomProvider
+    ? fetchedModels
+    : isOllamaProvider && fetchedModels.length > 0
+      ? fetchedModels
+      : curatedModels;
 
   useEffect(() => {
-    if (step !== "model" || !isCustomProvider) {
+    if (step !== "model" || (!isCustomProvider && !isOllamaProvider)) {
       return;
     }
-    const trimmedBase = baseUrl.trim();
-    if (!trimmedBase) {
+    const targetUrl = isCustomProvider ? baseUrl.trim() : ollamaHost.trim();
+    if (!targetUrl) {
       return;
     }
-    const controller = new AbortController();
-    userEditedManualRef.current = false;
+    let cancelled = false;
     setFetchingModels(true);
-    setFetchedModels([]);
     setFetchModelNote(null);
-    setCustomModelIndex(0);
-    setCustomModelMode("manual");
+    setFetchedModels([]);
+    setModelIndex(0);
+    setModelInputMode(isCustomProvider ? "manual" : "select");
+    userEditedManualRef.current = false;
 
-    void fetchCustomEndpointModels(trimmedBase, apiKey, globalThis.fetch, controller.signal).then(
-      (result) => {
-        if (controller.signal.aborted) {
-          return;
+    const fetcher = isCustomProvider
+      ? fetchCustomEndpointModels(targetUrl, apiKey.trim() || undefined)
+      : fetchOllamaEndpointModels(targetUrl);
+
+    void fetcher.then((result) => {
+      if (cancelled) {
+        return;
+      }
+      setFetchingModels(false);
+      if (result.models.length > 0) {
+        setFetchedModels(result.models);
+        setModelIndex(0);
+        if (!userEditedManualRef.current) {
+          setModelInputMode("select");
         }
-        setFetchingModels(false);
-        if (result.models.length > 0) {
-          setFetchedModels(result.models);
-          setCustomModelIndex(0);
-          if (!userEditedManualRef.current) {
-            setCustomModelMode("select");
-          }
-        } else {
-          setFetchModelNote(result.error ?? "No models returned by endpoint");
-        }
-      },
-    );
+        setFetchModelNote(null);
+      } else {
+        setFetchModelNote(result.error ?? "no models returned");
+        setModelInputMode(isCustomProvider ? "manual" : "select");
+      }
+    });
 
     return () => {
-      controller.abort();
-      setFetchingModels(false);
+      cancelled = true;
     };
-  }, [step, isCustomProvider, baseUrl, apiKey]);
+  }, [step, isCustomProvider, isOllamaProvider, baseUrl, ollamaHost, apiKey]);
 
-  const submitSetup = (chosenModel: string) => {
-    setStep("saving");
-    const setupParams: ProviderSetupParams = {
-      provider: selectedProvider.id,
-      apiKey: apiKey.trim() || undefined,
-      baseUrl:
-        selectedProvider.id === "ollama"
-          ? "http://localhost:11434"
-          : isCustomProvider
-            ? baseUrl.trim() || undefined
+  const persistAndComplete = useCallback(
+    (params: ProviderSetupParams) => {
+      setStep("saving");
+      setErrorMsg(null);
+      void saveProviderSetup(params)
+        .then(() => {
+          onComplete(params);
+        })
+        .catch((err) => {
+          setStep(params.provider === "blank" ? "path" : "model");
+          setErrorMsg(err instanceof Error ? err.message : String(err));
+        });
+    },
+    [onComplete],
+  );
+
+  const finalizeProviderModel = useCallback(
+    (chosenModel: string) => {
+      if (isFullSetup) {
+        setPendingModel(chosenModel);
+        setEnvRowIndex(0);
+        setErrorMsg(null);
+        setStep("environment");
+        return;
+      }
+      persistAndComplete({
+        provider: selectedProvider.id,
+        apiKey: isOllamaProvider ? undefined : apiKey.trim() || undefined,
+        baseUrl: isCustomProvider
+          ? baseUrl.trim()
+          : isOllamaProvider
+            ? ollamaHost.trim() || DEFAULT_OLLAMA_HOST
             : undefined,
-      model: chosenModel,
-      theme,
-      mode,
-    };
-
-    void saveProviderSetup(setupParams)
-      .then(() => {
-        onComplete(setupParams);
-      })
-      .catch((err) => {
-        setErrorMsg(String(err));
-        setStep("model");
+        model: chosenModel,
+        mode,
+        theme,
+        securityPreset,
       });
-  };
+    },
+    [
+      isFullSetup,
+      persistAndComplete,
+      selectedProvider.id,
+      isOllamaProvider,
+      isCustomProvider,
+      apiKey,
+      baseUrl,
+      ollamaHost,
+      mode,
+      theme,
+      securityPreset,
+    ],
+  );
 
   // Keep a stable callback for Ink's useInput so stdin listeners are never torn down
   // and re-subscribed across state renders (preventing dropped/stale keystrokes).
   const inputHandlerRef = useRef<(input: string, key: WizardInputKey) => void>(() => {});
   inputHandlerRef.current = (input, key) => {
-      if (step === "saving") {
-        return;
-      }
+    if (step === "saving") {
+      return;
+    }
 
-      if (key.escape) {
-        setErrorMsg(null);
-        if (step === "model") {
-          if (selectedProvider.id === "ollama") {
-            setStep("provider");
-            return;
-          }
-          if (isCustomProvider) {
-            setCredentialField("apiKey");
-          }
-          setStep("credentials");
-          return;
-        }
-        if (step === "credentials") {
-          if (isCustomProvider && credentialField === "apiKey") {
-            setCredentialField("baseUrl");
-            return;
-          }
-          setStep("provider");
-          return;
-        }
-        if (step === "provider") {
-          setStep("mode_theme");
-          return;
-        }
-        onCancel?.();
-        return;
-      }
+    const isSelectKey = Boolean(key.return) || input === " ";
+    const isUp = Boolean(key.upArrow) || input === "k";
+    const isDown = Boolean(key.downArrow) || input === "j";
 
-      // Step 1: Mode & Theme
-      if (step === "mode_theme") {
-        if (key.leftArrow || key.rightArrow) {
-          setMode((prev) => (prev === "pro" ? "basic" : "pro"));
-        } else if (key.upArrow || key.downArrow) {
-          setTheme((prev) => (prev === "auto" ? "dark" : prev === "dark" ? "light" : "auto"));
-        } else if (key.return) {
+    if (key.escape) {
+      setErrorMsg(null);
+      setStatusNote(null);
+      if (step === "environment") {
+        if (pendingModel) {
+          setPendingModel(null);
+          setStep("model");
+        } else {
           setStep("provider");
         }
         return;
       }
-
-      // Step 2: Provider selection
-      if (step === "provider") {
-        if (key.upArrow) {
-          const nextIdx = Math.max(0, providerIndexRef.current - 1);
-          providerIndexRef.current = nextIdx;
-          setProviderIndex(nextIdx);
-          setModelIndex(0);
-        } else if (key.downArrow) {
-          const nextIdx = Math.min(PROVIDERS.length - 1, providerIndexRef.current + 1);
-          providerIndexRef.current = nextIdx;
-          setProviderIndex(nextIdx);
-          setModelIndex(0);
-        } else if (key.return) {
-          const activeProvider = PROVIDERS[providerIndexRef.current] || selectedProvider;
-          setErrorMsg(null);
-          if (activeProvider.id === "ollama") {
-            setStep("model");
-          } else {
-            setCredentialField("baseUrl");
-            setStep("credentials");
-          }
-        }
-        return;
-      }
-
-      // Step 3: Credentials input
-      if (step === "credentials") {
+      if (step === "model") {
         if (isCustomProvider) {
-          if (key.tab) {
-            setErrorMsg(null);
-            setCredentialField((prev) => (prev === "baseUrl" ? "apiKey" : "baseUrl"));
-            return;
-          }
-          if (key.upArrow) {
-            setErrorMsg(null);
-            setCredentialField("baseUrl");
-            return;
-          }
-          if (key.downArrow) {
-            setErrorMsg(null);
-            setCredentialField("apiKey");
-            return;
-          }
-          if (key.return) {
-            if (credentialField === "baseUrl") {
-              if (!isValidHttpUrl(baseUrl)) {
-                setErrorMsg("Base URL must be a valid http:// or https:// URL");
-                return;
-              }
-              setErrorMsg(null);
-              setCredentialField("apiKey");
-              return;
-            }
+          setCredentialField("apiKey");
+        }
+        setStep("credentials");
+        return;
+      }
+      if (step === "credentials") {
+        if (isCustomProvider && credentialField === "apiKey") {
+          setCredentialField("baseUrl");
+          return;
+        }
+        if (initialProvider) {
+          onCancel?.();
+          return;
+        }
+        setStep("provider");
+        return;
+      }
+      if (step === "provider") {
+        if (initialProvider) {
+          onCancel?.();
+          return;
+        }
+        setStep("path");
+        return;
+      }
+      onCancel?.();
+      return;
+    }
+
+    // Step 1: Entry path selection ("How do you want to power CoreBlow?")
+    if (step === "path") {
+      if (isUp) {
+        setPathIndex((prev) => Math.max(0, prev - 1));
+      } else if (isDown) {
+        setPathIndex((prev) => Math.min(WIZARD_SETUP_PATHS.length - 1, prev + 1));
+      } else if (isSelectKey) {
+        const chosen = WIZARD_SETUP_PATHS[pathIndex] ?? WIZARD_SETUP_PATHS[0]!;
+        setErrorMsg(null);
+        setStatusNote(null);
+        if (chosen.id === "blank") {
+          persistAndComplete({
+            provider: "blank",
+            mode,
+            theme,
+            securityPreset,
+          });
+          return;
+        }
+        const nextScope: ProviderScope = chosen.id === "local_custom" ? "local_custom" : "all";
+        setProviderScope(nextScope);
+        setIsFullSetup(chosen.id === "full");
+        providerIndexRef.current = 0;
+        setProviderIndex(0);
+        setStep("provider");
+      }
+      return;
+    }
+
+    // Step 2: Provider selection
+    if (step === "provider") {
+      if (isUp) {
+        const nextIdx = Math.max(0, providerIndexRef.current - 1);
+        providerIndexRef.current = nextIdx;
+        setProviderIndex(nextIdx);
+        setModelIndex(0);
+      } else if (isDown) {
+        const nextIdx = Math.min(providerMenuItems.length - 1, providerIndexRef.current + 1);
+        providerIndexRef.current = nextIdx;
+        setProviderIndex(nextIdx);
+        setModelIndex(0);
+      } else if (isSelectKey) {
+        const chosen = providerMenuItems[providerIndexRef.current] ?? providerMenuItems[0]!;
+        setErrorMsg(null);
+        setStatusNote(null);
+        if (chosen.kind === "cancel") {
+          onCancel?.();
+          return;
+        }
+        if (chosen.kind === "environment") {
+          setPendingModel(null);
+          setEnvRowIndex(0);
+          setStep("environment");
+          return;
+        }
+        setSelectedProvider(chosen.provider);
+        setApiKey("");
+        setBaseUrl("");
+        setManualModel("");
+        setModelIndex(0);
+        setModelInputMode(chosen.provider.id === "custom" ? "manual" : "select");
+        setCredentialField("baseUrl");
+        setStep("credentials");
+      }
+      return;
+    }
+
+    // Step 3: Credentials / Host input
+    if (step === "credentials") {
+      if (isCustomProvider) {
+        if (key.tab) {
+          setErrorMsg(null);
+          setCredentialField((prev) => (prev === "baseUrl" ? "apiKey" : "baseUrl"));
+          return;
+        }
+        if (key.upArrow) {
+          setErrorMsg(null);
+          setCredentialField("baseUrl");
+          return;
+        }
+        if (key.downArrow) {
+          setErrorMsg(null);
+          setCredentialField("apiKey");
+          return;
+        }
+        if (key.return) {
+          if (credentialField === "baseUrl") {
             if (!isValidHttpUrl(baseUrl)) {
               setErrorMsg("Base URL must be a valid http:// or https:// URL");
-              setCredentialField("baseUrl");
               return;
             }
             setErrorMsg(null);
-            setStep("model");
+            setCredentialField("apiKey");
             return;
           }
-
-          if (credentialField === "baseUrl") {
-            const edit = applyTextInputEdit(baseUrl, input, key);
-            if (edit.handled) {
-              setBaseUrl(edit.next);
-              setErrorMsg(null);
-            }
-          } else {
-            const edit = applyTextInputEdit(apiKey, input, key);
-            if (edit.handled) {
-              setApiKey(edit.next);
-              setErrorMsg(null);
-            }
-          }
-          return;
-        }
-
-        if (key.return) {
-          if (!apiKey.trim()) {
-            setErrorMsg("API Key cannot be empty");
+          if (!isValidHttpUrl(baseUrl)) {
+            setErrorMsg("Base URL must be a valid http:// or https:// URL");
+            setCredentialField("baseUrl");
             return;
           }
           setErrorMsg(null);
@@ -448,82 +513,180 @@ export const FirstRunWizard: React.FC<FirstRunWizardProps> = ({
           return;
         }
 
-        const edit = applyTextInputEdit(apiKey, input, key);
+        if (credentialField === "baseUrl") {
+          const edit = applyTextInputEdit(baseUrl, input, key);
+          if (edit.handled) {
+            setBaseUrl(edit.next);
+            setErrorMsg(null);
+          }
+        } else {
+          const edit = applyTextInputEdit(apiKey, input, key);
+          if (edit.handled) {
+            setApiKey(edit.next);
+            setErrorMsg(null);
+          }
+        }
+        return;
+      }
+
+      if (isOllamaProvider) {
+        if (key.return) {
+          const candidateHost = ollamaHost.trim() || DEFAULT_OLLAMA_HOST;
+          if (!isValidHttpUrl(candidateHost)) {
+            setErrorMsg("Ollama Host must be a valid http:// or https:// URL");
+            return;
+          }
+          setOllamaHost(candidateHost);
+          setErrorMsg(null);
+          setStep("model");
+          return;
+        }
+        const edit = applyTextInputEdit(ollamaHost, input, key);
         if (edit.handled) {
-          setApiKey(edit.next);
+          setOllamaHost(edit.next);
           setErrorMsg(null);
         }
         return;
       }
 
-      // Step 4: Model selection / free-text input & Save
-      if (step === "model") {
-        if (isCustomProvider) {
-          if (key.tab && fetchedModels.length > 0) {
-            setErrorMsg(null);
-            setCustomModelMode((prev) => (prev === "select" ? "manual" : "select"));
-            return;
-          }
-
-          if (customModelMode === "select" && fetchedModels.length > 0) {
-            const totalChoices = fetchedModels.length + 1; // last item triggers manual entry
-            if (key.upArrow) {
-              setCustomModelIndex((prev) => Math.max(0, prev - 1));
-              return;
-            }
-            if (key.downArrow) {
-              setCustomModelIndex((prev) => Math.min(totalChoices - 1, prev + 1));
-              return;
-            }
-            if (key.return) {
-              if (customModelIndex === fetchedModels.length) {
-                setErrorMsg(null);
-                setCustomModelMode("manual");
-                return;
-              }
-              const chosenRaw = fetchedModels[customModelIndex];
-              const normalizedModel = normalizeSetupModelId("custom", chosenRaw);
-              if (!normalizedModel) {
-                setErrorMsg("Model ID cannot be empty");
-                return;
-              }
-              setErrorMsg(null);
-              submitSetup(normalizedModel);
-              return;
-            }
-            return;
-          }
-
-          if (key.return) {
-            const normalizedModel = normalizeSetupModelId("custom", customModel);
-            if (!normalizedModel) {
-              setErrorMsg("Model ID cannot be empty");
-              return;
-            }
-            setErrorMsg(null);
-            submitSetup(normalizedModel);
-            return;
-          }
-
-          const edit = applyTextInputEdit(customModel, input, key);
-          if (edit.handled) {
-            userEditedManualRef.current = true;
-            setCustomModel(edit.next);
-            setErrorMsg(null);
-          }
+      if (key.return) {
+        if (!apiKey.trim()) {
+          setErrorMsg("API Key cannot be empty");
           return;
         }
+        setErrorMsg(null);
+        setModelIndex(0);
+        setModelInputMode("select");
+        setStep("model");
+        return;
+      }
 
-        if (key.upArrow) {
+      const edit = applyTextInputEdit(apiKey, input, key);
+      if (edit.handled) {
+        setApiKey(edit.next);
+        setErrorMsg(null);
+      }
+      return;
+    }
+
+    // Step 4: Model selection / manual entry
+    if (step === "model") {
+      const hasSelectChoices = selectableModels.length > 0;
+      if (key.tab && hasSelectChoices) {
+        setErrorMsg(null);
+        setModelInputMode((prev) => (prev === "select" ? "manual" : "select"));
+        return;
+      }
+
+      if (modelInputMode === "select" && hasSelectChoices) {
+        const totalChoices = selectableModels.length + 1; // trailing manual entry option
+        if (isUp) {
           setModelIndex((prev) => Math.max(0, prev - 1));
-        } else if (key.downArrow) {
-          setModelIndex((prev) => Math.min(availableModels.length - 1, prev + 1));
-        } else if (key.return) {
-          const chosenModel = availableModels[modelIndex] || availableModels[0]!;
-          submitSetup(chosenModel);
+          return;
+        }
+        if (isDown) {
+          setModelIndex((prev) => Math.min(totalChoices - 1, prev + 1));
+          return;
+        }
+        if (isSelectKey) {
+          if (modelIndex === selectableModels.length) {
+            setErrorMsg(null);
+            setModelInputMode("manual");
+            return;
+          }
+          const chosenRaw = selectableModels[modelIndex];
+          const normalized = normalizeSetupModelId(selectedProvider.id, chosenRaw);
+          if (!normalized) {
+            setErrorMsg("Model ID cannot be empty");
+            return;
+          }
+          setErrorMsg(null);
+          finalizeProviderModel(normalized);
+          return;
+        }
+        return;
+      }
+
+      if (key.return) {
+        const normalized = normalizeSetupModelId(selectedProvider.id, manualModel);
+        if (!normalized) {
+          setErrorMsg("Model ID cannot be empty");
+          return;
+        }
+        setErrorMsg(null);
+        finalizeProviderModel(normalized);
+        return;
+      }
+
+      const edit = applyTextInputEdit(manualModel, input, key);
+      if (edit.handled) {
+        userEditedManualRef.current = true;
+        setManualModel(edit.next);
+        setErrorMsg(null);
+      }
+      return;
+    }
+
+    // Step 5: Workspace Mode, Theme & Security Preset
+    if (step === "environment") {
+      if (isUp) {
+        setEnvRowIndex((prev) => Math.max(0, prev - 1));
+        return;
+      }
+      if (isDown) {
+        setEnvRowIndex((prev) => Math.min(2, prev + 1));
+        return;
+      }
+      if (key.leftArrow || key.rightArrow || input === " ") {
+        const dir = key.leftArrow ? -1 : 1;
+        if (envRowIndex === 0) {
+          setMode((prev) => (prev === "pro" ? "basic" : "pro"));
+        } else if (envRowIndex === 1) {
+          const order: Array<"auto" | "dark" | "light"> = ["auto", "dark", "light"];
+          setTheme((prev) => order[(order.indexOf(prev) + dir + order.length) % order.length]!);
+        } else {
+          const order = SECURITY_PRESET_OPTIONS.map((o) => o.id);
+          setSecurityPreset(
+            (prev) => order[(order.indexOf(prev) + dir + order.length) % order.length]!,
+          );
+        }
+        return;
+      }
+      if (key.return) {
+        if (pendingModel) {
+          persistAndComplete({
+            provider: selectedProvider.id,
+            apiKey: isOllamaProvider ? undefined : apiKey.trim() || undefined,
+            baseUrl: isCustomProvider
+              ? baseUrl.trim()
+              : isOllamaProvider
+                ? ollamaHost.trim() || DEFAULT_OLLAMA_HOST
+                : undefined,
+            model: pendingModel,
+            mode,
+            theme,
+            securityPreset,
+          });
+        } else {
+          void saveProviderSetup({
+            provider: "blank",
+            mode,
+            theme,
+            securityPreset,
+          })
+            .then(() => {
+              setStatusNote(
+                `Saved preferences (${mode.toUpperCase()} · ${theme.toUpperCase()} · ${securityPreset}).`,
+              );
+              setStep("provider");
+            })
+            .catch((err) => {
+              setErrorMsg(err instanceof Error ? err.message : String(err));
+            });
         }
       }
-    };
+    }
+  };
 
   const handleWizardInput = useCallback((input: string, key: WizardInputKey) => {
     inputHandlerRef.current(input, key);
@@ -531,88 +694,138 @@ export const FirstRunWizard: React.FC<FirstRunWizardProps> = ({
 
   useInput(handleWizardInput, { isActive });
 
+  const pathRadioRows: ReadonlyArray<RadioOptionRow> = WIZARD_SETUP_PATHS.map((p) => ({
+    key: p.id,
+    label: p.label,
+    description: p.description,
+  }));
+
+  const providerRadioRows: ReadonlyArray<RadioOptionRow> = providerMenuItems.map((item) => {
+    if (item.kind === "provider") {
+      const isCurrentActive = detectedState.activeProviderId === item.provider.id;
+      const isConfigured = detectedState.configuredProviderIds.has(item.provider.id);
+      return {
+        key: item.provider.id,
+        label: item.provider.label,
+        description: item.provider.description,
+        badge: isCurrentActive
+          ? "← currently active"
+          : isConfigured
+            ? "✓ configured"
+            : undefined,
+      };
+    }
+    return {
+      key: item.kind,
+      label: item.label,
+      description: item.description || undefined,
+    };
+  });
+
+  const modelRadioRows: ReadonlyArray<RadioOptionRow> = [
+    ...selectableModels.map((modelId) => ({
+      key: modelId,
+      label: modelId,
+      badge: detectedState.activeModel === modelId ? "← currently active" : undefined,
+    })),
+    {
+      key: "__manual__",
+      label: "Enter Model ID manually...",
+      italic: true,
+    },
+  ];
+
+  const activePresetOption =
+    SECURITY_PRESET_OPTIONS.find((opt) => opt.id === securityPreset) ?? SECURITY_PRESET_OPTIONS[0]!;
+
+  const providerWindowSize = Math.max(12, Math.min(24, (process.stdout.rows || 32) - 10));
+  const bannerInnerWidth = 60;
+  const bannerTitle = `◉ CoreBlow Setup Wizard  v${VERSION}`;
+  const titlePadLeft = Math.max(2, Math.floor((bannerInnerWidth - bannerTitle.length) / 2));
+  const titlePadRight = Math.max(1, bannerInnerWidth - titlePadLeft - bannerTitle.length);
+  const subLine1 = "  Let's configure your CoreBlow installation.";
+  const subLine2 = "  Press Esc to go back or Ctrl+C at any time to exit.";
+
   return (
-    <Box
-      flexDirection="column"
-      borderStyle="double"
-      borderColor={inkPalette.accent}
-      paddingX={2}
-      paddingY={1}
-      width={76}
-    >
-      <Box justifyContent="space-between">
-        <Text bold color={inkPalette.accent}>
-          CoreBlow v{VERSION} · First-Run Setup Wizard
+    <Box flexDirection="column">
+      <Box flexDirection="column">
+        <Text color={inkPalette.accent}>{"┌" + "─".repeat(bannerInnerWidth) + "┐"}</Text>
+        <Text color={inkPalette.accent}>
+          {"│" + " ".repeat(titlePadLeft)}
+          <Text bold color={inkPalette.accent}>
+            {bannerTitle}
+          </Text>
+          {" ".repeat(titlePadRight) + "│"}
         </Text>
-        <Text color={inkPalette.dim}>
-          Step:{" "}
-          {step === "mode_theme"
-            ? "1/3"
-            : step === "provider" || step === "credentials"
-              ? "2/3"
-              : "3/3"}
+        <Text color={inkPalette.accent}>{"├" + "─".repeat(bannerInnerWidth) + "┤"}</Text>
+        <Text color={inkPalette.accent}>
+          {"│"}
+          <Text color={inkPalette.text}>
+            {subLine1.padEnd(bannerInnerWidth, " ")}
+          </Text>
+          {"│"}
         </Text>
+        <Text color={inkPalette.accent}>
+          {"│"}
+          <Text color={inkPalette.dim}>
+            {subLine2.padEnd(bannerInnerWidth, " ")}
+          </Text>
+          {"│"}
+        </Text>
+        <Text color={inkPalette.accent}>{"└" + "─".repeat(bannerInnerWidth) + "┘"}</Text>
       </Box>
 
       {errorMsg && (
-        <Box marginY={1}>
-          <Text color={inkPalette.error}>{errorMsg}</Text>
+        <Box marginTop={1}>
+          <Text bold color={inkPalette.error}>
+            ✖ {errorMsg}
+          </Text>
         </Box>
       )}
 
-      {step === "mode_theme" && (
-        <Box flexDirection="column" marginY={1}>
-          <Text bold color={inkPalette.text}>
-            1. Workspace Mode & Theme
+      {statusNote && !errorMsg && (
+        <Box marginTop={1}>
+          <Text color={inkPalette.success}>✓ {statusNote}</Text>
+        </Box>
+      )}
+
+      {step === "path" && (
+        <Box flexDirection="column" marginTop={1}>
+          <Text bold color={inkPalette.accentSoft}>
+            How do you want to power CoreBlow?
           </Text>
-          <Box marginY={1} flexDirection="column">
-            <Text color={inkPalette.dim}>
-              Mode [◀{" "}
-              <Text bold color={inkPalette.accent}>
-                {mode.toUpperCase()}
-              </Text>{" "}
-              ▶]: {mode === "pro" ? "Full developer telemetry & shortcuts" : "Minimal, focused UI"}
-            </Text>
-            <Text color={inkPalette.dim}>
-              Theme [▲▼{" "}
-              <Text bold color={inkPalette.accentSoft}>
-                {theme.toUpperCase()}
-              </Text>
-              ]: Terminal color palette
-            </Text>
-          </Box>
-          <Text color={inkPalette.dim}>Use ◀▶ and ▲▼ to toggle, then press Enter to continue.</Text>
+          <Text color={inkPalette.dim} dimColor>
+            {"  "}↑↓ navigate{"   "}ENTER/SPACE select{"   "}ESC cancel
+          </Text>
+          <RadioOptionList items={pathRadioRows} selectedIndex={pathIndex} windowSize={6} />
         </Box>
       )}
 
       {step === "provider" && (
-        <Box flexDirection="column" marginY={1}>
-          <Text bold color={inkPalette.text}>
-            2. Choose Your Primary LLM Provider
+        <Box flexDirection="column" marginTop={1}>
+          <Text bold color={inkPalette.accentSoft}>
+            {providerScope === "local_custom"
+              ? "Select local or custom provider:"
+              : "Select provider:"}
           </Text>
-          <Box flexDirection="column" marginY={1}>
-            {PROVIDERS.map((p, idx) => {
-              const isSelected = idx === providerIndex;
-              return (
-                <Box key={p.id}>
-                  <Text color={isSelected ? inkPalette.accent : inkPalette.dim}>
-                    {isSelected ? "❯ " : "  "}
-                  </Text>
-                  <Text bold={isSelected} color={isSelected ? inkPalette.text : inkPalette.dim}>
-                    {p.label}
-                  </Text>
-                </Box>
-              );
-            })}
-          </Box>
-          <Text color={inkPalette.dim}>Use ▲▼ to select provider, then press Enter.</Text>
+          <Text color={inkPalette.dim} dimColor>
+            {"  "}↑↓ navigate{"   "}ENTER/SPACE select{"   "}ESC back
+          </Text>
+          <RadioOptionList
+            items={providerRadioRows}
+            selectedIndex={providerIndex}
+            windowSize={providerWindowSize}
+          />
         </Box>
       )}
 
-      {step === "credentials" && !isCustomProvider && (
-        <Box flexDirection="column" marginY={1}>
-          <Text bold color={inkPalette.text}>
+      {step === "credentials" && !isCustomProvider && !isOllamaProvider && (
+        <Box flexDirection="column" marginTop={1}>
+          <Text bold color={inkPalette.accentSoft}>
             Enter API Key for {selectedProvider.label}
+          </Text>
+          <Text color={inkPalette.dim} dimColor>
+            {"  "}Type or paste key{"   "}Ctrl+U clear{"   "}ENTER continue{"   "}ESC back
           </Text>
           <Box marginY={1}>
             <WizardTextField
@@ -626,16 +839,39 @@ export const FirstRunWizard: React.FC<FirstRunWizardProps> = ({
           <Text color={inkPalette.dim} dimColor>
             Keys are stored securely with 0600 permissions in ~/.coreblow/.env.
           </Text>
+        </Box>
+      )}
+
+      {step === "credentials" && isOllamaProvider && (
+        <Box flexDirection="column" marginTop={1}>
+          <Text bold color={inkPalette.accentSoft}>
+            Configure {selectedProvider.label}
+          </Text>
           <Text color={inkPalette.dim} dimColor>
-            Type or paste your key (Ctrl+U to clear), then press Enter.
+            {"  "}Ctrl+U clear{"   "}ENTER discover local models{"   "}ESC back
+          </Text>
+          <Box marginY={1}>
+            <WizardTextField
+              label="Ollama Host"
+              value={ollamaHost}
+              focused={true}
+              masked={false}
+              placeholder={DEFAULT_OLLAMA_HOST}
+            />
+          </Box>
+          <Text color={inkPalette.dim} dimColor>
+            Default local server: {DEFAULT_OLLAMA_HOST} (no API key required).
           </Text>
         </Box>
       )}
 
       {step === "credentials" && isCustomProvider && (
-        <Box flexDirection="column" marginY={1}>
-          <Text bold color={inkPalette.text}>
+        <Box flexDirection="column" marginTop={1}>
+          <Text bold color={inkPalette.accentSoft}>
             Configure {selectedProvider.label}
+          </Text>
+          <Text color={inkPalette.dim} dimColor>
+            {"  "}Tab/↑↓ switch fields{"   "}Ctrl+U clear{"   "}ENTER continue{"   "}ESC back
           </Text>
           <Box flexDirection="column" marginY={1}>
             <WizardTextField
@@ -657,144 +893,131 @@ export const FirstRunWizard: React.FC<FirstRunWizardProps> = ({
           <Text color={inkPalette.dim} dimColor>
             Leave API Key empty if your endpoint requires no authentication.
           </Text>
-          <Text color={inkPalette.dim} dimColor>
-            Tab/▲▼ switch fields · Ctrl+U clear · Enter continue · Esc back
-          </Text>
         </Box>
       )}
 
-      {step === "model" && !isCustomProvider && (
-        <Box flexDirection="column" marginY={1}>
-          <Text bold color={inkPalette.text}>
-            3. Select Default Model for {selectedProvider.label}
-          </Text>
-          <Box flexDirection="column" marginY={1}>
-            {availableModels.map((m, idx) => {
-              const isSelected = idx === modelIndex;
-              return (
-                <Box key={m}>
-                  <Text color={isSelected ? inkPalette.accent : inkPalette.dim}>
-                    {isSelected ? "❯ " : "  "}
-                  </Text>
-                  <Text bold={isSelected} color={isSelected ? inkPalette.text : inkPalette.dim}>
-                    {m}
-                  </Text>
-                </Box>
-              );
-            })}
-          </Box>
-          <Text color={inkPalette.dim}>
-            Use ▲▼ to select model, then press Enter to finish setup.
-          </Text>
-        </Box>
-      )}
-
-      {step === "model" && isCustomProvider && (
-        <Box flexDirection="column" marginY={1}>
-          <Text bold color={inkPalette.text}>
-            3.{" "}
-            {customModelMode === "select" && fetchedModels.length > 0
-              ? "Select Model from Endpoint"
-              : "Enter Model ID"}{" "}
-            ({selectedProvider.label})
+      {step === "model" && (
+        <Box flexDirection="column" marginTop={1}>
+          <Text bold color={inkPalette.accentSoft}>
+            {modelInputMode === "select" && selectableModels.length > 0
+              ? isCustomProvider
+                ? `Select Model from Endpoint (${selectedProvider.label})`
+                : `Select default model for ${selectedProvider.label}:`
+              : `Enter Model ID (${selectedProvider.label})`}
           </Text>
           {fetchingModels && (
-            <Box marginTop={1}>
-              <Text color={inkPalette.accentSoft}>Fetching available models from endpoint...</Text>
-            </Box>
+            <Text color={inkPalette.accentSoft}>
+              {"  "}Fetching available models from endpoint...
+            </Text>
           )}
           {!fetchingModels && fetchModelNote && fetchedModels.length === 0 && (
-            <Box marginTop={1}>
-              <Text color={inkPalette.dim} dimColor>
-                Could not auto-list models ({fetchModelNote}) — enter Model ID manually:
-              </Text>
-            </Box>
+            <Text color={inkPalette.dim} dimColor>
+              {"  "}Could not auto-list models ({fetchModelNote})
+              {isCustomProvider ? " — enter Model ID manually:" : " — showing default list:"}
+            </Text>
           )}
-          {customModelMode === "select" && fetchedModels.length > 0 ? (
-            (() => {
-              const choices = [...fetchedModels, "Enter Model ID manually..."];
-              const windowSize = 8;
-              const windowStart = Math.max(
-                0,
-                Math.min(
-                  customModelIndex - Math.floor(windowSize / 2),
-                  Math.max(0, choices.length - windowSize),
-                ),
-              );
-              const visibleChoices = choices.slice(windowStart, windowStart + windowSize);
-              return (
-                <Box flexDirection="column" marginY={1}>
-                  {windowStart > 0 && (
-                    <Text color={inkPalette.dim} dimColor>
-                      ↑ {windowStart} more above
-                    </Text>
-                  )}
-                  {visibleChoices.map((item, offset) => {
-                    const idx = windowStart + offset;
-                    const isSelected = idx === customModelIndex;
-                    const isManualOption = idx === fetchedModels.length;
-                    return (
-                      <Box key={`${idx}:${item}`}>
-                        <Text color={isSelected ? inkPalette.accent : inkPalette.dim}>
-                          {isSelected ? "❯ " : "  "}
-                        </Text>
-                        <Text
-                          bold={isSelected}
-                          italic={isManualOption}
-                          color={
-                            isSelected
-                              ? inkPalette.text
-                              : isManualOption
-                                ? inkPalette.accentSoft
-                                : inkPalette.dim
-                          }
-                        >
-                          {item}
-                        </Text>
-                      </Box>
-                    );
-                  })}
-                  {windowStart + windowSize < choices.length && (
-                    <Text color={inkPalette.dim} dimColor>
-                      ↓ {choices.length - (windowStart + windowSize)} more below
-                    </Text>
-                  )}
-                  <Box marginTop={1}>
-                    <Text color={inkPalette.dim} dimColor>
-                      ▲▼ select model · Tab type manually · Enter save & finish · Esc back
-                    </Text>
-                  </Box>
-                </Box>
-              );
-            })()
+          {modelInputMode === "select" && selectableModels.length > 0 ? (
+            <>
+              <Text color={inkPalette.dim} dimColor>
+                {"  "}↑↓ navigate{"   "}ENTER/SPACE select{"   "}Tab type manually{"   "}ESC back
+              </Text>
+              <RadioOptionList
+                items={modelRadioRows}
+                selectedIndex={modelIndex}
+                windowSize={8}
+              />
+            </>
           ) : (
             <Box flexDirection="column">
+              <Text color={inkPalette.dim} dimColor>
+                {"  "}
+                {selectableModels.length > 0
+                  ? "Tab choose from list   Ctrl+U clear   ENTER save   ESC back"
+                  : "Ctrl+U clear   ENTER save   ESC back"}
+              </Text>
               <Box marginY={1}>
                 <WizardTextField
                   label="Model ID"
-                  value={customModel}
+                  value={manualModel}
                   focused={true}
                   masked={false}
                 />
               </Box>
               <Text color={inkPalette.dim} dimColor>
-                Example: ag/gemini-4-hydrogen-medium or gpt-4o-mini (prefixes custom/
-                automatically).
-              </Text>
-              <Text color={inkPalette.dim} dimColor>
-                {fetchedModels.length > 0
-                  ? "Tab choose from fetched list · Ctrl+U clear · Enter save & finish · Esc back"
-                  : "Ctrl+U clear · Enter save & finish · Esc back"}
+                {isCustomProvider
+                  ? "Example: ag/gemini-4-hydrogen-medium or gpt-4o-mini (prefixes custom/ automatically)."
+                  : `Example: ${curatedModels[0] ?? `${selectedProvider.id}/default`}`}
               </Text>
             </Box>
           )}
         </Box>
       )}
 
+      {step === "environment" && (
+        <Box flexDirection="column" marginTop={1}>
+          <Text bold color={inkPalette.accentSoft}>
+            Workspace Mode, Theme &amp; Security Preset:
+          </Text>
+          <Text color={inkPalette.dim} dimColor>
+            {"  "}↑↓ row{"   "}◀▶ / SPACE cycle{"   "}ENTER save{"   "}ESC back
+          </Text>
+          <Box flexDirection="column" marginTop={1}>
+            <Text>
+              <Text
+                bold={envRowIndex === 0}
+                color={envRowIndex === 0 ? inkPalette.success : inkPalette.dim}
+              >
+                {envRowIndex === 0 ? "→ " : "  "}
+              </Text>
+              <Text
+                bold={envRowIndex === 0}
+                color={envRowIndex === 0 ? inkPalette.success : inkPalette.text}
+              >
+                Workspace Mode [◀ {mode.toUpperCase()} ▶]
+              </Text>
+              <Text color={inkPalette.dim}>
+                {" "}
+                — {mode === "pro" ? "Full developer telemetry & shortcuts" : "Minimal, focused UI"}
+              </Text>
+            </Text>
+            <Text>
+              <Text
+                bold={envRowIndex === 1}
+                color={envRowIndex === 1 ? inkPalette.success : inkPalette.dim}
+              >
+                {envRowIndex === 1 ? "→ " : "  "}
+              </Text>
+              <Text
+                bold={envRowIndex === 1}
+                color={envRowIndex === 1 ? inkPalette.success : inkPalette.text}
+              >
+                Terminal Theme [◀ {theme.toUpperCase()} ▶]
+              </Text>
+              <Text color={inkPalette.dim}> — Terminal color palette</Text>
+            </Text>
+            <Text>
+              <Text
+                bold={envRowIndex === 2}
+                color={envRowIndex === 2 ? inkPalette.success : inkPalette.dim}
+              >
+                {envRowIndex === 2 ? "→ " : "  "}
+              </Text>
+              <Text
+                bold={envRowIndex === 2}
+                color={envRowIndex === 2 ? inkPalette.success : inkPalette.text}
+              >
+                Security Preset [◀ {activePresetOption.label} ▶]
+              </Text>
+              <Text color={inkPalette.dim}> — {activePresetOption.description}</Text>
+            </Text>
+          </Box>
+        </Box>
+      )}
+
       {step === "saving" && (
-        <Box marginY={1}>
-          <Text bold color={inkPalette.accent}>
-            Saving configuration and starting CoreBlow...
+        <Box marginTop={1}>
+          <Text bold color={inkPalette.success}>
+            ✓ Saving configuration and starting CoreBlow...
           </Text>
         </Box>
       )}

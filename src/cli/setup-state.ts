@@ -10,20 +10,48 @@ import {
 } from "../config/config.js";
 import { resolveAgentModelPrimaryValue } from "../config/model-input.js";
 import { resolveStateDir } from "../config/paths.js";
+import { resolveCoreBlowScopedEnv } from "../config/state-env.js";
 import type { CoreBlowConfig } from "../config/types.js";
 import {
   getGlobalCredentialPoolManager,
   type PooledCredential,
 } from "../providers/credential-pool.js";
 
+export type SetupSecurityPreset = "coding-safe" | "strict" | "trusted";
+
 export interface ProviderSetupParams {
-  provider: "anthropic" | "openai" | "gemini" | "openrouter" | "ollama" | "custom" | string;
+  provider:
+    | "anthropic"
+    | "openai"
+    | "google"
+    | "gemini"
+    | "openrouter"
+    | "ollama"
+    | "custom"
+    | "blank"
+    | string;
   apiKey?: string;
   baseUrl?: string;
   model?: string;
   theme?: "dark" | "light" | "auto";
   mode?: "basic" | "pro";
+  securityPreset?: SetupSecurityPreset;
 }
+
+export interface DetectedSetupState {
+  configuredProviderIds: Set<string>;
+  activeProviderId: string | null;
+  activeModel: string | null;
+}
+
+const SECURITY_PRESET_EXEC_CONFIG: Record<
+  SetupSecurityPreset,
+  { security: "allowlist" | "deny" | "full"; ask: "on-miss" | "always" | "off" }
+> = {
+  "coding-safe": { security: "allowlist", ask: "on-miss" },
+  strict: { security: "deny", ask: "always" },
+  trusted: { security: "full", ask: "off" },
+};
 
 const PROVIDER_ENV_KEYS: Record<string, string> = {
   anthropic: "ANTHROPIC_API_KEY",
@@ -65,21 +93,22 @@ export function normalizeSetupModelId(provider: string, rawModel?: string): stri
  * Checks if any LLM provider is configured in environment, config, or credential pool.
  */
 export function isProviderConfigured(
-  env: NodeJS.ProcessEnv = process.env,
+  env?: NodeJS.ProcessEnv,
   cfg: CoreBlowConfig = loadConfig(),
 ): boolean {
-  // 1. Check environment variables
+  const effectiveEnv = env ?? resolveCoreBlowScopedEnv({ cfg });
+  // 1. Check environment variables (scoped to CoreBlow state/.env + config by default)
   for (const envKey of Object.values(PROVIDER_ENV_KEYS)) {
-    const val = env[envKey]?.trim();
+    const val = effectiveEnv[envKey]?.trim();
     if (val && val.length > 0) {
       return true;
     }
   }
   if (
-    env.GOOGLE_API_KEY?.trim() ||
-    env.OLLAMA_BASE_URL?.trim() ||
-    env.OPENAI_BASE_URL?.trim() ||
-    env.COREBLOW_CUSTOM_BASE_URL?.trim()
+    effectiveEnv.GOOGLE_API_KEY?.trim() ||
+    effectiveEnv.OLLAMA_BASE_URL?.trim() ||
+    effectiveEnv.OPENAI_BASE_URL?.trim() ||
+    effectiveEnv.COREBLOW_CUSTOM_BASE_URL?.trim()
   ) {
     return true;
   }
@@ -121,6 +150,85 @@ export function isProviderConfigured(
   }
 
   return false;
+}
+
+function normalizeProviderBadgeId(raw: string): string {
+  const lowered = raw.trim().toLowerCase();
+  if (lowered === "gemini") {
+    return "google";
+  }
+  if (lowered.startsWith("custom-")) {
+    return "custom";
+  }
+  return lowered;
+}
+
+/**
+ * Detects which providers are configured in CoreBlow-scoped state (.env, coreblow.json,
+ * credential pool) and which provider is currently active, without leaking ambient shell keys.
+ */
+export function detectConfiguredSetupState(
+  cfg: CoreBlowConfig = loadConfig(),
+  env: NodeJS.ProcessEnv = resolveCoreBlowScopedEnv({ cfg }),
+): DetectedSetupState {
+  const configuredProviderIds = new Set<string>();
+
+  for (const [providerId, envKey] of Object.entries(PROVIDER_ENV_KEYS)) {
+    const val = env[envKey]?.trim();
+    if (val && val.length > 0) {
+      configuredProviderIds.add(normalizeProviderBadgeId(providerId));
+    }
+  }
+  if (env.GOOGLE_API_KEY?.trim()) {
+    configuredProviderIds.add("google");
+  }
+  if (env.OLLAMA_BASE_URL?.trim()) {
+    configuredProviderIds.add("ollama");
+  }
+  if (env.COREBLOW_CUSTOM_BASE_URL?.trim()) {
+    configuredProviderIds.add("custom");
+  }
+
+  const providers = cfg.models?.providers ?? {};
+  for (const [providerId, provider] of Object.entries(providers)) {
+    const keyVal = typeof provider?.apiKey === "string" ? provider.apiKey.trim() : "";
+    const baseVal = typeof provider?.baseUrl === "string" ? provider.baseUrl.trim() : "";
+    const hasModels = Array.isArray(provider?.models) && provider.models.length > 0;
+    if (keyVal || baseVal || hasModels) {
+      configuredProviderIds.add(normalizeProviderBadgeId(providerId));
+    }
+  }
+
+  try {
+    const pool = getGlobalCredentialPoolManager();
+    const maskedPools = pool.getMaskedPools().pools;
+    for (const [providerId, keys] of Object.entries(maskedPools)) {
+      if (keys.some((c) => c.enabled && Boolean(c.apiKey))) {
+        configuredProviderIds.add(normalizeProviderBadgeId(providerId));
+      }
+    }
+  } catch {
+    // Ignore pool read errors
+  }
+
+  const rawPrimary = resolveAgentModelPrimaryValue(cfg.agents?.defaults?.model)?.trim() || null;
+  const activeModel =
+    rawPrimary && !rawPrimary.includes("coreblow/native") && rawPrimary !== "native"
+      ? rawPrimary
+      : null;
+  let activeProviderId: string | null = null;
+  if (activeModel && activeModel.includes("/")) {
+    activeProviderId = normalizeProviderBadgeId(activeModel.split("/")[0] ?? "");
+    if (activeProviderId) {
+      configuredProviderIds.add(activeProviderId);
+    }
+  }
+
+  return {
+    configuredProviderIds,
+    activeProviderId,
+    activeModel,
+  };
 }
 
 function registerModelInAllowlistIfPresent(defaults: Record<string, any>, modelId: string): void {
@@ -191,11 +299,14 @@ export async function saveProviderSetup(params: ProviderSetupParams): Promise<vo
     fs.mkdirSync(stateDir, { recursive: true });
   }
 
+  const isBlankSlate = params.provider === "blank";
   const envPath = path.join(stateDir, ".env");
   const envKey = PROVIDER_ENV_KEYS[params.provider] ?? `${params.provider.toUpperCase()}_API_KEY`;
   const trimmedApiKey = params.apiKey?.trim();
   const trimmedBaseUrl = params.baseUrl?.trim();
-  const normalizedModel = normalizeSetupModelId(params.provider, params.model);
+  const normalizedModel = isBlankSlate
+    ? undefined
+    : normalizeSetupModelId(params.provider, params.model);
 
   // 1. Update ~/.coreblow/.env
   let existingEnv = "";
@@ -211,35 +322,42 @@ export async function saveProviderSetup(params: ProviderSetupParams): Promise<vo
     const trimmed = l.trim();
     if (!trimmed || trimmed.startsWith("#")) return true;
     const key = trimmed.split("=")[0]?.trim();
-    if (key === envKey) return false;
+    if (!isBlankSlate && key === envKey) return false;
     if (trimmedBaseUrl && params.provider === "custom" && key === "COREBLOW_CUSTOM_BASE_URL") {
       return false;
     }
     if (params.theme && key === "COREBLOW_THEME") return false;
+    if (params.securityPreset && key === "COREBLOW_SECURITY_PRESET") return false;
     return true;
   });
 
-  if (params.provider === "ollama") {
-    const ollamaHost = trimmedBaseUrl || trimmedApiKey;
-    if (ollamaHost) {
-      lines.push(`OLLAMA_HOST=${ollamaHost}`);
-      process.env.OLLAMA_HOST = ollamaHost;
-    }
-  } else {
-    if (trimmedApiKey) {
-      lines.push(`${envKey}=${trimmedApiKey}`);
-      process.env[envKey] = trimmedApiKey;
-    } else if (params.provider === "custom") {
-      delete process.env[envKey];
-    }
-    if (trimmedBaseUrl && params.provider === "custom") {
-      lines.push(`COREBLOW_CUSTOM_BASE_URL=${trimmedBaseUrl}`);
-      process.env.COREBLOW_CUSTOM_BASE_URL = trimmedBaseUrl;
+  if (!isBlankSlate) {
+    if (params.provider === "ollama") {
+      const ollamaHost = trimmedBaseUrl || trimmedApiKey;
+      if (ollamaHost) {
+        lines.push(`OLLAMA_HOST=${ollamaHost}`);
+        process.env.OLLAMA_HOST = ollamaHost;
+      }
+    } else {
+      if (trimmedApiKey) {
+        lines.push(`${envKey}=${trimmedApiKey}`);
+        process.env[envKey] = trimmedApiKey;
+      } else if (params.provider === "custom") {
+        delete process.env[envKey];
+      }
+      if (trimmedBaseUrl && params.provider === "custom") {
+        lines.push(`COREBLOW_CUSTOM_BASE_URL=${trimmedBaseUrl}`);
+        process.env.COREBLOW_CUSTOM_BASE_URL = trimmedBaseUrl;
+      }
     }
   }
   if (params.theme) {
     lines.push(`COREBLOW_THEME=${params.theme}`);
     process.env.COREBLOW_THEME = params.theme;
+  }
+  if (params.securityPreset) {
+    lines.push(`COREBLOW_SECURITY_PRESET=${params.securityPreset}`);
+    process.env.COREBLOW_SECURITY_PRESET = params.securityPreset;
   }
 
   const newEnvContent = lines.filter(Boolean).join("\n") + "\n";
@@ -262,6 +380,29 @@ export async function saveProviderSetup(params: ProviderSetupParams): Promise<vo
 
   // 2. Update CoreBlow Config safely using a snapshot-free deep clone
   await mutatePersistedConfig((nextCfg) => {
+    if (!nextCfg.gateway) {
+      nextCfg.gateway = {};
+    }
+    if (!nextCfg.gateway.mode) {
+      nextCfg.gateway.mode = "local";
+    }
+
+    if (params.securityPreset) {
+      const execPolicy = SECURITY_PRESET_EXEC_CONFIG[params.securityPreset];
+      if (!nextCfg.tools) {
+        nextCfg.tools = {};
+      }
+      nextCfg.tools.exec = {
+        ...nextCfg.tools.exec,
+        security: execPolicy.security,
+        ask: execPolicy.ask,
+      };
+    }
+
+    if (isBlankSlate) {
+      return;
+    }
+
     if (normalizedModel) {
       nextCfg.agents.defaults.model = {
         primary: normalizedModel,
@@ -328,7 +469,7 @@ export async function saveProviderSetup(params: ProviderSetupParams): Promise<vo
   });
 
   // 3. Register in CredentialPoolManager
-  if (trimmedApiKey && params.provider !== "ollama") {
+  if (!isBlankSlate && trimmedApiKey && params.provider !== "ollama") {
     try {
       const pool = getGlobalCredentialPoolManager();
       pool.addCredential({

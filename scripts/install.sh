@@ -934,8 +934,8 @@ completedAt=${_rf_timestamp}
 
   if [ "$DRY_RUN" != "1" ] && [ "$NON_INTERACTIVE" != "1" ] && [ "${CI:-false}" != "true" ] && [ -r /dev/tty ] && command -v coreblow >/dev/null 2>&1; then
     if [ "$JSON_OUTPUT" != "1" ]; then
-      printf '\n==> Launching interactive setup (coreblow onboard --install-daemon)...\n'
-      coreblow onboard --install-daemon </dev/tty || true
+      printf '\n'
+      coreblow setup </dev/tty || true
     fi
   fi
 }
@@ -984,6 +984,7 @@ if [ "$JSON_OUTPUT" = "1" ]; then
 else
   printf '\n  CoreBlow is ready! Quick commands:\n'
   printf '    coreblow                  Launch interactive TUI\n'
+  printf '    coreblow setup            Run interactive Setup Wizard\n'
   printf '    coreblow -p "review"      Headless query with stdin pipe & JSON/NDJSON support\n'
   printf '    coreblow doctor           Run system health diagnostics\n'
   printf '    coreblow uninstall        Clean removal with safety guards\n\n'

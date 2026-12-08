@@ -138,6 +138,7 @@ export function registerPreActionHooks(program: Command, programVersion: string)
       routeLogsToStderr();
     }
     const isQuietUtilityCommand =
+      commandPath[0] === "setup" ||
       commandPath[0] === "model" ||
       commandPath[0] === "models" ||
       commandPath[0] === "status" ||

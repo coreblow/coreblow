@@ -1716,7 +1716,10 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
                 {
                   id: String(Date.now()),
                   role: "system",
-                  text: `Setup complete! Configured ${setup.provider} with default model ${setup.model || "coreblow/native"}.`,
+                  text:
+                    setup.provider === "blank"
+                      ? "Setup complete! Minimal workspace defaults saved. Use /auth or /model anytime to configure a provider."
+                      : `Setup complete! Configured ${setup.provider} with default model ${setup.model || "coreblow/native"}.`,
                 },
               ]);
               void backend

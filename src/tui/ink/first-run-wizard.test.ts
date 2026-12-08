@@ -111,7 +111,7 @@ function createWizardHarness(
     expect(targetIdx).toBeGreaterThanOrEqual(0);
     for (let i = 1; i <= targetIdx; i += 1) {
       const expectedLabel = WIZARD_PROVIDERS[i]!.label;
-      await sendAndWait("\x1b[B", () => plainLastChunk().includes(`❯ ${expectedLabel}`));
+      await sendAndWait("\x1b[B", () => plainLastChunk().includes(`→ (●) ${expectedLabel}`));
     }
   };
 
@@ -168,6 +168,9 @@ describe("FirstRunWizard setup-state", () => {
     } as any;
 
     expect(isProviderConfigured({}, emptyConfig)).toBe(false);
+    // Default call (used by bare `coreblow` TUI launch) must ignore ambient shell keys
+    process.env.ANTHROPIC_API_KEY = "sk-ant-ambient-shell-ignored";
+    expect(isProviderConfigured(undefined, emptyConfig)).toBe(false);
   });
 
   it("detects configured state when ANTHROPIC_API_KEY is present in env", () => {
@@ -319,16 +322,18 @@ describe("FirstRunWizard setup-state", () => {
     ]);
   });
 
-  it("steps back through wizard stages on Esc and calls onCancel on step 1", async () => {
+  it("steps back through wizard stages on Esc and calls onCancel on entry path screen", async () => {
     const h = createWizardHarness();
-    await h.waitFor(() => h.plainLastChunk().includes("1. Workspace Mode & Theme"));
-    expect(h.fullOutput()).toContain("1. Workspace Mode & Theme");
+    await h.waitFor(() => h.plainLastChunk().includes("How do you want to power CoreBlow?"));
+    expect(h.plainLastChunk()).toContain("◉ CoreBlow Setup Wizard");
+    expect(h.plainLastChunk()).toContain("→ (●) Use my own API key or subscription");
+    expect(h.plainLastChunk()).toContain("(○) Local models or Custom Endpoint");
+    expect(h.plainLastChunk()).toContain("(○) Full setup");
+    expect(h.plainLastChunk()).toContain("(○) Blank Slate");
 
-    // Advance step 1 -> step 2 (provider) -> step 3 (credentials)
-    await h.sendAndWait("\r", () =>
-      h.plainLastChunk().includes("2. Choose Your Primary LLM Provider"),
-    );
-    expect(h.fullOutput()).toContain("2. Choose Your Primary LLM Provider");
+    // Advance path -> provider -> credentials (using Enter and Space)
+    await h.sendAndWait(" ", () => h.plainLastChunk().includes("Select provider:"));
+    expect(h.plainLastChunk()).toContain("Select provider:");
     await h.sendAndWait("\r", () => h.plainLastChunk().includes("Enter API Key"));
     expect(h.fullOutput()).toContain("Enter API Key");
     // Standard placeholder should be dim/italic, never bright accent orange for sk-ant-api03-...
@@ -336,16 +341,16 @@ describe("FirstRunWizard setup-state", () => {
     expect(h.lastChunk()).not.toContain("\x1b[38;2;234;88;12msk-ant-api03-...");
 
     // Esc from credentials -> provider (does NOT cancel)
+    await h.sendAndWait("\x1b", () => h.plainLastChunk().includes("Select provider:"));
+    expect(h.onCancel).not.toHaveBeenCalled();
+
+    // Esc from provider -> entry path (does NOT cancel)
     await h.sendAndWait("\x1b", () =>
-      h.plainLastChunk().includes("2. Choose Your Primary LLM Provider"),
+      h.plainLastChunk().includes("How do you want to power CoreBlow?"),
     );
     expect(h.onCancel).not.toHaveBeenCalled();
 
-    // Esc from provider -> mode_theme (does NOT cancel)
-    await h.sendAndWait("\x1b", () => h.plainLastChunk().includes("1. Workspace Mode & Theme"));
-    expect(h.onCancel).not.toHaveBeenCalled();
-
-    // Esc from mode_theme -> calls onCancel
+    // Esc from entry path -> calls onCancel
     await h.sendAndWait("\x1b", () => (h.onCancel as ReturnType<typeof vi.fn>).mock.calls.length === 1);
     expect(h.onCancel).toHaveBeenCalledTimes(1);
     h.instance.unmount();
@@ -354,16 +359,14 @@ describe("FirstRunWizard setup-state", () => {
   it("handles Custom OpenAI-Compatible Endpoint with empty default Base URL, full keyboard editing, optional API Key, and custom Model ID", async () => {
     const onComplete = vi.fn();
     const h = createWizardHarness({ onComplete });
-    await h.waitFor(() => h.plainLastChunk().includes("1. Workspace Mode & Theme"));
+    await h.waitFor(() => h.plainLastChunk().includes("How do you want to power CoreBlow?"));
 
-    // Step 1 -> Step 2 (provider)
-    await h.sendAndWait("\r", () =>
-      h.plainLastChunk().includes("2. Choose Your Primary LLM Provider"),
-    );
+    // Path 1 -> provider
+    await h.sendAndWait("\r", () => h.plainLastChunk().includes("Select provider:"));
     const customIdx = WIZARD_PROVIDERS.findIndex((p) => p.id === "custom");
     expect(customIdx).toBeGreaterThan(0);
     await h.selectProvider("custom");
-    expect(h.plainLastChunk()).toContain("❯ Custom OpenAI-Compatible Endpoint");
+    expect(h.plainLastChunk()).toContain("→ (●) Custom OpenAI-Compatible Endpoint");
 
     // Enter Custom credentials step
     await h.sendAndWait("\r", () => h.plainLastChunk().includes("Base URL:"));
@@ -396,10 +399,10 @@ describe("FirstRunWizard setup-state", () => {
 
     // Enter real Base URL and advance to API Key
     await h.sendAndWait("http://localhost:20128/v1", () =>
-      h.plainLastChunk().includes("❯ Base URL: http://localhost:20128/v1"),
+      h.plainLastChunk().includes("→ Base URL: http://localhost:20128/v1"),
     );
-    expect(h.plainLastChunk()).toContain("❯ Base URL: http://localhost:20128/v1");
-    await h.sendAndWait("\r", () => h.plainLastChunk().includes("❯ API Key:"));
+    expect(h.plainLastChunk()).toContain("→ Base URL: http://localhost:20128/v1");
+    await h.sendAndWait("\r", () => h.plainLastChunk().includes("→ API Key:"));
 
     // Edit masked API Key, test Backspace + Ctrl+U, then type final key
     await h.sendAndWait("secret12", () => h.plainLastChunk().includes("••••••••"));
@@ -417,17 +420,17 @@ describe("FirstRunWizard setup-state", () => {
     );
 
     // Test Tab / Up / Down field switching & Esc back-one-field behavior
-    await h.sendAndWait("\x1b", () => h.plainLastChunk().includes("❯ Base URL:"));
+    await h.sendAndWait("\x1b", () => h.plainLastChunk().includes("→ Base URL:"));
     // Esc from apiKey stepped back to baseUrl; press Down to return to apiKey
-    await h.sendAndWait("\x1b[B", () => h.plainLastChunk().includes("❯ API Key:"));
-    await h.sendAndWait("\t", () => h.plainLastChunk().includes("❯ Base URL:")); // toggles to baseUrl
-    await h.sendAndWait("\t", () => h.plainLastChunk().includes("❯ API Key:")); // toggles back to apiKey
+    await h.sendAndWait("\x1b[B", () => h.plainLastChunk().includes("→ API Key:"));
+    await h.sendAndWait("\t", () => h.plainLastChunk().includes("→ Base URL:")); // toggles to baseUrl
+    await h.sendAndWait("\t", () => h.plainLastChunk().includes("→ API Key:")); // toggles back to apiKey
 
     // Enter from apiKey advances to Model ID step
     await h.sendAndWait("\r", () =>
-      h.plainLastChunk().includes("3. Enter Model ID (Custom OpenAI-Compatible Endpoint)"),
+      h.plainLastChunk().includes("Enter Model ID (Custom OpenAI-Compatible Endpoint)"),
     );
-    expect(h.plainLastChunk()).toContain("3. Enter Model ID (Custom OpenAI-Compatible Endpoint)");
+    expect(h.plainLastChunk()).toContain("Enter Model ID (Custom OpenAI-Compatible Endpoint)");
     expect(h.plainLastChunk()).not.toContain("custom/default");
 
     // Empty Model ID cannot be submitted
@@ -469,24 +472,28 @@ describe("FirstRunWizard setup-state", () => {
     h.instance.unmount();
   });
 
-  it("allows skipping optional API Key for local custom endpoint", async () => {
+  it("allows skipping optional API Key for local custom endpoint via Local/Custom fast path", async () => {
     const onComplete = vi.fn();
     const h = createWizardHarness({ onComplete });
-    await h.waitFor(() => h.plainLastChunk().includes("1. Workspace Mode & Theme"));
+    await h.waitFor(() => h.plainLastChunk().includes("How do you want to power CoreBlow?"));
 
-    await h.sendAndWait("\r", () =>
-      h.plainLastChunk().includes("2. Choose Your Primary LLM Provider"),
+    // Select Path 2: Local models or Custom Endpoint
+    await h.sendAndWait("\x1b[B", () =>
+      h.plainLastChunk().includes("→ (●) Local models or Custom Endpoint"),
     );
-    await h.selectProvider("custom");
+    await h.sendAndWait("\r", () => h.plainLastChunk().includes("Select local or custom provider:"));
+    await h.sendAndWait("\x1b[B", () =>
+      h.plainLastChunk().includes("→ (●) Custom OpenAI-Compatible Endpoint"),
+    );
     await h.sendAndWait("\r", () => h.plainLastChunk().includes("Base URL:"));
     await h.sendAndWait("http://127.0.0.1:11434/v1", () =>
-      h.plainLastChunk().includes("http://127.0.0.1:11434/v1"),
+      h.plainLastChunk().includes("→ Base URL: http://127.0.0.1:11434/v1"),
     );
-    await h.sendAndWait("\r", () => h.plainLastChunk().includes("❯ API Key:")); // -> apiKey (empty)
+    await h.sendAndWait("\r", () => h.plainLastChunk().includes("→ API Key:")); // -> apiKey (empty)
     await h.sendAndWait("\r", () =>
-      h.plainLastChunk().includes("3. Enter Model ID (Custom OpenAI-Compatible Endpoint)"),
+      h.plainLastChunk().includes("Enter Model ID (Custom OpenAI-Compatible Endpoint)"),
     ); // -> model ID step allowed with empty apiKey
-    expect(h.plainLastChunk()).toContain("3. Enter Model ID (Custom OpenAI-Compatible Endpoint)");
+    expect(h.plainLastChunk()).toContain("Enter Model ID (Custom OpenAI-Compatible Endpoint)");
     await h.sendAndWait("qwen2.5-coder", () => h.plainLastChunk().includes("qwen2.5-coder"));
     await h.sendAndWait("\r", () => onComplete.mock.calls.length === 1);
 
@@ -530,49 +537,53 @@ describe("FirstRunWizard setup-state", () => {
 
     const onComplete = vi.fn();
     const h = createWizardHarness({ onComplete });
-    await h.waitFor(() => h.plainLastChunk().includes("1. Workspace Mode & Theme"));
+    await h.waitFor(() => h.plainLastChunk().includes("How do you want to power CoreBlow?"));
 
-    await h.sendAndWait("\r", () =>
-      h.plainLastChunk().includes("2. Choose Your Primary LLM Provider"),
+    // Select Local/Custom path -> Custom endpoint
+    await h.sendAndWait("\x1b[B", () =>
+      h.plainLastChunk().includes("→ (●) Local models or Custom Endpoint"),
     );
-    await h.selectProvider("custom");
+    await h.sendAndWait("\r", () => h.plainLastChunk().includes("Select local or custom provider:"));
+    await h.sendAndWait("\x1b[B", () =>
+      h.plainLastChunk().includes("→ (●) Custom OpenAI-Compatible Endpoint"),
+    );
     await h.sendAndWait("\r", () => h.plainLastChunk().includes("Base URL:"));
     await h.sendAndWait("http://localhost:20128/v1", () =>
-      h.plainLastChunk().includes("❯ Base URL: http://localhost:20128/v1"),
+      h.plainLastChunk().includes("→ Base URL: http://localhost:20128/v1"),
     );
-    await h.sendAndWait("\r", () => h.plainLastChunk().includes("❯ API Key:"));
+    await h.sendAndWait("\r", () => h.plainLastChunk().includes("→ API Key:"));
     await h.sendAndWait("sk-proxy-123", () =>
       h.plainLastChunk().includes("•".repeat("sk-proxy-123".length)),
     );
     await h.sendAndWait("\r", () =>
       h.plainLastChunk().includes(
-        "3. Select Model from Endpoint (Custom OpenAI-Compatible Endpoint)",
+        "Select Model from Endpoint (Custom OpenAI-Compatible Endpoint)",
       ),
     );
 
     expect(h.plainLastChunk()).toContain(
-      "3. Select Model from Endpoint (Custom OpenAI-Compatible Endpoint)",
+      "Select Model from Endpoint (Custom OpenAI-Compatible Endpoint)",
     );
     expect(h.plainLastChunk()).toContain("gpt-4o-mini");
     expect(h.plainLastChunk()).toContain("ag/gemini-4-hydrogen-medium");
 
     // Tab switches to manual entry and Tab back switches to fetched list
     await h.sendAndWait("\t", () =>
-      h.plainLastChunk().includes("3. Enter Model ID (Custom OpenAI-Compatible Endpoint)"),
+      h.plainLastChunk().includes("Enter Model ID (Custom OpenAI-Compatible Endpoint)"),
     );
-    expect(h.plainLastChunk()).toContain("3. Enter Model ID (Custom OpenAI-Compatible Endpoint)");
+    expect(h.plainLastChunk()).toContain("Enter Model ID (Custom OpenAI-Compatible Endpoint)");
     await h.sendAndWait("\t", () =>
       h.plainLastChunk().includes(
-        "3. Select Model from Endpoint (Custom OpenAI-Compatible Endpoint)",
+        "Select Model from Endpoint (Custom OpenAI-Compatible Endpoint)",
       ),
     );
     expect(h.plainLastChunk()).toContain(
-      "3. Select Model from Endpoint (Custom OpenAI-Compatible Endpoint)",
+      "Select Model from Endpoint (Custom OpenAI-Compatible Endpoint)",
     );
 
     // Select second fetched model ("ag/gemini-4-hydrogen-medium") and finish setup
     await h.sendAndWait("\x1b[B", () =>
-      h.plainLastChunk().includes("❯ ag/gemini-4-hydrogen-medium"),
+      h.plainLastChunk().includes("→ (●) ag/gemini-4-hydrogen-medium"),
     );
     await h.sendAndWait("\r", () => onComplete.mock.calls.length === 1);
 
@@ -589,6 +600,92 @@ describe("FirstRunWizard setup-state", () => {
       primary: "custom/ag/gemini-4-hydrogen-medium",
     });
     h.instance.unmount();
+  });
+
+  it("supports Blank Slate path cleanly without writing fake provider keys", async () => {
+    const onComplete = vi.fn();
+    const h = createWizardHarness({ onComplete });
+    await h.waitFor(() => h.plainLastChunk().includes("How do you want to power CoreBlow?"));
+
+    // Navigate down 3 times to Blank Slate
+    await h.sendAndWait("\x1b[B", () =>
+      h.plainLastChunk().includes("→ (●) Local models or Custom Endpoint"),
+    );
+    await h.sendAndWait("\x1b[B", () => h.plainLastChunk().includes("→ (●) Full setup"));
+    await h.sendAndWait("\x1b[B", () => h.plainLastChunk().includes("→ (●) Blank Slate"));
+    await h.sendAndWait("\r", () => onComplete.mock.calls.length === 1);
+
+    expect(onComplete).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider: "blank",
+        mode: "pro",
+        theme: "auto",
+        securityPreset: "coding-safe",
+      }),
+    );
+    const envContent = fs.readFileSync(path.join(tempDir, ".env"), "utf8");
+    expect(envContent).not.toContain("BLANK_API_KEY");
+    const cfg = loadConfig();
+    expect(cfg.gateway?.mode).toBe("local");
+    expect(cfg.tools?.exec).toMatchObject({ security: "allowlist", ask: "on-miss" });
+    h.instance.unmount();
+  });
+
+  it("supports Full setup path including Security Preset and shows currently active badge strictly from CoreBlow state", async () => {
+    // Ambient shell key must NOT trigger currently active or configured badges
+    process.env.ANTHROPIC_API_KEY = "sk-ant-ambient-shell-should-be-ignored";
+
+    const onComplete = vi.fn();
+    const h = createWizardHarness({ onComplete });
+    await h.waitFor(() => h.plainLastChunk().includes("How do you want to power CoreBlow?"));
+
+    // Choose Full setup (index 2)
+    await h.sendAndWait("\x1b[B", () =>
+      h.plainLastChunk().includes("→ (●) Local models or Custom Endpoint"),
+    );
+    await h.sendAndWait("\x1b[B", () => h.plainLastChunk().includes("→ (●) Full setup"));
+    await h.sendAndWait("\r", () => h.plainLastChunk().includes("Select provider:"));
+    expect(h.plainLastChunk()).not.toContain("← currently active");
+    expect(h.plainLastChunk()).not.toContain("✓ configured");
+
+    // Pick Anthropic -> API key -> default model -> environment step
+    await h.selectProvider("anthropic");
+    await h.sendAndWait("\r", () => h.plainLastChunk().includes("Enter API Key for Anthropic"));
+    await h.sendAndWait("sk-ant-full-setup", () =>
+      h.plainLastChunk().includes("•".repeat("sk-ant-full-setup".length)),
+    );
+    await h.sendAndWait("\r", () =>
+      h.plainLastChunk().includes("Select default model for Anthropic:"),
+    );
+    await h.sendAndWait("\r", () =>
+      h.plainLastChunk().includes("Workspace Mode, Theme & Security Preset:"),
+    );
+
+    // Move to Security Preset row (row 2) and cycle to STRICT
+    await h.sendAndWait("\x1b[B", () => h.plainLastChunk().includes("→ Terminal Theme"));
+    await h.sendAndWait("\x1b[B", () => h.plainLastChunk().includes("→ Security Preset"));
+    await h.sendAndWait(" ", () => h.plainLastChunk().includes("Security Preset [◀ STRICT ▶]"));
+    await h.sendAndWait("\r", () => onComplete.mock.calls.length === 1);
+
+    expect(onComplete).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider: "anthropic",
+        apiKey: "sk-ant-full-setup",
+        securityPreset: "strict",
+      }),
+    );
+    const cfg = loadConfig();
+    expect(cfg.tools?.exec).toMatchObject({ security: "deny", ask: "always" });
+    h.instance.unmount();
+
+    // Re-opening wizard now shows "← currently active" on Anthropic from CoreBlow config!
+    const hSecond = createWizardHarness();
+    await hSecond.waitFor(() =>
+      hSecond.plainLastChunk().includes("How do you want to power CoreBlow?"),
+    );
+    await hSecond.sendAndWait("\r", () => hSecond.plainLastChunk().includes("Select provider:"));
+    expect(hSecond.plainLastChunk()).toContain("← currently active");
+    hSecond.instance.unmount();
   });
 
   it("persists /setup updates cleanly without snapshot rollback even when setRuntimeConfigSnapshot is active and removes legacy custom-* entries", async () => {

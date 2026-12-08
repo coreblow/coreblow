@@ -26,7 +26,7 @@ async function readConfigFileRaw(configPath: string): Promise<{
 }
 
 export async function setupCommand(
-  opts?: { workspace?: string },
+  opts?: { workspace?: string; interactive?: boolean },
   runtime: RuntimeEnv = defaultRuntime,
 ) {
   const desiredWorkspace =
@@ -57,26 +57,37 @@ export async function setupCommand(
     },
   };
 
+  const shouldLaunchInteractiveWizard =
+    opts?.interactive === true ||
+    (opts?.interactive !== false &&
+      !desiredWorkspace &&
+      Boolean(process.stdin.isTTY) &&
+      Boolean(process.stdout.isTTY) &&
+      !process.env.VITEST &&
+      process.env.CI !== "true");
+
   if (
     !existingRaw.exists ||
     defaults.workspace !== workspace ||
     cfg.gateway?.mode !== next.gateway?.mode
   ) {
     await writeConfigFile(next);
-    if (!existingRaw.exists) {
-      runtime.log(`Wrote ${formatConfigPath(configPath)}`);
-    } else {
-      const updates: string[] = [];
-      if (defaults.workspace !== workspace) {
-        updates.push("set agents.defaults.workspace");
+    if (!shouldLaunchInteractiveWizard) {
+      if (!existingRaw.exists) {
+        runtime.log(`Wrote ${formatConfigPath(configPath)}`);
+      } else {
+        const updates: string[] = [];
+        if (defaults.workspace !== workspace) {
+          updates.push("set agents.defaults.workspace");
+        }
+        if (cfg.gateway?.mode !== next.gateway?.mode) {
+          updates.push("set gateway.mode");
+        }
+        const suffix = updates.length > 0 ? `(${updates.join(", ")})` : undefined;
+        logConfigUpdated(runtime, { path: configPath, suffix });
       }
-      if (cfg.gateway?.mode !== next.gateway?.mode) {
-        updates.push("set gateway.mode");
-      }
-      const suffix = updates.length > 0 ? `(${updates.join(", ")})` : undefined;
-      logConfigUpdated(runtime, { path: configPath, suffix });
     }
-  } else {
+  } else if (!shouldLaunchInteractiveWizard) {
     runtime.log(`Config OK: ${formatConfigPath(configPath)}`);
   }
 
@@ -84,9 +95,31 @@ export async function setupCommand(
     dir: workspace,
     ensureBootstrapFiles: !next.agents?.defaults?.skipBootstrap,
   });
-  runtime.log(`Workspace OK: ${shortenHomePath(ws.dir)}`);
+  if (!shouldLaunchInteractiveWizard) {
+    runtime.log(`Workspace OK: ${shortenHomePath(ws.dir)}`);
+  }
 
   const sessionsDir = resolveSessionTranscriptsDir();
   await fs.mkdir(sessionsDir, { recursive: true });
-  runtime.log(`Sessions OK: ${shortenHomePath(sessionsDir)}`);
+  if (!shouldLaunchInteractiveWizard) {
+    runtime.log(`Sessions OK: ${shortenHomePath(sessionsDir)}`);
+  }
+
+  if (shouldLaunchInteractiveWizard) {
+    const { runInteractiveSetupWizard } = await import("../tui/ink/run-setup-wizard.js");
+    const outcome = await runInteractiveSetupWizard();
+    if (outcome.action === "completed") {
+      if (outcome.setup.provider === "blank") {
+        runtime.log(
+          "✓ Setup complete (Blank Slate defaults saved). Run: coreblow",
+        );
+      } else {
+        runtime.log(
+          `✓ Setup complete: ${outcome.setup.provider}${outcome.setup.model ? ` (${outcome.setup.model})` : ""}. Run: coreblow`,
+        );
+      }
+    } else {
+      runtime.log("Setup cancelled. Existing settings were left unchanged.");
+    }
+  }
 }
