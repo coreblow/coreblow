@@ -9,13 +9,21 @@ const mocks = vi.hoisted(() => ({
   applyPluginAutoEnable: vi.fn(),
 }));
 
-vi.mock("./loader.js", () => ({
-  loadCoreBlowPlugins: (...args: unknown[]) => mocks.loadCoreBlowPlugins(...args),
-}));
+vi.mock("./loader.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./loader.js")>();
+  return {
+    ...actual,
+    loadCoreBlowPlugins: (...args: unknown[]) => mocks.loadCoreBlowPlugins(...args),
+  };
+});
 
-vi.mock("../config/plugin-auto-enable.js", () => ({
-  applyPluginAutoEnable: (...args: unknown[]) => mocks.applyPluginAutoEnable(...args),
-}));
+vi.mock("../config/plugin-auto-enable.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../config/plugin-auto-enable.js")>();
+  return {
+    ...actual,
+    applyPluginAutoEnable: (...args: unknown[]) => mocks.applyPluginAutoEnable(...args),
+  };
+});
 
 import { registerPluginCliCommands } from "./cli.js";
 

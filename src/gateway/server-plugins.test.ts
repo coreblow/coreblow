@@ -18,17 +18,29 @@ const handleGatewayRequest = vi.hoisted(() =>
   vi.fn(async (_opts: HandleGatewayRequestOptions) => {}),
 );
 
-vi.mock("../plugins/loader.js", () => ({
-  loadCoreBlowPlugins,
-}));
+vi.mock("../plugins/loader.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../plugins/loader.js")>();
+  return {
+    ...actual,
+    loadCoreBlowPlugins,
+  };
+});
 
-vi.mock("../plugins/channel-plugin-ids.js", () => ({
-  resolveGatewayStartupPluginIds,
-}));
+vi.mock("../plugins/channel-plugin-ids.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../plugins/channel-plugin-ids.js")>();
+  return {
+    ...actual,
+    resolveGatewayStartupPluginIds,
+  };
+});
 
-vi.mock("../config/plugin-auto-enable.js", () => ({
-  applyPluginAutoEnable,
-}));
+vi.mock("../config/plugin-auto-enable.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../config/plugin-auto-enable.js")>();
+  return {
+    ...actual,
+    applyPluginAutoEnable,
+  };
+});
 
 vi.mock("../channels/plugins/binding-registry.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../channels/plugins/binding-registry.js")>();
@@ -38,22 +50,30 @@ vi.mock("../channels/plugins/binding-registry.js", async (importOriginal) => {
   };
 });
 
-vi.mock("./server-methods.js", () => ({
-  handleGatewayRequest,
-}));
+vi.mock("./server-methods.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./server-methods.js")>();
+  return {
+    ...actual,
+    handleGatewayRequest,
+  };
+});
 
-vi.mock("../channels/registry.js", () => ({
-  CHAT_CHANNEL_ORDER: [],
-  CHANNEL_IDS: [],
-  listChatChannels: () => [],
-  listChatChannelAliases: () => [],
-  getChatChannelMeta: () => null,
-  normalizeChatChannelId: () => null,
-  normalizeChannelId: () => null,
-  normalizeAnyChannelId: () => null,
-  formatChannelPrimerLine: () => "",
-  formatChannelSelectionLine: () => "",
-}));
+vi.mock("../channels/registry.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../channels/registry.js")>();
+  return {
+    ...actual,
+    CHAT_CHANNEL_ORDER: [],
+    CHANNEL_IDS: [],
+    listChatChannels: () => [],
+    listChatChannelAliases: () => [],
+    getChatChannelMeta: () => null,
+    normalizeChatChannelId: () => null,
+    normalizeChannelId: () => null,
+    normalizeAnyChannelId: () => null,
+    formatChannelPrimerLine: () => "",
+    formatChannelSelectionLine: () => "",
+  };
+});
 
 const createRegistry = (diagnostics: PluginDiagnostic[]): PluginRegistry => ({
   plugins: [],

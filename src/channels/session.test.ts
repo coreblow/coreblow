@@ -4,10 +4,14 @@ import type { MsgContext } from "../auto-reply/templating.js";
 const recordSessionMetaFromInboundMock = vi.fn((_args?: unknown) => Promise.resolve(undefined));
 const updateLastRouteMock = vi.fn((_args?: unknown) => Promise.resolve(undefined));
 
-vi.mock("../config/sessions.js", () => ({
-  recordSessionMetaFromInbound: (args: unknown) => recordSessionMetaFromInboundMock(args),
-  updateLastRoute: (args: unknown) => updateLastRouteMock(args),
-}));
+vi.mock("../config/sessions.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../config/sessions.js")>();
+  return {
+    ...actual,
+    recordSessionMetaFromInbound: (args: unknown) => recordSessionMetaFromInboundMock(args),
+    updateLastRoute: (args: unknown) => updateLastRouteMock(args),
+  };
+});
 
 type SessionModule = typeof import("./session.js");
 

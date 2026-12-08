@@ -11,22 +11,38 @@ const getActivePluginChannelRegistryVersionMock = vi.hoisted(() => vi.fn());
 const normalizeMessageChannelMock = vi.hoisted(() => vi.fn());
 const isDeliverableMessageChannelMock = vi.hoisted(() => vi.fn());
 
-vi.mock("../../agents/agent-scope.js", () => ({
-  resolveDefaultAgentId: (...args: unknown[]) => resolveDefaultAgentIdMock(...args),
-  resolveAgentWorkspaceDir: (...args: unknown[]) => resolveAgentWorkspaceDirMock(...args),
-}));
+vi.mock("../../agents/agent-scope.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../agents/agent-scope.js")>();
+  return {
+    ...actual,
+    resolveDefaultAgentId: (...args: unknown[]) => resolveDefaultAgentIdMock(...args),
+    resolveAgentWorkspaceDir: (...args: unknown[]) => resolveAgentWorkspaceDirMock(...args),
+  };
+});
 
-vi.mock("../../channels/plugins/index.js", () => ({
-  getChannelPlugin: (...args: unknown[]) => getChannelPluginMock(...args),
-}));
+vi.mock("../../channels/plugins/index.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../channels/plugins/index.js")>();
+  return {
+    ...actual,
+    getChannelPlugin: (...args: unknown[]) => getChannelPluginMock(...args),
+  };
+});
 
-vi.mock("../../config/plugin-auto-enable.js", () => ({
-  applyPluginAutoEnable: (...args: unknown[]) => applyPluginAutoEnableMock(...args),
-}));
+vi.mock("../../config/plugin-auto-enable.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../config/plugin-auto-enable.js")>();
+  return {
+    ...actual,
+    applyPluginAutoEnable: (...args: unknown[]) => applyPluginAutoEnableMock(...args),
+  };
+});
 
-vi.mock("../../plugins/loader.js", () => ({
-  resolveRuntimePluginRegistry: (...args: unknown[]) => resolveRuntimePluginRegistryMock(...args),
-}));
+vi.mock("../../plugins/loader.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../plugins/loader.js")>();
+  return {
+    ...actual,
+    resolveRuntimePluginRegistry: (...args: unknown[]) => resolveRuntimePluginRegistryMock(...args),
+  };
+});
 
 vi.mock("../../plugins/runtime.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../plugins/runtime.js")>();
@@ -38,10 +54,14 @@ vi.mock("../../plugins/runtime.js", async (importOriginal) => {
   };
 });
 
-vi.mock("../../utils/message-channel.js", () => ({
-  normalizeMessageChannel: (...args: unknown[]) => normalizeMessageChannelMock(...args),
-  isDeliverableMessageChannel: (...args: unknown[]) => isDeliverableMessageChannelMock(...args),
-}));
+vi.mock("../../utils/message-channel.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../utils/message-channel.js")>();
+  return {
+    ...actual,
+    normalizeMessageChannel: (...args: unknown[]) => normalizeMessageChannelMock(...args),
+    isDeliverableMessageChannel: (...args: unknown[]) => isDeliverableMessageChannelMock(...args),
+  };
+});
 
 import { importFreshModule } from "../../../test/helpers/import-fresh.js";
 
