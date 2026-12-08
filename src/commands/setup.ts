@@ -109,15 +109,8 @@ export async function setupCommand(
     const { runInteractiveSetupWizard } = await import("../tui/ink/run-setup-wizard.js");
     const outcome = await runInteractiveSetupWizard();
     if (outcome.action === "completed") {
-      if (outcome.setup.provider === "blank") {
-        runtime.log(
-          "✓ Setup complete (Blank Slate defaults saved). Run: coreblow",
-        );
-      } else {
-        runtime.log(
-          `✓ Setup complete: ${outcome.setup.provider}${outcome.setup.model ? ` (${outcome.setup.model})` : ""}. Run: coreblow`,
-        );
-      }
+      const { formatSetupCompletionSummary } = await import("../tui/ink/setup-summary.js");
+      runtime.log(formatSetupCompletionSummary(outcome.setup));
     } else {
       runtime.log("Setup cancelled. Existing settings were left unchanged.");
     }

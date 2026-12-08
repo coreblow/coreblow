@@ -11,11 +11,13 @@ import {
   saveProviderSetup,
   type ProviderSetupParams,
   type SetupSecurityPreset,
+  type SetupThinkingLevel,
 } from "../../cli/setup-state.js";
 import { VERSION } from "../../version.js";
 import {
   CURATED_MODELS_BY_PROVIDER,
   DEFAULT_OLLAMA_HOST,
+  REASONING_EFFORT_OPTIONS,
   SECURITY_PRESET_OPTIONS,
   WIZARD_PROVIDERS,
   WIZARD_SETUP_PATHS,
@@ -41,7 +43,14 @@ export interface FirstRunWizardProps {
   initialProviderId?: string;
 }
 
-type WizardStep = "path" | "provider" | "credentials" | "model" | "environment" | "saving";
+type WizardStep =
+  | "path"
+  | "provider"
+  | "credentials"
+  | "model"
+  | "reasoning"
+  | "environment"
+  | "saving";
 type CustomCredentialField = "baseUrl" | "apiKey";
 type ProviderScope = "all" | "local_custom";
 
@@ -218,8 +227,18 @@ export const FirstRunWizard: React.FC<FirstRunWizardProps> = ({
   const [discoveredBaseUrl, setDiscoveredBaseUrl] = useState<string | undefined>(undefined);
   const [fetchingModels, setFetchingModels] = useState(false);
   const [fetchModelNote, setFetchModelNote] = useState<string | null>(null);
+  const lastFetchedKeyRef = useRef<string | null>(null);
   const userEditedManualRef = useRef(false);
   const [pendingModel, setPendingModel] = useState<string | null>(null);
+  const defaultReasoningLevel = detectedState.activeThinkingDefault ?? "medium";
+  const defaultReasoningIndex = Math.max(
+    0,
+    REASONING_EFFORT_OPTIONS.findIndex((o) => o.id === defaultReasoningLevel),
+  );
+  const [reasoningIndex, setReasoningIndex] = useState(defaultReasoningIndex);
+  const [pendingThinkingDefault, setPendingThinkingDefault] = useState<
+    SetupThinkingLevel | undefined
+  >(undefined);
 
   const [envRowIndex, setEnvRowIndex] = useState(0);
   const [mode, setMode] = useState<"basic" | "pro">("pro");
@@ -264,6 +283,12 @@ export const FirstRunWizard: React.FC<FirstRunWizardProps> = ({
         ? ollamaHost.trim()
         : selectedProvider.apiBaseUrl?.trim() ?? "";
 
+    const fetchCacheKey = `${selectedProvider.id}|${targetUrl}|${apiKey.trim()}`;
+    if (lastFetchedKeyRef.current === fetchCacheKey) {
+      return;
+    }
+    lastFetchedKeyRef.current = fetchCacheKey;
+
     setFetchedModels([]);
     setModelsSyncedLive(false);
     setDiscoveredBaseUrl(undefined);
@@ -278,6 +303,7 @@ export const FirstRunWizard: React.FC<FirstRunWizardProps> = ({
     }
 
     let cancelled = false;
+    let settled = false;
     const controller = new AbortController();
     setFetchingModels(true);
 
@@ -321,6 +347,7 @@ export const FirstRunWizard: React.FC<FirstRunWizardProps> = ({
       if (cancelled) {
         return;
       }
+      settled = true;
       setFetchingModels(false);
       if (result.models.length > 0) {
         setFetchedModels(result.models);
@@ -341,6 +368,9 @@ export const FirstRunWizard: React.FC<FirstRunWizardProps> = ({
 
     return () => {
       cancelled = true;
+      if (!settled) {
+        lastFetchedKeyRef.current = null;
+      }
       controller.abort();
     };
   }, [
@@ -372,8 +402,22 @@ export const FirstRunWizard: React.FC<FirstRunWizardProps> = ({
 
   const finalizeProviderModel = useCallback(
     (chosenModel: string) => {
+      setPendingModel(chosenModel);
+      setReasoningIndex(defaultReasoningIndex);
+      setErrorMsg(null);
+      setStep("reasoning");
+    },
+    [defaultReasoningIndex],
+  );
+
+  const finalizeReasoningChoice = useCallback(
+    (thinkingDefault: SetupThinkingLevel | undefined) => {
+      if (!pendingModel) {
+        setStep("model");
+        return;
+      }
       if (isFullSetup) {
-        setPendingModel(chosenModel);
+        setPendingThinkingDefault(thinkingDefault);
         setEnvRowIndex(0);
         setErrorMsg(null);
         setStep("environment");
@@ -389,16 +433,18 @@ export const FirstRunWizard: React.FC<FirstRunWizardProps> = ({
             : discoveredBaseUrl && discoveredBaseUrl !== selectedProvider.apiBaseUrl
               ? discoveredBaseUrl
               : undefined,
-        model: chosenModel,
+        model: pendingModel,
         ...(modelsSyncedLive && fetchedModels.length > 0
           ? { discoveredModels: fetchedModels }
           : {}),
+        ...(thinkingDefault ? { thinkingDefault } : {}),
         mode,
         theme,
         securityPreset,
       });
     },
     [
+      pendingModel,
       isFullSetup,
       persistAndComplete,
       selectedProvider.id,
@@ -434,11 +480,15 @@ export const FirstRunWizard: React.FC<FirstRunWizardProps> = ({
       setStatusNote(null);
       if (step === "environment") {
         if (pendingModel) {
-          setPendingModel(null);
-          setStep("model");
+          setStep("reasoning");
         } else {
           setStep("provider");
         }
+        return;
+      }
+      if (step === "reasoning") {
+        setPendingModel(null);
+        setStep("model");
         return;
       }
       if (step === "model") {
@@ -685,6 +735,32 @@ export const FirstRunWizard: React.FC<FirstRunWizardProps> = ({
       return;
     }
 
+    // Step 4b: Reasoning Effort selection
+    if (step === "reasoning") {
+      if (key.leftArrow) {
+        setErrorMsg(null);
+        setPendingModel(null);
+        setStep("model");
+        return;
+      }
+      if (isUp) {
+        setReasoningIndex((prev) => Math.max(0, prev - 1));
+        return;
+      }
+      if (isDown) {
+        setReasoningIndex((prev) => Math.min(REASONING_EFFORT_OPTIONS.length - 1, prev + 1));
+        return;
+      }
+      if (isSelectKey) {
+        const chosen = REASONING_EFFORT_OPTIONS[reasoningIndex];
+        if (!chosen) {
+          return;
+        }
+        finalizeReasoningChoice(chosen.id === "skip" ? undefined : chosen.id);
+      }
+      return;
+    }
+
     // Step 5: Workspace Mode, Theme & Security Preset
     if (step === "environment") {
       if (isUp) {
@@ -726,6 +802,7 @@ export const FirstRunWizard: React.FC<FirstRunWizardProps> = ({
             ...(modelsSyncedLive && fetchedModels.length > 0
               ? { discoveredModels: fetchedModels }
               : {}),
+            ...(pendingThinkingDefault ? { thinkingDefault: pendingThinkingDefault } : {}),
             mode,
             theme,
             securityPreset,
@@ -797,6 +874,13 @@ export const FirstRunWizard: React.FC<FirstRunWizardProps> = ({
       italic: true,
     },
   ];
+
+  const reasoningRadioRows: ReadonlyArray<RadioOptionRow> = REASONING_EFFORT_OPTIONS.map((opt) => ({
+    key: opt.id,
+    label: opt.label,
+    description: opt.description,
+    badge: opt.id === defaultReasoningLevel ? "← currently in use" : undefined,
+  }));
 
   const activePresetOption =
     SECURITY_PRESET_OPTIONS.find((opt) => opt.id === securityPreset) ?? SECURITY_PRESET_OPTIONS[0]!;
@@ -1019,6 +1103,22 @@ export const FirstRunWizard: React.FC<FirstRunWizardProps> = ({
               </Text>
             </Box>
           )}
+        </Box>
+      )}
+
+      {step === "reasoning" && (
+        <Box flexDirection="column" marginTop={1}>
+          <Text bold color={inkPalette.accentSoft}>
+            Select reasoning effort:
+          </Text>
+          <Text color={inkPalette.dim} dimColor>
+            {"  "}↑↓ navigate{"   "}ENTER/SPACE select{"   "}ESC back{"   "}← previous
+          </Text>
+          <RadioOptionList
+            items={reasoningRadioRows}
+            selectedIndex={reasoningIndex}
+            windowSize={REASONING_EFFORT_OPTIONS.length}
+          />
         </Box>
       )}
 

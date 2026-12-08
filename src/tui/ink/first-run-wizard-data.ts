@@ -1,5 +1,5 @@
 import { KNOWN_AUTH_PROVIDERS } from "../../commands/auth/known-providers.js";
-import type { SetupSecurityPreset } from "../../cli/setup-state.js";
+import type { SetupSecurityPreset, SetupThinkingLevel } from "../../cli/setup-state.js";
 
 export type WizardSetupPathId = "api_key" | "local_custom" | "full" | "blank";
 
@@ -165,6 +165,25 @@ export const CURATED_MODELS_BY_PROVIDER: Record<string, string[]> = {
   sglang: ["sglang/meta-llama/Llama-3.3-70B-Instruct", "sglang/Qwen/Qwen2.5-Coder-32B-Instruct"],
   ollama: ["ollama/llama3.3", "ollama/qwen2.5-coder", "ollama/deepseek-r1"],
 };
+
+export type WizardReasoningChoiceId = SetupThinkingLevel | "skip";
+
+export interface WizardReasoningOption {
+  id: WizardReasoningChoiceId;
+  label: string;
+  description?: string;
+}
+
+export const REASONING_EFFORT_OPTIONS: ReadonlyArray<WizardReasoningOption> = [
+  { id: "minimal", label: "minimal" },
+  { id: "low", label: "low" },
+  { id: "medium", label: "medium" },
+  { id: "high", label: "high" },
+  { id: "xhigh", label: "xhigh" },
+  { id: "adaptive", label: "adaptive", description: "(auto-scaled by task complexity)" },
+  { id: "off", label: "Disable reasoning" },
+  { id: "skip", label: "Skip (keep current)" },
+];
 
 export const SECURITY_PRESET_OPTIONS: ReadonlyArray<{
   id: SetupSecurityPreset;

@@ -29,6 +29,7 @@ import {
   fetchCustomEndpointModels,
   fetchProviderLiveModels,
 } from "./FirstRunWizard.js";
+import { formatSetupCompletionSummary } from "./setup-summary.js";
 
 function stripAnsi(value: string): string {
   return value.replace(/\x1b\[[0-9;]*m/g, "");
@@ -460,7 +461,10 @@ describe("FirstRunWizard setup-state", () => {
     await h.sendAndWait("s", () => h.plainLastChunk().includes("supergratis"));
     expect(h.plainLastChunk()).toContain("supergratis");
 
-    // Finish setup
+    // Advance to reasoning effort step (default medium) and finish setup
+    await h.sendAndWait("\r", () => h.plainLastChunk().includes("Select reasoning effort:"));
+    expect(h.plainLastChunk()).toContain("→ (●) medium");
+    expect(h.plainLastChunk()).toContain("← currently in use");
     await h.sendAndWait("\r", () => onComplete.mock.calls.length === 1);
     expect(onComplete).toHaveBeenCalledTimes(1);
     expect(onComplete).toHaveBeenCalledWith(
@@ -469,6 +473,7 @@ describe("FirstRunWizard setup-state", () => {
         baseUrl: "http://localhost:20128/v1",
         apiKey: "sk-custom-token",
         model: "custom/supergratis",
+        thinkingDefault: "medium",
       }),
     );
 
@@ -503,6 +508,7 @@ describe("FirstRunWizard setup-state", () => {
     ); // -> model ID step allowed with empty apiKey
     expect(h.plainLastChunk()).toContain("Enter Model ID (Custom OpenAI-Compatible Endpoint)");
     await h.sendAndWait("qwen2.5-coder", () => h.plainLastChunk().includes("qwen2.5-coder"));
+    await h.sendAndWait("\r", () => h.plainLastChunk().includes("Select reasoning effort:"));
     await h.sendAndWait("\r", () => onComplete.mock.calls.length === 1);
 
     expect(onComplete).toHaveBeenCalledTimes(1);
@@ -587,10 +593,11 @@ describe("FirstRunWizard setup-state", () => {
       "Select Model from Endpoint (Custom OpenAI-Compatible Endpoint)",
     );
 
-    // Select second fetched model ("ag/gemini-4-hydrogen-medium") and finish setup
+    // Select second fetched model ("ag/gemini-4-hydrogen-medium") -> reasoning effort -> finish setup
     await h.sendAndWait("\x1b[B", () =>
       h.plainLastChunk().includes("→ (●) ag/gemini-4-hydrogen-medium"),
     );
+    await h.sendAndWait("\r", () => h.plainLastChunk().includes("Select reasoning effort:"));
     await h.sendAndWait("\r", () => onComplete.mock.calls.length === 1);
 
     expect(onComplete).toHaveBeenCalledWith(
@@ -663,6 +670,9 @@ describe("FirstRunWizard setup-state", () => {
     await h.sendAndWait("\r", () =>
       h.plainLastChunk().includes("Select default model for Anthropic:"),
     );
+    await h.sendAndWait("\r", () => h.plainLastChunk().includes("Select reasoning effort:"));
+    // Move down once from medium -> high
+    await h.sendAndWait("\x1b[B", () => h.plainLastChunk().includes("→ (●) high"));
     await h.sendAndWait("\r", () =>
       h.plainLastChunk().includes("Workspace Mode, Theme & Security Preset:"),
     );
@@ -677,10 +687,12 @@ describe("FirstRunWizard setup-state", () => {
       expect.objectContaining({
         provider: "anthropic",
         apiKey: "sk-ant-full-setup",
+        thinkingDefault: "high",
         securityPreset: "strict",
       }),
     );
     const cfg = loadConfig();
+    expect(cfg.agents?.defaults?.thinkingDefault).toBe("high");
     expect(cfg.tools?.exec).toMatchObject({ security: "deny", ask: "always" });
     h.instance.unmount();
 
@@ -928,10 +940,16 @@ describe("FirstRunWizard setup-state", () => {
     expect(h.plainLastChunk()).toContain("xiaomi/mimo-v2-omni");
     expect(h.plainLastChunk()).toContain("xiaomi/mimo-v2-flash");
 
-    // Pick second live-synced model (xiaomi/mimo-v2-omni)
+    // Pick second live-synced model (xiaomi/mimo-v2-omni) -> reasoning effort (medium) -> complete
     await h.sendAndWait("\x1b[B", () =>
       h.plainLastChunk().includes("→ (●) xiaomi/mimo-v2-omni"),
     );
+    await h.sendAndWait("\r", () => h.plainLastChunk().includes("Select reasoning effort:"));
+    // Test back navigation with left arrow and re-entering reasoning step
+    await h.sendAndWait("\x1b[D", () =>
+      h.plainLastChunk().includes("Select default model for Xiaomi MiMo:"),
+    );
+    await h.sendAndWait("\r", () => h.plainLastChunk().includes("Select reasoning effort:"));
     await h.sendAndWait("\r", () => onComplete.mock.calls.length === 1);
 
     expect(onComplete).toHaveBeenCalledWith(
@@ -939,6 +957,7 @@ describe("FirstRunWizard setup-state", () => {
         provider: "xiaomi",
         apiKey: "sk-xiaomi-live-key",
         model: "xiaomi/mimo-v2-omni",
+        thinkingDefault: "medium",
         discoveredModels: [
           "xiaomi/mimo-v2-pro",
           "xiaomi/mimo-v2-omni",
@@ -952,6 +971,7 @@ describe("FirstRunWizard setup-state", () => {
 
     const cfg = loadConfig();
     expect(cfg.agents?.defaults?.model).toEqual({ primary: "xiaomi/mimo-v2-omni" });
+    expect(cfg.agents?.defaults?.thinkingDefault).toBe("medium");
     expect(cfg.models?.providers?.xiaomi).toMatchObject({
       baseUrl: "https://api.xiaomimimo.com/v1",
       api: "openai-completions",
@@ -1052,5 +1072,49 @@ describe("FirstRunWizard setup-state", () => {
     });
     expect(xiaomiTpRes.models).toEqual(["xiaomi/mimo-v2.6-pro", "xiaomi/mimo-v2.6-flash"]);
     expect(xiaomiTpRes.resolvedBaseUrl).toBe("https://token-plan-sgp.xiaomimimo.com/v1");
+  });
+
+  it("formats rich CoreBlow post-setup completion summary with model, reasoning effort, commands, and macOS tip", () => {
+    const macSummary = formatSetupCompletionSummary(
+      {
+        provider: "xiaomi",
+        model: "xiaomi/mimo-v2-flash",
+        thinkingDefault: "medium",
+        discoveredModels: ["xiaomi/mimo-v2-flash", "xiaomi/mimo-v2-pro"],
+        mode: "pro",
+        theme: "auto",
+        securityPreset: "coding-safe",
+      },
+      { color: false, platform: "darwin" },
+    );
+    expect(macSummary).toContain("Default model set to: xiaomi/mimo-v2-flash (via Xiaomi MiMo)");
+    expect(macSummary).toContain("Reasoning effort set to: medium");
+    expect(macSummary).toContain("✓ Applied recommended defaults:");
+    expect(macSummary).toContain("✓ CoreBlow is ready. Model: xiaomi/mimo-v2-flash");
+    expect(macSummary).toContain("When you want more:");
+    expect(macSummary).toContain("coreblow model");
+    expect(macSummary).toContain("coreblow channels");
+    expect(macSummary).toContain("coreblow desktop");
+    expect(macSummary).toContain("coreblow setup");
+    expect(macSummary).toContain("macOS tip:");
+    expect(macSummary).toContain("Start chatting:  coreblow");
+
+    const linuxDisabledSummary = formatSetupCompletionSummary(
+      {
+        provider: "anthropic",
+        model: "anthropic/claude-3-7-sonnet",
+        thinkingDefault: "off",
+      },
+      { color: false, platform: "linux" },
+    );
+    expect(linuxDisabledSummary).toContain("Reasoning effort set to: disabled");
+    expect(linuxDisabledSummary).not.toContain("macOS tip:");
+
+    const blankSummary = formatSetupCompletionSummary(
+      { provider: "blank" },
+      { color: false, platform: "linux" },
+    );
+    expect(blankSummary).toContain("✓ CoreBlow is ready. (Blank Slate)");
+    expect(blankSummary).toContain("Start chatting:  coreblow");
   });
 });

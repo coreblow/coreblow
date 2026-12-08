@@ -19,6 +19,14 @@ import {
 } from "../providers/credential-pool.js";
 
 export type SetupSecurityPreset = "coding-safe" | "strict" | "trusted";
+export type SetupThinkingLevel =
+  | "off"
+  | "minimal"
+  | "low"
+  | "medium"
+  | "high"
+  | "xhigh"
+  | "adaptive";
 
 export interface ProviderSetupParams {
   provider:
@@ -35,6 +43,7 @@ export interface ProviderSetupParams {
   baseUrl?: string;
   model?: string;
   discoveredModels?: string[];
+  thinkingDefault?: SetupThinkingLevel;
   theme?: "dark" | "light" | "auto";
   mode?: "basic" | "pro";
   securityPreset?: SetupSecurityPreset;
@@ -44,6 +53,7 @@ export interface DetectedSetupState {
   configuredProviderIds: Set<string>;
   activeProviderId: string | null;
   activeModel: string | null;
+  activeThinkingDefault: SetupThinkingLevel | null;
 }
 
 const SECURITY_PRESET_EXEC_CONFIG: Record<
@@ -223,10 +233,23 @@ export function detectConfiguredSetupState(
     }
   }
 
+  const rawThinking = cfg.agents?.defaults?.thinkingDefault;
+  const activeThinkingDefault: SetupThinkingLevel | null =
+    rawThinking === "off" ||
+    rawThinking === "minimal" ||
+    rawThinking === "low" ||
+    rawThinking === "medium" ||
+    rawThinking === "high" ||
+    rawThinking === "xhigh" ||
+    rawThinking === "adaptive"
+      ? rawThinking
+      : null;
+
   return {
     configuredProviderIds,
     activeProviderId,
     activeModel,
+    activeThinkingDefault,
   };
 }
 
@@ -407,6 +430,10 @@ export async function saveProviderSetup(params: ProviderSetupParams): Promise<vo
         primary: normalizedModel,
       };
       registerModelInAllowlistIfPresent(nextCfg.agents.defaults, normalizedModel);
+    }
+
+    if (params.thinkingDefault) {
+      nextCfg.agents.defaults.thinkingDefault = params.thinkingDefault;
     }
 
     if (params.provider === "custom") {
