@@ -136,4 +136,44 @@ describe("WelcomeHero component", () => {
     expect(plain).not.toContain("claude-opus");
     expect(plain).not.toContain("coreblow/native");
   });
+
+  it("falls back to compact hero on short terminals (rows < 30) so Ink never overflows scrollback", () => {
+    const raw = renderToString(
+      React.createElement(WelcomeHero, {
+        model: "xiaomi/mimo-v2.6-flash",
+        uiMode: "pro",
+        backendBadge: "Local",
+        columns: 120,
+        rows: 24,
+        cwd: sampleWorkspace,
+      }),
+      { columns: 120 },
+    );
+    const plain = stripAnsi(raw);
+    const lines = plain.split("\n").filter((l) => l.trim().length > 0);
+
+    expect(plain).toContain(`▌ CoreBlow v${VERSION} · CoreFlow`);
+    expect(plain).toContain("mimo-v2.6-flash · Local · pro ●");
+    expect(lines.length).toBeLessThanOrEqual(6);
+  });
+
+  it("never wraps border lines when columns = 94 (minimum wide threshold)", () => {
+    const raw = renderToString(
+      React.createElement(WelcomeHero, {
+        model: "xiaomi/mimo-v2.6-flash",
+        uiMode: "pro",
+        backendBadge: "Local",
+        columns: 94,
+        rows: 36,
+        cwd: sampleWorkspace,
+      }),
+      { columns: 94 },
+    );
+    const plain = stripAnsi(raw);
+    const lines = plain.split("\n");
+    for (const line of lines) {
+      expect(line.length).toBeLessThanOrEqual(94);
+    }
+    expect(plain).toContain("Available Tools");
+  });
 });

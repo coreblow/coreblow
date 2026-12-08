@@ -142,6 +142,22 @@ export function mapTuiApprovalDecisionForGateway(
   return "deny";
 }
 
+function mapThinkingDefaultToEffort(raw?: string): ReasoningEffort {
+  if (raw === "low" || raw === "minimal") {
+    return "low";
+  }
+  if (raw === "medium") {
+    return "medium";
+  }
+  if (raw === "high") {
+    return "high";
+  }
+  if (raw === "xhigh" || raw === "adaptive" || raw === "max") {
+    return "max";
+  }
+  return "off";
+}
+
 export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSetup = false }) => {
   const { exit } = useApp();
   const cfg = loadConfig();
@@ -190,7 +206,9 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
   const [activeModel, setActiveModel] = useState<string>(
     opts.model?.trim() || resolveAgentModelPrimaryValue(cfg.agents?.defaults?.model) || "",
   );
-  const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort>("off");
+  const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort>(() =>
+    mapThinkingDefaultToEffort(cfg.agents?.defaults?.thinkingDefault),
+  );
   const [permissionMode, setPermissionMode] = useState<PermissionMode>("manual");
   const [isBusy, setIsBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(() => {
@@ -207,6 +225,7 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
   const [toolsExpanded, setToolsExpanded] = useState(false);
   const [diffString, setDiffString] = useState("");
   const [terminalColumns, setTerminalColumns] = useState(process.stdout.columns || 80);
+  const [terminalRows, setTerminalRows] = useState(process.stdout.rows || 24);
   const [pendingApproval, setPendingApproval] = useState<{
     approvalId?: string;
     tool: string;
@@ -241,11 +260,26 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
   }, [isEmbeddedBackend]);
 
   useEffect(() => {
+    let resizeTimer: ReturnType<typeof setTimeout> | null = null;
     const onResize = () => {
-      setTerminalColumns(process.stdout.columns || 80);
+      if (resizeTimer) {
+        clearTimeout(resizeTimer);
+      }
+      resizeTimer = setTimeout(() => {
+        resizeTimer = null;
+        if (process.stdout.isTTY && !process.env.VITEST) {
+          // Clear wrapped/stale frames before Ink redraws at the new terminal size
+          process.stdout.write("\x1b[2J\x1b[H");
+        }
+        setTerminalColumns(process.stdout.columns || 80);
+        setTerminalRows(process.stdout.rows || 24);
+      }, 60);
     };
     process.stdout.on("resize", onResize);
     return () => {
+      if (resizeTimer) {
+        clearTimeout(resizeTimer);
+      }
       process.stdout.off("resize", onResize);
     };
   }, []);
@@ -1544,13 +1578,7 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
     : "not configured";
 
   return (
-    <Box
-      flexDirection="column"
-      justifyContent="space-between"
-      minHeight={Math.max((process.stdout.rows || 24) - 1, 18)}
-      paddingX={1}
-      paddingY={0}
-    >
+    <Box flexDirection="column" paddingX={1} paddingY={0}>
       {/* 1. HeaderBar (active state only) */}
       {hasTurns && (
         <Box
@@ -1594,6 +1622,7 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
           uiMode={uiMode}
           backendBadge={backendBadge}
           columns={terminalColumns}
+          rows={terminalRows}
           sessionKey={sessionKeyRef.current}
           skills={installedSkills}
         />
@@ -1709,6 +1738,9 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
               setSetupInitialProvider(undefined);
               if (setup.model) {
                 setActiveModel(setup.model);
+              }
+              if (setup.thinkingDefault) {
+                setReasoningEffort(mapThinkingDefaultToEffort(setup.thinkingDefault));
               }
               setModal("none");
               setMessages((prev) => [

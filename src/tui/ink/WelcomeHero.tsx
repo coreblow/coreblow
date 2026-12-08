@@ -26,6 +26,7 @@ const CORE_ORANGE = "#E95420";
 const SLASH_COMMANDS = ["model", "sessions", "desktop", "pool", "help"] as const;
 const QUICK_COMMANDS = ["model", "resume", "plan", "skills", "help"] as const;
 const WIDE_DASHBOARD_MIN_COLUMNS = 94;
+const WIDE_DASHBOARD_MIN_ROWS = 30;
 
 const COREBLOW_TOOLSETS: ReadonlyArray<{ group: string; tools: string }> = [
   { group: "browser", tools: "browser_navigate, browser_snapshot, browser_click" },
@@ -47,6 +48,7 @@ export interface WelcomeHeroProps {
   uiMode: "basic" | "pro";
   backendBadge: string;
   columns?: number;
+  rows?: number;
   version?: string;
   cwd?: string;
   sessionKey?: string;
@@ -230,6 +232,7 @@ export const WelcomeHero: React.FC<WelcomeHeroProps> = ({
   uiMode,
   backendBadge,
   columns = process.stdout.columns || 80,
+  rows = process.stdout.isTTY ? process.stdout.rows || 24 : 40,
   version = VERSION,
   cwd = process.cwd(),
   sessionKey = "main",
@@ -243,9 +246,11 @@ export const WelcomeHero: React.FC<WelcomeHeroProps> = ({
       ? "not configured"
       : trimmedModel.split("/").pop() || trimmedModel;
   const isHealthy = backendBadge === "Local" || backendBadge.startsWith("Gateway :");
-  const showWideDashboard = columns >= WIDE_DASHBOARD_MIN_COLUMNS;
+  const showWideDashboard =
+    columns >= WIDE_DASHBOARD_MIN_COLUMNS && rows >= WIDE_DASHBOARD_MIN_ROWS;
   const isNarrow = columns < 64;
-  const skillGroups = groupInstalledSkills(skills);
+  const maxSkillGroups = rows >= 34 ? 6 : 3;
+  const skillGroups = groupInstalledSkills(skills).slice(0, maxSkillGroups);
   const shortSession = sessionKey.split(":").pop() || sessionKey;
 
   if (showWideDashboard) {
@@ -253,8 +258,9 @@ export const WelcomeHero: React.FC<WelcomeHeroProps> = ({
     const spiralWidth = SPIRAL_DIMENSIONS[spiralSize].width;
     const leftBudget = Math.max(30, spiralWidth);
     const columnGutter = columns >= 104 ? 5 : 3;
-    const innerAvailable = Math.max(88, columns - 6);
-    const contentWidth = Math.min(innerAvailable, 108);
+    // Account for CoreBlowApp paddingX(2) + WelcomeHero outer paddingX(2) + bordered box paddingX(4).
+    const maxSafeWidth = Math.max(40, columns - 8);
+    const contentWidth = Math.min(maxSafeWidth, 108);
     const sessionLinePrefix = ` · Session: ${shortSession}`;
     const cwdBudget = Math.max(10, leftBudget - sessionLinePrefix.length);
     const displayCwd = truncateDisplayPath(abbreviateHomePath(cwd), cwdBudget);
