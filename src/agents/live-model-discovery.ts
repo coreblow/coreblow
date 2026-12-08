@@ -1,6 +1,8 @@
+import { KNOWN_AUTH_PROVIDERS } from "../commands/auth/known-providers.js";
 import { loadConfig, type CoreBlowConfig } from "../config/config.js";
 import { resolveAgentModelPrimaryValue } from "../config/model-input.js";
 import { resolveCoreBlowScopedEnv } from "../config/state-env.js";
+import { CURATED_MODELS_BY_PROVIDER } from "../tui/ink/first-run-wizard-data.js";
 import { splitModelRef } from "../tui/ink/model-picker-utils.js";
 import type { TuiModelChoice } from "../tui/tui-backend.js";
 import { loadPersistedAuthProfileStore } from "./auth-profiles/persisted.js";
@@ -287,7 +289,9 @@ export async function discoverLiveReadyModels(params?: {
   }
 
   // 3. Cloud providers with active env API keys or saved auth profiles
+  const coveredCloudProviders = new Set<string>();
   for (const spec of CLOUD_PROVIDER_ENV_KEYS) {
+    coveredCloudProviders.add(spec.provider);
     const matchedEnvKey = spec.envKeys.find((k) => Boolean(env[k]?.trim()));
     const hasAuthProfile =
       authProfileProviders.has(spec.provider) ||
@@ -304,6 +308,34 @@ export async function discoverLiveReadyModels(params?: {
         provider: spec.provider,
         reasoning: preset.reasoning,
       });
+    }
+  }
+
+  // 3b. All additional bundled providers from canonical KNOWN_AUTH_PROVIDERS (Xiaomi MiMo, Qwen, Z.AI, Fireworks, etc.)
+  for (const known of KNOWN_AUTH_PROVIDERS) {
+    if (coveredCloudProviders.has(known.id)) {
+      continue;
+    }
+    const matchedEnvKey = known.envVar && env[known.envVar]?.trim() ? known.envVar : undefined;
+    const hasAuthProfile =
+      authProfileProviders.has(known.id) ||
+      authProfileProviders.has(normalizeProviderLookup(known.id));
+    if (!matchedEnvKey && !hasAuthProfile) {
+      continue;
+    }
+    const source = matchedEnvKey ? `env:${matchedEnvKey}` : "auth-profiles";
+    const group = ensureGroup(known.id, known.name, source);
+    if (group.models.length === 0) {
+      const defaults = CURATED_MODELS_BY_PROVIDER[known.id] ?? [];
+      for (const presetId of defaults) {
+        addModel(group, {
+          id: presetId,
+          name: presetId.startsWith(`${known.id}/`)
+            ? presetId.slice(`${known.id}/`.length)
+            : presetId,
+          provider: known.id,
+        });
+      }
     }
   }
 

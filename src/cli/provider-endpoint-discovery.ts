@@ -1,9 +1,11 @@
 /**
- * Shared model discovery helpers for Custom OpenAI-Compatible Endpoints
- * and Local Ollama instances. Used by both Ink TUI (FirstRunWizard)
- * and Gateway microkernel HTTP routes so Desktop, CLI, and TUI share
- * identical endpoint probing behavior.
+ * Shared model discovery helpers for Custom OpenAI-Compatible Endpoints,
+ * Local Ollama instances, and Cloud/Local LLM providers. Used by both Ink TUI
+ * (FirstRunWizard) and Gateway microkernel HTTP routes so Desktop, CLI, and TUI
+ * share identical endpoint probing behavior.
  */
+
+import { KNOWN_AUTH_PROVIDERS } from "../commands/auth/known-providers.js";
 
 export const CURATED_OLLAMA_MODELS: readonly string[] = [
   "ollama/llama3.3",
@@ -331,4 +333,167 @@ export async function fetchOllamaEndpointModels(
     clearTimeout(timer);
     callerSignal?.removeEventListener("abort", onCallerAbort);
   }
+}
+
+function prefixProviderModelId(providerId: string, rawId: string): string {
+  const cleaned = rawId.trim().replace(/^models\//, "");
+  if (!cleaned) {
+    return "";
+  }
+  const prefix = `${providerId}/`;
+  return cleaned.startsWith(prefix) ? cleaned : `${prefix}${cleaned}`;
+}
+
+const XIAOMI_TOKEN_PLAN_ENDPOINTS = [
+  "https://token-plan-sgp.xiaomimimo.com/v1",
+  "https://token-plan-ams.xiaomimimo.com/v1",
+  "https://token-plan-cn.xiaomimimo.com/v1",
+] as const;
+
+/**
+ * Fetches live available models directly from a configured cloud or local provider API
+ * (OpenAI-compatible `/models`, Anthropic `/v1/models`, or Google Gemini `/v1beta/models`),
+ * enforcing SSRF and redirect validation on every request.
+ */
+export async function fetchProviderLiveModels(params: {
+  providerId: string;
+  apiKey?: string;
+  baseUrl?: string;
+  fetchImpl?: typeof fetch;
+  signal?: AbortSignal;
+}): Promise<{ models: string[]; resolvedBaseUrl?: string; error?: string }> {
+  const fetchImpl = params.fetchImpl ?? globalThis.fetch;
+  const providerId = params.providerId.trim().toLowerCase();
+  const known = KNOWN_AUTH_PROVIDERS.find((p) => p.id === providerId);
+  const resolvedBaseUrl = params.baseUrl?.trim() || known?.apiBaseUrl;
+  const protocol = known?.modelsProtocol ?? "openai";
+  const trimmedKey = params.apiKey?.trim();
+
+  if (!resolvedBaseUrl) {
+    return { models: [], error: "No live models endpoint defined for provider" };
+  }
+
+  if (params.signal?.aborted) {
+    return { models: [] };
+  }
+
+  const validated = validateProviderDiscoveryUrl(resolvedBaseUrl);
+  if (!validated.ok) {
+    return { models: [], error: validated.error };
+  }
+
+  if (protocol === "anthropic") {
+    const endpoint = `${validated.normalizedUrl}/models`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4500);
+    const onAbort = () => controller.abort();
+    params.signal?.addEventListener("abort", onAbort, { once: true });
+    try {
+      const headers: Record<string, string> = {
+        Accept: "application/json",
+        "anthropic-version": "2023-06-01",
+      };
+      if (trimmedKey) {
+        headers["x-api-key"] = trimmedKey;
+      }
+      const res = await fetchWithValidatedRedirects(
+        endpoint,
+        { headers, signal: controller.signal },
+        fetchImpl,
+      );
+      if (!res.ok) {
+        return { models: [], error: `HTTP ${res.status}` };
+      }
+      const payload: unknown = await res.json();
+      const rawIds = extractEndpointModelIds(payload);
+      if (rawIds.length === 0) {
+        return { models: [], error: "No models returned by Anthropic API" };
+      }
+      return { models: rawIds.map((id) => prefixProviderModelId("anthropic", id)).filter(Boolean) };
+    } catch (err) {
+      return { models: [], error: err instanceof Error ? err.message : String(err) };
+    } finally {
+      clearTimeout(timer);
+      params.signal?.removeEventListener("abort", onAbort);
+    }
+  }
+
+  if (protocol === "google") {
+    const endpoint = `${validated.normalizedUrl}/models`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4500);
+    const onAbort = () => controller.abort();
+    params.signal?.addEventListener("abort", onAbort, { once: true });
+    try {
+      const headers: Record<string, string> = { Accept: "application/json" };
+      if (trimmedKey) {
+        headers["x-goog-api-key"] = trimmedKey;
+      }
+      const res = await fetchWithValidatedRedirects(
+        endpoint,
+        { headers, signal: controller.signal },
+        fetchImpl,
+      );
+      if (!res.ok) {
+        return { models: [], error: `HTTP ${res.status}` };
+      }
+      const payload = (await res.json()) as {
+        models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>;
+      };
+      const items = Array.isArray(payload?.models) ? payload.models : [];
+      const filtered = items
+        .filter((entry) => {
+          if (!entry?.name) return false;
+          if (!Array.isArray(entry.supportedGenerationMethods)) return true;
+          return entry.supportedGenerationMethods.includes("generateContent");
+        })
+        .map((entry) => prefixProviderModelId("google", entry.name!))
+        .filter(Boolean);
+      if (filtered.length === 0) {
+        return { models: [], error: "No generateContent models returned by Gemini API" };
+      }
+      return { models: Array.from(new Set(filtered)) };
+    } catch (err) {
+      return { models: [], error: err instanceof Error ? err.message : String(err) };
+    } finally {
+      clearTimeout(timer);
+      params.signal?.removeEventListener("abort", onAbort);
+    }
+  }
+
+  // Standard OpenAI-compatible `/models` discovery (Xiaomi MiMo, OpenAI, OpenRouter, DeepSeek, Groq, etc.)
+  const candidateBaseUrls: string[] = [];
+  if (providerId === "xiaomi" && !params.baseUrl?.trim()) {
+    const isTokenPlanKey = Boolean(trimmedKey && /^(?:tp|ttp)-/i.test(trimmedKey));
+    if (isTokenPlanKey) {
+      candidateBaseUrls.push(...XIAOMI_TOKEN_PLAN_ENDPOINTS, validated.normalizedUrl);
+    } else {
+      candidateBaseUrls.push(validated.normalizedUrl, ...XIAOMI_TOKEN_PLAN_ENDPOINTS);
+    }
+  } else {
+    candidateBaseUrls.push(validated.normalizedUrl);
+  }
+
+  let lastError: string | undefined;
+  for (const candidateBase of candidateBaseUrls) {
+    if (params.signal?.aborted) {
+      return { models: [] };
+    }
+    const result = await fetchCustomEndpointModels(
+      candidateBase,
+      trimmedKey,
+      fetchImpl,
+      params.signal,
+    );
+    if (result.models.length > 0) {
+      return {
+        models: Array.from(
+          new Set(result.models.map((id) => prefixProviderModelId(providerId, id)).filter(Boolean)),
+        ),
+        resolvedBaseUrl: candidateBase,
+      };
+    }
+    lastError = result.error ?? lastError;
+  }
+  return { models: [], error: lastError };
 }

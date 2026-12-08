@@ -5,6 +5,7 @@ import { PassThrough } from "node:stream";
 import { render } from "ink";
 import React from "react";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
+import { discoverLiveReadyModels } from "../../agents/live-model-discovery.js";
 import { validateProviderDiscoveryUrl } from "../../cli/provider-endpoint-discovery.js";
 import {
   isProviderConfigured,
@@ -22,7 +23,12 @@ import {
   writeConfigFile,
 } from "../../config/config.js";
 import type { CoreBlowConfig } from "../../config/types.js";
-import { FirstRunWizard, WIZARD_PROVIDERS, fetchCustomEndpointModels } from "./FirstRunWizard.js";
+import {
+  FirstRunWizard,
+  WIZARD_PROVIDERS,
+  fetchCustomEndpointModels,
+  fetchProviderLiveModels,
+} from "./FirstRunWizard.js";
 
 function stripAnsi(value: string): string {
   return value.replace(/\x1b\[[0-9;]*m/g, "");
@@ -878,5 +884,173 @@ describe("FirstRunWizard setup-state", () => {
     expect(res.models).toEqual([]);
     expect(res.error).toContain("Redirect blocked");
     expect(redirectFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("auto-syncs live models from Xiaomi MiMo /v1/models in FirstRunWizard and persists provider config for runtime discovery", async () => {
+    const fetchMock = vi.fn().mockImplementation((url: string) => {
+      if (url === "https://api.xiaomimimo.com/v1/models") {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              object: "list",
+              data: [
+                { id: "mimo-v2-pro" },
+                { id: "mimo-v2-omni" },
+                { id: "mimo-v2-flash" },
+              ],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          ),
+        );
+      }
+      return Promise.resolve(new Response("Not Found", { status: 404 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const onComplete = vi.fn();
+    const h = createWizardHarness({ onComplete, initialProviderId: "xiaomi" });
+    await h.waitFor(() => h.plainLastChunk().includes("Enter API Key for Xiaomi MiMo"));
+
+    await h.sendAndWait("sk-xiaomi-live-key", () =>
+      h.plainLastChunk().includes("•".repeat("sk-xiaomi-live-key".length)),
+    );
+    await h.sendAndWait("\r", () =>
+      h.plainLastChunk().includes("✓ Synced 3 live models from Xiaomi MiMo"),
+    );
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://api.xiaomimimo.com/v1/models",
+      expect.objectContaining({
+        headers: expect.objectContaining({ Authorization: "Bearer sk-xiaomi-live-key" }),
+      }),
+    );
+    expect(h.plainLastChunk()).toContain("xiaomi/mimo-v2-pro");
+    expect(h.plainLastChunk()).toContain("xiaomi/mimo-v2-omni");
+    expect(h.plainLastChunk()).toContain("xiaomi/mimo-v2-flash");
+
+    // Pick second live-synced model (xiaomi/mimo-v2-omni)
+    await h.sendAndWait("\x1b[B", () =>
+      h.plainLastChunk().includes("→ (●) xiaomi/mimo-v2-omni"),
+    );
+    await h.sendAndWait("\r", () => onComplete.mock.calls.length === 1);
+
+    expect(onComplete).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider: "xiaomi",
+        apiKey: "sk-xiaomi-live-key",
+        model: "xiaomi/mimo-v2-omni",
+        discoveredModels: [
+          "xiaomi/mimo-v2-pro",
+          "xiaomi/mimo-v2-omni",
+          "xiaomi/mimo-v2-flash",
+        ],
+      }),
+    );
+
+    const envContent = fs.readFileSync(path.join(tempDir, ".env"), "utf8");
+    expect(envContent).toContain("XIAOMI_API_KEY=sk-xiaomi-live-key");
+
+    const cfg = loadConfig();
+    expect(cfg.agents?.defaults?.model).toEqual({ primary: "xiaomi/mimo-v2-omni" });
+    expect(cfg.models?.providers?.xiaomi).toMatchObject({
+      baseUrl: "https://api.xiaomimimo.com/v1",
+      api: "openai-completions",
+      apiKey: "sk-xiaomi-live-key",
+    });
+    const savedModelIds = (cfg.models?.providers?.xiaomi?.models ?? []).map((m) => m.id);
+    expect(savedModelIds).toEqual(
+      expect.arrayContaining(["mimo-v2-omni", "mimo-v2-pro", "mimo-v2-flash"]),
+    );
+
+    const discovery = await discoverLiveReadyModels({
+      config: cfg,
+      fetchFn: vi.fn().mockRejectedValue(new Error("no local ollama")) as unknown as typeof fetch,
+    });
+    const xiaomiGroup = discovery.providers.find((g) => g.id === "xiaomi");
+    expect(xiaomiGroup).toBeDefined();
+    expect(xiaomiGroup?.models.map((m) => m.id)).toEqual(
+      expect.arrayContaining([
+        "xiaomi/mimo-v2-omni",
+        "xiaomi/mimo-v2-pro",
+        "xiaomi/mimo-v2-flash",
+      ]),
+    );
+    h.instance.unmount();
+  });
+
+  it("supports Anthropic and Google Gemini live model discovery protocols via fetchProviderLiveModels", async () => {
+    const anthropicFetch = vi.fn().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          data: [{ id: "claude-sonnet-4-20250514" }, { id: "claude-3-5-haiku-latest" }],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+    const anthropicRes = await fetchProviderLiveModels({
+      providerId: "anthropic",
+      apiKey: "sk-ant-test-key",
+      fetchImpl: anthropicFetch as unknown as typeof fetch,
+    });
+    expect(anthropicRes.models).toEqual([
+      "anthropic/claude-sonnet-4-20250514",
+      "anthropic/claude-3-5-haiku-latest",
+    ]);
+    expect(anthropicFetch).toHaveBeenCalledWith(
+      "https://api.anthropic.com/v1/models",
+      expect.objectContaining({
+        headers: expect.objectContaining({
+          "x-api-key": "sk-ant-test-key",
+          "anthropic-version": "2023-06-01",
+        }),
+      }),
+    );
+
+    const googleFetch = vi.fn().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          models: [
+            { name: "models/gemini-2.5-pro", supportedGenerationMethods: ["generateContent"] },
+            { name: "models/text-embedding-004", supportedGenerationMethods: ["embedContent"] },
+            { name: "models/gemini-2.5-flash", supportedGenerationMethods: ["generateContent"] },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+    const googleRes = await fetchProviderLiveModels({
+      providerId: "google",
+      apiKey: "AIzaSy-test-key",
+      fetchImpl: googleFetch as unknown as typeof fetch,
+    });
+    expect(googleRes.models).toEqual(["google/gemini-2.5-pro", "google/gemini-2.5-flash"]);
+    expect(googleFetch).toHaveBeenCalledWith(
+      "https://generativelanguage.googleapis.com/v1beta/models",
+      expect.objectContaining({
+        headers: expect.objectContaining({ "x-goog-api-key": "AIzaSy-test-key" }),
+      }),
+    );
+
+    // Xiaomi MiMo Token Plan keys (tp- / ttp-) automatically detect regional token-plan endpoints
+    const xiaomiTpFetch = vi.fn().mockImplementation((url: string) => {
+      if (url === "https://token-plan-sgp.xiaomimimo.com/v1/models") {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              data: [{ id: "mimo-v2.6-pro" }, { id: "mimo-v2.6-flash" }],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          ),
+        );
+      }
+      return Promise.resolve(new Response("Unauthorized", { status: 401 }));
+    });
+    const xiaomiTpRes = await fetchProviderLiveModels({
+      providerId: "xiaomi",
+      apiKey: "tp-test-token-plan-key",
+      fetchImpl: xiaomiTpFetch as unknown as typeof fetch,
+    });
+    expect(xiaomiTpRes.models).toEqual(["xiaomi/mimo-v2.6-pro", "xiaomi/mimo-v2.6-flash"]);
+    expect(xiaomiTpRes.resolvedBaseUrl).toBe("https://token-plan-sgp.xiaomimimo.com/v1");
   });
 });

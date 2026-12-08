@@ -34,6 +34,7 @@ export interface ProviderSetupParams {
   apiKey?: string;
   baseUrl?: string;
   model?: string;
+  discoveredModels?: string[];
   theme?: "dark" | "light" | "auto";
   mode?: "basic" | "pro";
   securityPreset?: SetupSecurityPreset;
@@ -80,6 +81,9 @@ export function normalizeSetupModelId(provider: string, rawModel?: string): stri
       return undefined;
     }
     return trimmed.startsWith("custom/") ? trimmed : `custom/${trimmed}`;
+  }
+  if (provider && provider !== "blank" && !trimmed.includes("/")) {
+    return `${provider}/${trimmed}`;
   }
   return trimmed;
 }
@@ -429,25 +433,52 @@ export async function saveProviderSetup(params: ProviderSetupParams): Promise<vo
     const currentProviderConfig: Record<string, unknown> = {
       ...existingProviderConfig,
     };
-    if (trimmedBaseUrl) {
-      currentProviderConfig.baseUrl = trimmedBaseUrl;
+    const knownProvider = KNOWN_AUTH_PROVIDERS.find((p) => p.id === params.provider);
+    const nativeSdkProviders = new Set(["anthropic", "openai", "google", "openrouter"]);
+    const isManagedOpenAiCompatProvider =
+      params.provider === "custom" ||
+      (Boolean(knownProvider?.apiBaseUrl) &&
+        knownProvider?.modelsProtocol === "openai" &&
+        !nativeSdkProviders.has(params.provider));
+
+    const effectiveBaseUrl =
+      trimmedBaseUrl || (isManagedOpenAiCompatProvider ? knownProvider?.apiBaseUrl : undefined);
+    if (effectiveBaseUrl) {
+      currentProviderConfig.baseUrl = effectiveBaseUrl;
     }
     if (trimmedApiKey) {
       currentProviderConfig.apiKey = trimmedApiKey;
     }
-    if (params.provider === "custom") {
+    if (isManagedOpenAiCompatProvider) {
       currentProviderConfig.api =
         (typeof currentProviderConfig.api === "string" && currentProviderConfig.api.trim()) ||
         "openai-completions";
       const existingModels = Array.isArray(currentProviderConfig.models)
         ? [...(currentProviderConfig.models as Array<{ id?: string; name?: string }>)]
         : [];
-      if (normalizedModel) {
-        const modelId = normalizedModel.startsWith("custom/")
-          ? normalizedModel.slice("custom/".length)
-          : normalizedModel;
+      const providerPrefix = `${params.provider}/`;
+      const stripProviderPrefix = (raw: string): string => {
+        const cleaned = raw.trim();
+        return cleaned.startsWith(providerPrefix) ? cleaned.slice(providerPrefix.length) : cleaned;
+      };
+      const appendModelIfMissing = (raw: string) => {
+        const modelId = stripProviderPrefix(raw);
         if (modelId && !existingModels.some((entry) => entry?.id === modelId)) {
           existingModels.push({ id: modelId, name: modelId });
+        }
+      };
+      if (normalizedModel) {
+        appendModelIfMissing(normalizedModel);
+      }
+      if (Array.isArray(params.discoveredModels)) {
+        const maxSyncedModels = 50;
+        for (const discovered of params.discoveredModels) {
+          if (existingModels.length >= maxSyncedModels) {
+            break;
+          }
+          if (typeof discovered === "string" && discovered.trim()) {
+            appendModelIfMissing(discovered);
+          }
         }
       }
       currentProviderConfig.models = existingModels;

@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   fetchCustomEndpointModels,
   fetchOllamaEndpointModels,
+  fetchProviderLiveModels,
 } from "../../cli/provider-endpoint-discovery.js";
 import {
   detectConfiguredSetupState,
@@ -30,6 +31,7 @@ export {
   WIZARD_SETUP_PATHS,
   fetchCustomEndpointModels,
   fetchOllamaEndpointModels,
+  fetchProviderLiveModels,
 };
 
 export interface FirstRunWizardProps {
@@ -212,6 +214,8 @@ export const FirstRunWizard: React.FC<FirstRunWizardProps> = ({
   const [manualModel, setManualModel] = useState("");
   const [modelInputMode, setModelInputMode] = useState<"select" | "manual">("select");
   const [fetchedModels, setFetchedModels] = useState<string[]>([]);
+  const [modelsSyncedLive, setModelsSyncedLive] = useState(false);
+  const [discoveredBaseUrl, setDiscoveredBaseUrl] = useState<string | undefined>(undefined);
   const [fetchingModels, setFetchingModels] = useState(false);
   const [fetchModelNote, setFetchModelNote] = useState<string | null>(null);
   const userEditedManualRef = useRef(false);
@@ -246,43 +250,90 @@ export const FirstRunWizard: React.FC<FirstRunWizardProps> = ({
   const curatedModels = CURATED_MODELS_BY_PROVIDER[selectedProvider.id] ?? ["coreblow/native"];
   const selectableModels = isCustomProvider
     ? fetchedModels
-    : isOllamaProvider && fetchedModels.length > 0
+    : fetchedModels.length > 0
       ? fetchedModels
       : curatedModels;
 
   useEffect(() => {
-    if (step !== "model" || (!isCustomProvider && !isOllamaProvider)) {
+    if (step !== "model") {
       return;
     }
-    const targetUrl = isCustomProvider ? baseUrl.trim() : ollamaHost.trim();
-    if (!targetUrl) {
-      return;
-    }
-    let cancelled = false;
-    setFetchingModels(true);
-    setFetchModelNote(null);
+    const targetUrl = isCustomProvider
+      ? baseUrl.trim()
+      : isOllamaProvider
+        ? ollamaHost.trim()
+        : selectedProvider.apiBaseUrl?.trim() ?? "";
+
     setFetchedModels([]);
+    setModelsSyncedLive(false);
+    setDiscoveredBaseUrl(undefined);
+    setFetchModelNote(null);
     setModelIndex(0);
     setModelInputMode(isCustomProvider ? "manual" : "select");
     userEditedManualRef.current = false;
 
-    const fetcher = isCustomProvider
-      ? fetchCustomEndpointModels(targetUrl, apiKey.trim() || undefined)
-      : fetchOllamaEndpointModels(targetUrl);
+    if (!targetUrl) {
+      setFetchingModels(false);
+      return;
+    }
 
-    void fetcher.then((result) => {
+    let cancelled = false;
+    const controller = new AbortController();
+    setFetchingModels(true);
+
+    const discover = async (): Promise<{
+      models: string[];
+      live: boolean;
+      resolvedBaseUrl?: string;
+      error?: string;
+    }> => {
+      if (isCustomProvider) {
+        const res = await fetchCustomEndpointModels(
+          targetUrl,
+          apiKey.trim() || undefined,
+          undefined,
+          controller.signal,
+        );
+        return { models: res.models, live: res.models.length > 0, error: res.error };
+      }
+      if (isOllamaProvider) {
+        const res = await fetchOllamaEndpointModels(targetUrl, undefined, controller.signal);
+        return {
+          models: res.models,
+          live: res.models.length > 0 && !res.fallback,
+          error: res.error,
+        };
+      }
+      const res = await fetchProviderLiveModels({
+        providerId: selectedProvider.id,
+        apiKey: apiKey.trim() || undefined,
+        signal: controller.signal,
+      });
+      return {
+        models: res.models,
+        live: res.models.length > 0,
+        resolvedBaseUrl: res.resolvedBaseUrl,
+        error: res.error,
+      };
+    };
+
+    void discover().then((result) => {
       if (cancelled) {
         return;
       }
       setFetchingModels(false);
       if (result.models.length > 0) {
         setFetchedModels(result.models);
+        setModelsSyncedLive(result.live);
+        setDiscoveredBaseUrl(result.resolvedBaseUrl);
         setModelIndex(0);
         if (!userEditedManualRef.current) {
           setModelInputMode("select");
         }
-        setFetchModelNote(null);
+        setFetchModelNote(result.live ? null : (result.error ?? null));
       } else {
+        setModelsSyncedLive(false);
+        setDiscoveredBaseUrl(undefined);
         setFetchModelNote(result.error ?? "no models returned");
         setModelInputMode(isCustomProvider ? "manual" : "select");
       }
@@ -290,8 +341,18 @@ export const FirstRunWizard: React.FC<FirstRunWizardProps> = ({
 
     return () => {
       cancelled = true;
+      controller.abort();
     };
-  }, [step, isCustomProvider, isOllamaProvider, baseUrl, ollamaHost, apiKey]);
+  }, [
+    step,
+    selectedProvider.id,
+    selectedProvider.apiBaseUrl,
+    isCustomProvider,
+    isOllamaProvider,
+    baseUrl,
+    ollamaHost,
+    apiKey,
+  ]);
 
   const persistAndComplete = useCallback(
     (params: ProviderSetupParams) => {
@@ -325,8 +386,13 @@ export const FirstRunWizard: React.FC<FirstRunWizardProps> = ({
           ? baseUrl.trim()
           : isOllamaProvider
             ? ollamaHost.trim() || DEFAULT_OLLAMA_HOST
-            : undefined,
+            : discoveredBaseUrl && discoveredBaseUrl !== selectedProvider.apiBaseUrl
+              ? discoveredBaseUrl
+              : undefined,
         model: chosenModel,
+        ...(modelsSyncedLive && fetchedModels.length > 0
+          ? { discoveredModels: fetchedModels }
+          : {}),
         mode,
         theme,
         securityPreset,
@@ -336,11 +402,15 @@ export const FirstRunWizard: React.FC<FirstRunWizardProps> = ({
       isFullSetup,
       persistAndComplete,
       selectedProvider.id,
+      selectedProvider.apiBaseUrl,
       isOllamaProvider,
       isCustomProvider,
       apiKey,
       baseUrl,
       ollamaHost,
+      discoveredBaseUrl,
+      modelsSyncedLive,
+      fetchedModels,
       mode,
       theme,
       securityPreset,
@@ -649,8 +719,13 @@ export const FirstRunWizard: React.FC<FirstRunWizardProps> = ({
               ? baseUrl.trim()
               : isOllamaProvider
                 ? ollamaHost.trim() || DEFAULT_OLLAMA_HOST
-                : undefined,
+                : discoveredBaseUrl && discoveredBaseUrl !== selectedProvider.apiBaseUrl
+                  ? discoveredBaseUrl
+                  : undefined,
             model: pendingModel,
+            ...(modelsSyncedLive && fetchedModels.length > 0
+              ? { discoveredModels: fetchedModels }
+              : {}),
             mode,
             theme,
             securityPreset,
@@ -895,12 +970,18 @@ export const FirstRunWizard: React.FC<FirstRunWizardProps> = ({
           </Text>
           {fetchingModels && (
             <Text color={inkPalette.accentSoft}>
-              {"  "}Fetching available models from endpoint...
+              {"  "}Fetching live models from {selectedProvider.label}...
             </Text>
           )}
-          {!fetchingModels && fetchModelNote && fetchedModels.length === 0 && (
+          {!fetchingModels && modelsSyncedLive && fetchedModels.length > 0 && (
+            <Text color={inkPalette.success}>
+              {"  "}✓ Synced {fetchedModels.length} live{" "}
+              {fetchedModels.length === 1 ? "model" : "models"} from {selectedProvider.label}
+            </Text>
+          )}
+          {!fetchingModels && fetchModelNote && !modelsSyncedLive && (
             <Text color={inkPalette.dim} dimColor>
-              {"  "}Could not auto-list models ({fetchModelNote})
+              {"  "}Could not auto-list live models ({fetchModelNote})
               {isCustomProvider ? " — enter Model ID manually:" : " — showing default list:"}
             </Text>
           )}
@@ -912,7 +993,7 @@ export const FirstRunWizard: React.FC<FirstRunWizardProps> = ({
               <RadioOptionList
                 items={modelRadioRows}
                 selectedIndex={modelIndex}
-                windowSize={8}
+                windowSize={12}
               />
             </>
           ) : (

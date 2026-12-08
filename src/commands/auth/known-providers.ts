@@ -1,3 +1,5 @@
+export type KnownAuthProviderModelsProtocol = "openai" | "anthropic" | "google";
+
 export type KnownAuthProvider = {
   id: string;
   name: string;
@@ -6,6 +8,8 @@ export type KnownAuthProvider = {
   envVar?: string;
   description?: string;
   category?: "cloud" | "local";
+  apiBaseUrl?: string;
+  modelsProtocol?: KnownAuthProviderModelsProtocol;
 };
 
 /**
@@ -22,6 +26,8 @@ export const KNOWN_AUTH_PROVIDERS: readonly KnownAuthProvider[] = [
     envVar: "OPENROUTER_API_KEY",
     description: "(Pay-per-use multi-model API aggregator)",
     category: "cloud",
+    apiBaseUrl: "https://openrouter.ai/api/v1",
+    modelsProtocol: "openai",
   },
   {
     id: "openai",
@@ -31,6 +37,8 @@ export const KNOWN_AUTH_PROVIDERS: readonly KnownAuthProvider[] = [
     envVar: "OPENAI_API_KEY",
     description: "(GPT / o-series via direct OpenAI API)",
     category: "cloud",
+    apiBaseUrl: "https://api.openai.com/v1",
+    modelsProtocol: "openai",
   },
   {
     id: "anthropic",
@@ -40,6 +48,8 @@ export const KNOWN_AUTH_PROVIDERS: readonly KnownAuthProvider[] = [
     envVar: "ANTHROPIC_API_KEY",
     description: "(Claude models via API key)",
     category: "cloud",
+    apiBaseUrl: "https://api.anthropic.com/v1",
+    modelsProtocol: "anthropic",
   },
   {
     id: "google",
@@ -49,6 +59,8 @@ export const KNOWN_AUTH_PROVIDERS: readonly KnownAuthProvider[] = [
     envVar: "GEMINI_API_KEY",
     description: "(Native Gemini API via AI Studio)",
     category: "cloud",
+    apiBaseUrl: "https://generativelanguage.googleapis.com/v1beta",
+    modelsProtocol: "google",
   },
   {
     id: "anthropic-vertex",
@@ -66,6 +78,8 @@ export const KNOWN_AUTH_PROVIDERS: readonly KnownAuthProvider[] = [
     envVar: "FIREWORKS_API_KEY",
     description: "(OpenAI-compatible fast direct model API)",
     category: "cloud",
+    apiBaseUrl: "https://api.fireworks.ai/inference/v1",
+    modelsProtocol: "openai",
   },
   {
     id: "groq",
@@ -75,6 +89,8 @@ export const KNOWN_AUTH_PROVIDERS: readonly KnownAuthProvider[] = [
     envVar: "GROQ_API_KEY",
     description: "(Ultra-fast LPU inference API)",
     category: "cloud",
+    apiBaseUrl: "https://api.groq.com/openai/v1",
+    modelsProtocol: "openai",
   },
   {
     id: "deepseek",
@@ -84,6 +100,8 @@ export const KNOWN_AUTH_PROVIDERS: readonly KnownAuthProvider[] = [
     envVar: "DEEPSEEK_API_KEY",
     description: "(V3, R1, coder, direct API)",
     category: "cloud",
+    apiBaseUrl: "https://api.deepseek.com/v1",
+    modelsProtocol: "openai",
   },
   {
     id: "mistral",
@@ -92,6 +110,8 @@ export const KNOWN_AUTH_PROVIDERS: readonly KnownAuthProvider[] = [
     envVar: "MISTRAL_API_KEY",
     description: "(Mistral Large & Codestral API)",
     category: "cloud",
+    apiBaseUrl: "https://api.mistral.ai/v1",
+    modelsProtocol: "openai",
   },
   {
     id: "xai",
@@ -101,6 +121,8 @@ export const KNOWN_AUTH_PROVIDERS: readonly KnownAuthProvider[] = [
     envVar: "XAI_API_KEY",
     description: "(Grok models via direct API)",
     category: "cloud",
+    apiBaseUrl: "https://api.x.ai/v1",
+    modelsProtocol: "openai",
   },
   {
     id: "moonshot",
@@ -110,6 +132,8 @@ export const KNOWN_AUTH_PROVIDERS: readonly KnownAuthProvider[] = [
     envVar: "MOONSHOT_API_KEY",
     description: "(Kimi K2 & Moonshot global / China API)",
     category: "cloud",
+    apiBaseUrl: "https://api.moonshot.ai/v1",
+    modelsProtocol: "openai",
   },
   {
     id: "kimi-coding",
@@ -119,6 +143,8 @@ export const KNOWN_AUTH_PROVIDERS: readonly KnownAuthProvider[] = [
     envVar: "KIMI_API_KEY",
     description: "(Kimi Coding Plan direct API)",
     category: "cloud",
+    apiBaseUrl: "https://api.kimi.com/coding/v1",
+    modelsProtocol: "openai",
   },
   {
     id: "qwen",
@@ -128,6 +154,8 @@ export const KNOWN_AUTH_PROVIDERS: readonly KnownAuthProvider[] = [
     envVar: "DASHSCOPE_API_KEY",
     description: "(Qwen Cloud / DashScope & Coding Plan API)",
     category: "cloud",
+    apiBaseUrl: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+    modelsProtocol: "openai",
   },
   {
     id: "zai",
@@ -136,6 +164,8 @@ export const KNOWN_AUTH_PROVIDERS: readonly KnownAuthProvider[] = [
     envVar: "ZAI_API_KEY",
     description: "(Zhipu GLM direct API)",
     category: "cloud",
+    apiBaseUrl: "https://api.z.ai/api/paas/v4",
+    modelsProtocol: "openai",
   },
   {
     id: "minimax",
@@ -144,14 +174,18 @@ export const KNOWN_AUTH_PROVIDERS: readonly KnownAuthProvider[] = [
     envVar: "MINIMAX_API_KEY",
     description: "(MiniMax global & coding plan API)",
     category: "cloud",
+    apiBaseUrl: "https://api.minimax.io/v1",
+    modelsProtocol: "openai",
   },
   {
     id: "xiaomi",
     name: "Xiaomi MiMo",
     docsUrl: "https://platform.xiaomimimo.com",
     envVar: "XIAOMI_API_KEY",
-    description: "(MiMo-V2.5 & V2 direct API)",
+    description: "(MiMo-V2 Pro, Omni & Flash direct API)",
     category: "cloud",
+    apiBaseUrl: "https://api.xiaomimimo.com/v1",
+    modelsProtocol: "openai",
   },
   {
     id: "tencent",
@@ -160,6 +194,8 @@ export const KNOWN_AUTH_PROVIDERS: readonly KnownAuthProvider[] = [
     envVar: "TENCENT_API_KEY",
     description: "(Hunyuan / TokenHub API)",
     category: "cloud",
+    apiBaseUrl: "https://tokenhub.tencentmaas.com/v1",
+    modelsProtocol: "openai",
   },
   {
     id: "stepfun",
@@ -168,6 +204,8 @@ export const KNOWN_AUTH_PROVIDERS: readonly KnownAuthProvider[] = [
     envVar: "STEPFUN_API_KEY",
     description: "(Step models & coding plan API)",
     category: "cloud",
+    apiBaseUrl: "https://api.stepfun.ai/v1",
+    modelsProtocol: "openai",
   },
   {
     id: "nvidia",
@@ -177,6 +215,8 @@ export const KNOWN_AUTH_PROVIDERS: readonly KnownAuthProvider[] = [
     envVar: "NVIDIA_API_KEY",
     description: "(Nemotron & open models via build.nvidia.com)",
     category: "cloud",
+    apiBaseUrl: "https://integrate.api.nvidia.com/v1",
+    modelsProtocol: "openai",
   },
   {
     id: "huggingface",
@@ -186,6 +226,8 @@ export const KNOWN_AUTH_PROVIDERS: readonly KnownAuthProvider[] = [
     envVar: "HUGGINGFACE_HUB_TOKEN",
     description: "(Inference Providers hub token)",
     category: "cloud",
+    apiBaseUrl: "https://router.huggingface.co/v1",
+    modelsProtocol: "openai",
   },
   {
     id: "together",
@@ -194,6 +236,8 @@ export const KNOWN_AUTH_PROVIDERS: readonly KnownAuthProvider[] = [
     envVar: "TOGETHER_API_KEY",
     description: "(Open-weights serverless inference API)",
     category: "cloud",
+    apiBaseUrl: "https://api.together.xyz/v1",
+    modelsProtocol: "openai",
   },
   {
     id: "deepinfra",
@@ -202,6 +246,8 @@ export const KNOWN_AUTH_PROVIDERS: readonly KnownAuthProvider[] = [
     envVar: "DEEPINFRA_API_KEY",
     description: "(100+ open models, pay-per-use)",
     category: "cloud",
+    apiBaseUrl: "https://api.deepinfra.com/v1/openai",
+    modelsProtocol: "openai",
   },
   {
     id: "perplexity",
@@ -211,6 +257,8 @@ export const KNOWN_AUTH_PROVIDERS: readonly KnownAuthProvider[] = [
     envVar: "PERPLEXITY_API_KEY",
     description: "(Sonar online search models API)",
     category: "cloud",
+    apiBaseUrl: "https://api.perplexity.ai",
+    modelsProtocol: "openai",
   },
   {
     id: "cerebras",
@@ -220,6 +268,8 @@ export const KNOWN_AUTH_PROVIDERS: readonly KnownAuthProvider[] = [
     envVar: "CEREBRAS_API_KEY",
     description: "(Wafer-scale ultra-fast inference API)",
     category: "cloud",
+    apiBaseUrl: "https://api.cerebras.ai/v1",
+    modelsProtocol: "openai",
   },
   {
     id: "arcee",
@@ -228,6 +278,8 @@ export const KNOWN_AUTH_PROVIDERS: readonly KnownAuthProvider[] = [
     envVar: "ARCEEAI_API_KEY",
     description: "(Trinity models, direct API)",
     category: "cloud",
+    apiBaseUrl: "https://api.arcee.ai/api/v1",
+    modelsProtocol: "openai",
   },
   {
     id: "kilocode",
@@ -236,6 +288,8 @@ export const KNOWN_AUTH_PROVIDERS: readonly KnownAuthProvider[] = [
     envVar: "KILOCODE_API_KEY",
     description: "(Kilo Gateway multi-model API)",
     category: "cloud",
+    apiBaseUrl: "https://api.kilo.ai/api/gateway",
+    modelsProtocol: "openai",
   },
   {
     id: "opencode",
@@ -276,6 +330,8 @@ export const KNOWN_AUTH_PROVIDERS: readonly KnownAuthProvider[] = [
     envVar: "AI_GATEWAY_API_KEY",
     description: "(Multi-model gateway aggregator)",
     category: "cloud",
+    apiBaseUrl: "https://ai-gateway.vercel.sh/v1",
+    modelsProtocol: "openai",
   },
   {
     id: "cloudflare-ai-gateway",
@@ -300,6 +356,8 @@ export const KNOWN_AUTH_PROVIDERS: readonly KnownAuthProvider[] = [
     envVar: "LITELLM_API_KEY",
     description: "(Managed or self-hosted LiteLLM proxy)",
     category: "cloud",
+    apiBaseUrl: "http://localhost:4000/v1",
+    modelsProtocol: "openai",
   },
   {
     id: "venice",
@@ -308,6 +366,8 @@ export const KNOWN_AUTH_PROVIDERS: readonly KnownAuthProvider[] = [
     envVar: "VENICE_API_KEY",
     description: "(Privacy-first inference API)",
     category: "cloud",
+    apiBaseUrl: "https://api.venice.ai/api/v1",
+    modelsProtocol: "openai",
   },
   {
     id: "chutes",
@@ -316,6 +376,8 @@ export const KNOWN_AUTH_PROVIDERS: readonly KnownAuthProvider[] = [
     envVar: "CHUTES_API_KEY",
     description: "(Serverless decentralized inference API)",
     category: "cloud",
+    apiBaseUrl: "https://llm.chutes.ai/v1",
+    modelsProtocol: "openai",
   },
   {
     id: "volcengine",
@@ -324,6 +386,8 @@ export const KNOWN_AUTH_PROVIDERS: readonly KnownAuthProvider[] = [
     envVar: "VOLCANO_ENGINE_API_KEY",
     description: "(Volcengine Ark direct API)",
     category: "cloud",
+    apiBaseUrl: "https://ark.cn-beijing.volces.com/api/v3",
+    modelsProtocol: "openai",
   },
   {
     id: "byteplus",
@@ -332,6 +396,8 @@ export const KNOWN_AUTH_PROVIDERS: readonly KnownAuthProvider[] = [
     envVar: "BYTEPLUS_API_KEY",
     description: "(BytePlus ModelArk global API)",
     category: "cloud",
+    apiBaseUrl: "https://ark.ap-southeast.bytepluses.com/api/v3",
+    modelsProtocol: "openai",
   },
   {
     id: "qianfan",
@@ -340,6 +406,8 @@ export const KNOWN_AUTH_PROVIDERS: readonly KnownAuthProvider[] = [
     envVar: "QIANFAN_API_KEY",
     description: "(ERNIE & Qianfan direct API)",
     category: "cloud",
+    apiBaseUrl: "https://qianfan.baidubce.com/v2",
+    modelsProtocol: "openai",
   },
   {
     id: "modelstudio",
@@ -348,6 +416,8 @@ export const KNOWN_AUTH_PROVIDERS: readonly KnownAuthProvider[] = [
     envVar: "MODELSTUDIO_API_KEY",
     description: "(Alibaba Cloud Model Studio API)",
     category: "cloud",
+    apiBaseUrl: "https://coding-intl.dashscope.aliyuncs.com/v1",
+    modelsProtocol: "openai",
   },
   {
     id: "lmstudio",
@@ -356,6 +426,8 @@ export const KNOWN_AUTH_PROVIDERS: readonly KnownAuthProvider[] = [
     envVar: "LM_API_TOKEN",
     description: "(Local desktop app with built-in model server)",
     category: "local",
+    apiBaseUrl: "http://localhost:1234/v1",
+    modelsProtocol: "openai",
   },
   {
     id: "vllm",
@@ -364,6 +436,8 @@ export const KNOWN_AUTH_PROVIDERS: readonly KnownAuthProvider[] = [
     envVar: "VLLM_API_KEY",
     description: "(Self-hosted high-throughput inference server)",
     category: "local",
+    apiBaseUrl: "http://127.0.0.1:8000/v1",
+    modelsProtocol: "openai",
   },
   {
     id: "sglang",
@@ -372,5 +446,7 @@ export const KNOWN_AUTH_PROVIDERS: readonly KnownAuthProvider[] = [
     envVar: "SGLANG_API_KEY",
     description: "(Self-hosted fast structured inference server)",
     category: "local",
+    apiBaseUrl: "http://127.0.0.1:30000/v1",
+    modelsProtocol: "openai",
   },
 ];

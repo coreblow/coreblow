@@ -16,6 +16,7 @@ export interface WizardProviderOption {
   envVar: string;
   placeholder: string;
   category: "cloud" | "local";
+  apiBaseUrl?: string;
 }
 
 export interface WizardInputKey {
@@ -81,6 +82,7 @@ export const WIZARD_PROVIDERS: ReadonlyArray<WizardProviderOption> = [
     placeholder:
       WIZARD_PROVIDER_PLACEHOLDERS[known.id] ?? (known.keyPrefix ? `${known.keyPrefix}...` : ""),
     category: known.category ?? ("cloud" as const),
+    ...(known.apiBaseUrl ? { apiBaseUrl: known.apiBaseUrl } : {}),
   })),
   {
     id: "ollama",
@@ -130,7 +132,7 @@ export const CURATED_MODELS_BY_PROVIDER: Record<string, string[]> = {
   qwen: ["qwen/qwen-max", "qwen/qwen-plus", "qwen/qwen2.5-coder-32b-instruct"],
   zai: ["zai/glm-4.5", "zai/glm-4-plus"],
   minimax: ["minimax/MiniMax-M1", "minimax/MiniMax-Text-01"],
-  xiaomi: ["xiaomi/mimo-v2.5", "xiaomi/mimo-v2-flash"],
+  xiaomi: ["xiaomi/mimo-v2-flash", "xiaomi/mimo-v2-pro", "xiaomi/mimo-v2-omni"],
   tencent: ["tencent/hunyuan-turbo-latest", "tencent/hunyuan-large"],
   stepfun: ["stepfun/step-2-16k", "stepfun/step-1-flash"],
   nvidia: ["nvidia/nvidia/llama-3.1-nemotron-70b-instruct", "nvidia/meta/llama-3.3-70b-instruct"],
