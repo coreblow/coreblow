@@ -45,7 +45,6 @@ type ProviderScope = "all" | "local_custom";
 
 type ProviderMenuItem =
   | { kind: "provider"; provider: WizardProviderOption }
-  | { kind: "environment"; label: string; description: string }
   | { kind: "cancel"; label: string; description: string };
 
 interface RadioOptionRow {
@@ -236,11 +235,6 @@ export const FirstRunWizard: React.FC<FirstRunWizardProps> = ({
         : WIZARD_PROVIDERS;
     return [
       ...filtered.map((provider): ProviderMenuItem => ({ kind: "provider", provider })),
-      {
-        kind: "environment",
-        label: "Workspace mode, theme & security preset...",
-        description: "",
-      },
       {
         kind: "cancel",
         label: "Leave unchanged",
@@ -455,12 +449,6 @@ export const FirstRunWizard: React.FC<FirstRunWizardProps> = ({
         setStatusNote(null);
         if (chosen.kind === "cancel") {
           onCancel?.();
-          return;
-        }
-        if (chosen.kind === "environment") {
-          setPendingModel(null);
-          setEnvRowIndex(0);
-          setStep("environment");
           return;
         }
         setSelectedProvider(chosen.provider);
