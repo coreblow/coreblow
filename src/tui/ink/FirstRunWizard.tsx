@@ -738,7 +738,7 @@ export const FirstRunWizard: React.FC<FirstRunWizardProps> = ({
   const activePresetOption =
     SECURITY_PRESET_OPTIONS.find((opt) => opt.id === securityPreset) ?? SECURITY_PRESET_OPTIONS[0]!;
 
-  const providerWindowSize = Math.max(12, Math.min(24, (process.stdout.rows || 32) - 10));
+  const providerWindowSize = Math.max(16, Math.min(36, (process.stdout.rows || 40) - 9));
   const bannerInnerWidth = 60;
   const bannerTitle = `◉ CoreBlow Setup Wizard  v${VERSION}`;
   const titlePadLeft = Math.max(2, Math.floor((bannerInnerWidth - bannerTitle.length) / 2));

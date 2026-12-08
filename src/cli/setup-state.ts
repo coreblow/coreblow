@@ -8,6 +8,7 @@ import {
   loadConfig,
   writeConfigFile,
 } from "../config/config.js";
+import { KNOWN_AUTH_PROVIDERS } from "../commands/auth/known-providers.js";
 import { resolveAgentModelPrimaryValue } from "../config/model-input.js";
 import { resolveStateDir } from "../config/paths.js";
 import { resolveCoreBlowScopedEnv } from "../config/state-env.js";
@@ -54,19 +55,13 @@ const SECURITY_PRESET_EXEC_CONFIG: Record<
 };
 
 const PROVIDER_ENV_KEYS: Record<string, string> = {
-  anthropic: "ANTHROPIC_API_KEY",
-  openai: "OPENAI_API_KEY",
-  google: "GEMINI_API_KEY",
+  ...Object.fromEntries(
+    KNOWN_AUTH_PROVIDERS.map((known) => [
+      known.id,
+      known.envVar ?? `${known.id.replace(/[^a-zA-Z0-9]/g, "_").toUpperCase()}_API_KEY`,
+    ]),
+  ),
   gemini: "GEMINI_API_KEY",
-  openrouter: "OPENROUTER_API_KEY",
-  groq: "GROQ_API_KEY",
-  deepseek: "DEEPSEEK_API_KEY",
-  mistral: "MISTRAL_API_KEY",
-  xai: "XAI_API_KEY",
-  moonshot: "MOONSHOT_API_KEY",
-  together: "TOGETHER_API_KEY",
-  perplexity: "PERPLEXITY_API_KEY",
-  cerebras: "CEREBRAS_API_KEY",
   ollama: "OLLAMA_HOST",
   custom: "COREBLOW_CUSTOM_API_KEY",
 };

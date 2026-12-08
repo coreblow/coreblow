@@ -106,11 +106,15 @@ function createWizardHarness(
     await waitFor(predicate, timeoutMs);
   };
 
-  const selectProvider = async (providerId: string) => {
-    const targetIdx = WIZARD_PROVIDERS.findIndex((p) => p.id === providerId);
+  const selectProvider = async (providerId: string, scope: "all" | "local" = "all") => {
+    const list =
+      scope === "local"
+        ? WIZARD_PROVIDERS.filter((p) => p.category === "local")
+        : WIZARD_PROVIDERS;
+    const targetIdx = list.findIndex((p) => p.id === providerId);
     expect(targetIdx).toBeGreaterThanOrEqual(0);
     for (let i = 1; i <= targetIdx; i += 1) {
-      const expectedLabel = WIZARD_PROVIDERS[i]!.label;
+      const expectedLabel = list[i]!.label;
       await sendAndWait("\x1b[B", () => plainLastChunk().includes(`→ (●) ${expectedLabel}`));
     }
   };
@@ -482,9 +486,7 @@ describe("FirstRunWizard setup-state", () => {
       h.plainLastChunk().includes("→ (●) Local models or Custom Endpoint"),
     );
     await h.sendAndWait("\r", () => h.plainLastChunk().includes("Select local or custom provider:"));
-    await h.sendAndWait("\x1b[B", () =>
-      h.plainLastChunk().includes("→ (●) Custom OpenAI-Compatible Endpoint"),
-    );
+    await h.selectProvider("custom", "local");
     await h.sendAndWait("\r", () => h.plainLastChunk().includes("Base URL:"));
     await h.sendAndWait("http://127.0.0.1:11434/v1", () =>
       h.plainLastChunk().includes("→ Base URL: http://127.0.0.1:11434/v1"),
@@ -544,9 +546,7 @@ describe("FirstRunWizard setup-state", () => {
       h.plainLastChunk().includes("→ (●) Local models or Custom Endpoint"),
     );
     await h.sendAndWait("\r", () => h.plainLastChunk().includes("Select local or custom provider:"));
-    await h.sendAndWait("\x1b[B", () =>
-      h.plainLastChunk().includes("→ (●) Custom OpenAI-Compatible Endpoint"),
-    );
+    await h.selectProvider("custom", "local");
     await h.sendAndWait("\r", () => h.plainLastChunk().includes("Base URL:"));
     await h.sendAndWait("http://localhost:20128/v1", () =>
       h.plainLastChunk().includes("→ Base URL: http://localhost:20128/v1"),
@@ -803,8 +803,22 @@ describe("FirstRunWizard setup-state", () => {
 
   it("opens directly to provider credentials when initialProviderId is supplied and exposes canonical KNOWN_AUTH_PROVIDERS", async () => {
     const providerIds = WIZARD_PROVIDERS.map((p) => p.id);
+    expect(providerIds.length).toBeGreaterThanOrEqual(40);
     expect(providerIds).toContain("google");
     expect(providerIds).not.toContain("gemini");
+    expect(providerIds).toContain("fireworks");
+    expect(providerIds).toContain("deepinfra");
+    expect(providerIds).toContain("nvidia");
+    expect(providerIds).toContain("huggingface");
+    expect(providerIds).toContain("qwen");
+    expect(providerIds).toContain("zai");
+    expect(providerIds).toContain("minimax");
+    expect(providerIds).toContain("amazon-bedrock");
+    expect(providerIds).toContain("microsoft-foundry");
+    expect(providerIds).toContain("vercel-ai-gateway");
+    expect(providerIds).toContain("lmstudio");
+    expect(providerIds).toContain("vllm");
+    expect(providerIds).toContain("sglang");
     expect(providerIds).toContain("deepseek");
     expect(providerIds).toContain("groq");
     expect(providerIds).toContain("openrouter");
