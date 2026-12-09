@@ -5,6 +5,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import type { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { loadCoreBlowNative } from "../../packages/native/index.js";
 import type { FileIdentityStat } from "./file-identity.js";
 
 export type PinnedWriteInput =
@@ -172,6 +173,19 @@ function parsePinnedIdentity(stdout: string): FileIdentityStat {
   return { dev, ino };
 }
 
+async function collectPinnedWriteBuffer(input: PinnedWriteInput): Promise<Buffer> {
+  if (input.kind === "buffer") {
+    return typeof input.data === "string"
+      ? Buffer.from(input.data, input.encoding ?? "utf8")
+      : input.data;
+  }
+  const chunks: Buffer[] = [];
+  for await (const chunk of input.stream) {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array | string));
+  }
+  return Buffer.concat(chunks);
+}
+
 export async function runPinnedWriteHelper(params: {
   rootPath: string;
   relativeParentPath: string;
@@ -180,6 +194,21 @@ export async function runPinnedWriteHelper(params: {
   mode: number;
   input: PinnedWriteInput;
 }): Promise<FileIdentityStat> {
+  const native = loadCoreBlowNative();
+  if (native) {
+    const buffer = await collectPinnedWriteBuffer(params.input);
+    return native.pinnedWriteFile(
+      {
+        rootPath: params.rootPath,
+        relativeParentPath: params.relativeParentPath,
+        basename: params.basename,
+        mkdir: params.mkdir,
+        mode: params.mode || 0o600,
+      },
+      buffer,
+    );
+  }
+
   const python = resolvePinnedWritePython();
   if (!python) {
     return runPinnedWriteFallback(params);
@@ -293,9 +322,8 @@ async function runPinnedWriteFallback(params: {
 
 import { createStandaloneSingleton } from "./service-patterns.js";
 export class FsPinnedWriteHelperService {
-  [Symbol.toStringTag] = 'FsPinnedWriteHelperService';
+  [Symbol.toStringTag] = "FsPinnedWriteHelperService";
 }
-
 
 const { getInstance: getFsPinnedWriteHelperService, __testing: __testing_fsPinnedWriteHelper } =
   createStandaloneSingleton({ create: () => new FsPinnedWriteHelperService(), defaultDeps: {} });

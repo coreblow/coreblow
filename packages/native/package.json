@@ -1,0 +1,48 @@
+{
+  "name": "@coreblow/native",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Optional N-API v9 Rust native acceleration bridge for CoreBlow with pure-TS fallback",
+  "files": [
+    "index.ts",
+    "coreblow-native.*.node"
+  ],
+  "type": "module",
+  "main": "./index.ts",
+  "types": "./index.ts",
+  "exports": {
+    ".": {
+      "types": "./index.ts",
+      "default": "./index.ts"
+    }
+  },
+  "optionalDependencies": {
+    "@coreblow/native-darwin-arm64": "0.1.0",
+    "@coreblow/native-darwin-x64": "0.1.0",
+    "@coreblow/native-linux-arm64-gnu": "0.1.0",
+    "@coreblow/native-linux-arm64-musl": "0.1.0",
+    "@coreblow/native-linux-x64-gnu": "0.1.0",
+    "@coreblow/native-linux-x64-musl": "0.1.0",
+    "@coreblow/native-win32-arm64-msvc": "0.1.0",
+    "@coreblow/native-win32-x64-msvc": "0.1.0"
+  },
+  "napi": {
+    "name": "coreblow-native",
+    "triples": {
+      "defaults": false,
+      "additional": [
+        "aarch64-apple-darwin",
+        "x86_64-apple-darwin",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-linux-musl",
+        "aarch64-unknown-linux-gnu",
+        "aarch64-unknown-linux-musl",
+        "x86_64-pc-windows-msvc",
+        "aarch64-pc-windows-msvc"
+      ]
+    }
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  }
+}

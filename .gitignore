@@ -65,3 +65,7 @@ src/canvas-host/a2ui/*.map
 apps/*/build/
 !apps/desktop/build/
 apps/shared/*/build/
+
+# Rust build artifacts & compiled N-API native binaries
+/target/
+*.node

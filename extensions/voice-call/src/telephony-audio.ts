@@ -1,6 +1,53 @@
+import { createRequire } from "node:module";
+
 const TELEPHONY_SAMPLE_RATE = 8000;
 const RESAMPLE_FILTER_TAPS = 31;
 const RESAMPLE_CUTOFF_GUARD = 0.94;
+
+interface NativeAudioBinding {
+  resamplePcm(input: Buffer, inputSampleRate: number, outputSampleRate: number): Buffer;
+  pcmToMulaw(pcm: Buffer): Buffer;
+}
+
+const extensionRequire = createRequire(import.meta.url);
+let cachedNativeAudio: NativeAudioBinding | null | undefined;
+
+function isNativeDisabled(): boolean {
+  const raw = process.env.COREBLOW_DISABLE_NATIVE?.trim().toLowerCase();
+  return raw === "1" || raw === "true" || raw === "yes";
+}
+
+function isNativeAudioBinding(candidate: unknown): candidate is NativeAudioBinding {
+  if (!candidate || typeof candidate !== "object") {
+    return false;
+  }
+  const record = candidate as Record<string, unknown>;
+  return typeof record.resamplePcm === "function" && typeof record.pcmToMulaw === "function";
+}
+
+function loadOptionalNativeAudio(): NativeAudioBinding | null {
+  if (isNativeDisabled()) {
+    return null;
+  }
+  if (cachedNativeAudio !== undefined) {
+    return cachedNativeAudio;
+  }
+  try {
+    const loaded: unknown = extensionRequire("@coreblow/native");
+    if (loaded && typeof loaded === "object" && "loadCoreBlowNative" in loaded) {
+      const loader = (loaded as { loadCoreBlowNative?: unknown }).loadCoreBlowNative;
+      if (typeof loader === "function") {
+        const binding: unknown = loader();
+        cachedNativeAudio = isNativeAudioBinding(binding) ? binding : null;
+        return cachedNativeAudio;
+      }
+    }
+  } catch {
+    // Optional native acceleration unavailable; fall back to pure TypeScript.
+  }
+  cachedNativeAudio = null;
+  return cachedNativeAudio;
+}
 
 function clamp16(value: number): number {
   return Math.max(-32768, Math.min(32767, value));
@@ -63,6 +110,11 @@ export function resamplePcmTo8k(input: Buffer, inputSampleRate: number): Buffer 
     return Buffer.alloc(0);
   }
 
+  const native = loadOptionalNativeAudio();
+  if (native) {
+    return native.resamplePcm(input, inputSampleRate, TELEPHONY_SAMPLE_RATE);
+  }
+
   const ratio = inputSampleRate / TELEPHONY_SAMPLE_RATE;
   const outputSamples = Math.floor(inputSamples / ratio);
   const output = Buffer.alloc(outputSamples * 2);
@@ -85,6 +137,10 @@ export function resamplePcmTo8k(input: Buffer, inputSampleRate: number): Buffer 
  * Convert 16-bit PCM to 8-bit mu-law (G.711).
  */
 export function pcmToMulaw(pcm: Buffer): Buffer {
+  const native = loadOptionalNativeAudio();
+  if (native) {
+    return native.pcmToMulaw(pcm);
+  }
   const samples = Math.floor(pcm.length / 2);
   const mulaw = Buffer.alloc(samples);
 

@@ -1,0 +1,15 @@
+[workspace]
+resolver = "2"
+members = ["crates/coreblow-native"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/coreblow/coreblow"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+opt-level = 3
+strip = "symbols"

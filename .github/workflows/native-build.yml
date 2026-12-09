@@ -1,0 +1,163 @@
+name: Native Build (napi-rs)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/coreblow-native/**"
+      - "packages/native/**"
+      - ".github/workflows/native-build.yml"
+  pull_request:
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/coreblow-native/**"
+      - "packages/native/**"
+      - ".github/workflows/native-build.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build ${{ matrix.triple }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - triple: darwin-arm64
+            target: aarch64-apple-darwin
+            os: macos-14
+            run_tests: true
+          - triple: darwin-x64
+            target: x86_64-apple-darwin
+            os: macos-14
+            run_tests: false
+          - triple: linux-x64-gnu
+            target: x86_64-unknown-linux-gnu
+            os: ubuntu-24.04
+            run_tests: true
+          - triple: linux-x64-musl
+            target: x86_64-unknown-linux-musl
+            os: ubuntu-24.04
+            run_tests: false
+            musl: true
+          - triple: linux-arm64-gnu
+            target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+            run_tests: true
+          - triple: linux-arm64-musl
+            target: aarch64-unknown-linux-musl
+            os: ubuntu-24.04-arm
+            run_tests: false
+            musl: true
+          - triple: win32-x64-msvc
+            target: x86_64-pc-windows-msvc
+            os: windows-latest
+            run_tests: true
+          - triple: win32-arm64-msvc
+            target: aarch64-pc-windows-msvc
+            os: windows-latest
+            run_tests: false
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install musl tools (Linux musl targets)
+        if: matrix.musl == true
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Run Rust unit tests
+        if: matrix.run_tests == true
+        run: cargo test --manifest-path crates/coreblow-native/Cargo.toml --target ${{ matrix.target }}
+
+      - name: Build N-API v9 binary
+        run: |
+          npx --yes @napi-rs/cli@2 build \
+            --platform \
+            --release \
+            --manifest-path crates/coreblow-native/Cargo.toml \
+            --target ${{ matrix.target }} \
+            packages/native
+
+      - name: Smoke test on Node 22+ (native + disabled fallback)
+        if: matrix.run_tests == true
+        shell: bash
+        run: |
+          node --experimental-strip-types -e '
+            import("./packages/native/index.ts").then(({ loadCoreBlowNative, resetCoreBlowNativeCacheForTest }) => {
+              const native = loadCoreBlowNative();
+              if (!native) throw new Error("Expected native binding to load on native runner");
+              const version = native.nativeVersion();
+              const pcm = Buffer.alloc(1600);
+              const mulaw = native.pcmToMulaw(pcm);
+              const decoded = native.mulawToPcm(mulaw);
+              if (mulaw.length !== 800 || decoded.length !== 1600) {
+                throw new Error(`Unexpected DSP output lengths: ${mulaw.length}, ${decoded.length}`);
+              }
+              process.env.COREBLOW_DISABLE_NATIVE = "1";
+              resetCoreBlowNativeCacheForTest();
+              if (loadCoreBlowNative() !== null) {
+                throw new Error("Expected COREBLOW_DISABLE_NATIVE=1 to disable native binding");
+              }
+              console.log(`Node smoke test passed (coreblow-native v${version})`);
+            });
+          '
+
+      - name: Setup Bun
+        if: matrix.run_tests == true && runner.os != 'Windows'
+        uses: oven-sh/setup-bun@v2
+
+      - name: Smoke test on Bun (native + disabled fallback)
+        if: matrix.run_tests == true && runner.os != 'Windows'
+        shell: bash
+        run: |
+          bun -e '
+            import { loadCoreBlowNative, resetCoreBlowNativeCacheForTest } from "./packages/native/index.ts";
+            const native = loadCoreBlowNative();
+            if (!native) throw new Error("Expected native binding to load under Bun");
+            const pcm = Buffer.alloc(1600);
+            const mulaw = native.pcmToMulaw(pcm);
+            if (mulaw.length !== 800) throw new Error(`Unexpected mulaw length: ${mulaw.length}`);
+            process.env.COREBLOW_DISABLE_NATIVE = "1";
+            resetCoreBlowNativeCacheForTest();
+            if (loadCoreBlowNative() !== null) {
+              throw new Error("Expected COREBLOW_DISABLE_NATIVE=1 to disable native binding under Bun");
+            }
+            console.log(`Bun smoke test passed (coreblow-native v${native.nativeVersion()})`);
+          '
+
+      - name: Upload native artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: coreblow-native-${{ matrix.triple }}
+          path: packages/native/coreblow-native.*.node
+          if-no-files-found: error

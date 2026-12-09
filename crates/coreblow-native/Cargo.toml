@@ -1,0 +1,20 @@
+[package]
+name = "coreblow-native"
+description = "Consolidated N-API v9 native acceleration crate for CoreBlow"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+napi = { version = "2", default-features = false, features = ["napi9"] }
+napi-derive = "2"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "0.38", features = ["fs"] }
+
+[build-dependencies]
+napi-build = "2"

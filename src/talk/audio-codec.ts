@@ -1,3 +1,5 @@
+import { loadCoreBlowNative } from "../../packages/native/index.js";
+
 const TELEPHONY_SAMPLE_RATE = 8000;
 const RESAMPLE_FILTER_TAPS = 31;
 const RESAMPLE_CUTOFF_GUARD = 0.94;
@@ -60,6 +62,11 @@ export function resamplePcm(
     return Buffer.alloc(0);
   }
 
+  const native = loadCoreBlowNative();
+  if (native) {
+    return native.resamplePcm(input, inputSampleRate, outputSampleRate);
+  }
+
   const ratio = inputSampleRate / outputSampleRate;
   const outputSamples = Math.floor(inputSamples / ratio);
   const output = Buffer.alloc(outputSamples * 2);
@@ -82,6 +89,10 @@ export function resamplePcmTo8k(input: Buffer, inputSampleRate: number): Buffer 
 }
 
 export function pcmToMulaw(pcm: Buffer): Buffer {
+  const native = loadCoreBlowNative();
+  if (native) {
+    return native.pcmToMulaw(pcm);
+  }
   const samples = Math.floor(pcm.length / 2);
   const mulaw = Buffer.alloc(samples);
 
@@ -94,6 +105,10 @@ export function pcmToMulaw(pcm: Buffer): Buffer {
 }
 
 export function mulawToPcm(mulaw: Buffer): Buffer {
+  const native = loadCoreBlowNative();
+  if (native) {
+    return native.mulawToPcm(mulaw);
+  }
   const pcm = Buffer.alloc(mulaw.length * 2);
   for (let i = 0; i < mulaw.length; i += 1) {
     pcm.writeInt16LE(clamp16(mulawToLinear(mulaw[i] ?? 0)), i * 2);
