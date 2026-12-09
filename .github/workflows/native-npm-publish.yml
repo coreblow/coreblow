@@ -1,0 +1,299 @@
+name: Native NPM Publish (@coreblow/native-*)
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Run npm publish with --dry-run safety (set false to execute real publish)"
+        required: true
+        default: true
+        type: boolean
+      use_provenance:
+        description: "Use OIDC Trusted Publishing (--provenance). Set false to fall back to NODE_AUTH_TOKEN for first-time bootstrap."
+        required: true
+        default: true
+        type: boolean
+      version_override:
+        description: "Optional SemVer version override for all 8 @coreblow/native-<triple> packages (defaults to Cargo.toml / packages/native/package.json)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-npm-publish-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: "22.x"
+
+jobs:
+  build-matrix:
+    name: Build & Stage ${{ matrix.triple }}
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - triple: darwin-arm64
+            target: aarch64-apple-darwin
+            os: macos-14
+            exe_ext: ""
+            cdylib_name: libcoreblow_native.dylib
+          - triple: darwin-x64
+            target: x86_64-apple-darwin
+            os: macos-14
+            exe_ext: ""
+            cdylib_name: libcoreblow_native.dylib
+          - triple: linux-x64-gnu
+            target: x86_64-unknown-linux-gnu
+            os: ubuntu-24.04
+            exe_ext: ""
+            cdylib_name: libcoreblow_native.so
+          - triple: linux-x64-musl
+            target: x86_64-unknown-linux-musl
+            os: ubuntu-24.04
+            musl: true
+            exe_ext: ""
+            cdylib_name: libcoreblow_native.so
+          - triple: linux-arm64-gnu
+            target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+            exe_ext: ""
+            cdylib_name: libcoreblow_native.so
+          - triple: linux-arm64-musl
+            target: aarch64-unknown-linux-musl
+            os: ubuntu-24.04-arm
+            musl: true
+            exe_ext: ""
+            cdylib_name: libcoreblow_native.so
+          - triple: win32-x64-msvc
+            target: x86_64-pc-windows-msvc
+            os: windows-latest
+            exe_ext: ".exe"
+            cdylib_name: coreblow_native.dll
+          - triple: win32-arm64-msvc
+            target: aarch64-pc-windows-msvc
+            os: windows-latest
+            exe_ext: ".exe"
+            cdylib_name: coreblow_native.dll
+
+    steps:
+      - name: Validate optional version_override format
+        shell: bash
+        env:
+          VERSION_OVERRIDE: ${{ inputs.version_override }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${VERSION_OVERRIDE}" ]] && [[ ! "${VERSION_OVERRIDE}" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(alpha|beta|rc)\.(0|[1-9][0-9]*))?$ ]]; then
+            echo "::error::Invalid version_override SemVer format: ${VERSION_OVERRIDE}"
+            exit 1
+          fi
+
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Setup Rust toolchain
+        if: matrix.musl != true
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Cargo artifacts
+        if: matrix.musl != true
+        uses: Swatinem/rust-cache@v2
+
+      - name: Setup Node.js
+        uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Build N-API v9 cdylib (coreblow-native)
+        if: matrix.musl != true
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --release -p coreblow-native --target "${{ matrix.target }}"
+          ls -lh "target/${{ matrix.target }}/release/${{ matrix.cdylib_name }}"
+
+      - name: Build coreblow-execd sidecar binary
+        if: matrix.musl != true
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --release -p coreblow-execd --target "${{ matrix.target }}"
+          ls -lh "target/${{ matrix.target }}/release/coreblow-execd${{ matrix.exe_ext }}"
+
+      - name: Build N-API v9 cdylib and coreblow-execd (Linux musl in native Alpine container)
+        if: matrix.musl == true
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            -v "${{ github.workspace }}:/work" \
+            -w /work \
+            -e HOST_UID="$(id -u)" \
+            -e HOST_GID="$(id -g)" \
+            -e TARGET="${{ matrix.target }}" \
+            rust:alpine sh -eu -c '
+              apk add --no-cache musl-dev gcc >/dev/null
+              RUSTFLAGS="-C target-feature=-crt-static" cargo build --release -p coreblow-native --target "$TARGET"
+              cargo build --release -p coreblow-execd --target "$TARGET"
+              chown -R "$HOST_UID:$HOST_GID" target
+            '
+          ls -lh "target/${{ matrix.target }}/release/${{ matrix.cdylib_name }}" \
+            "target/${{ matrix.target }}/release/coreblow-execd"
+
+      - name: Stage publish-ready npm platform package
+        shell: bash
+        env:
+          VERSION_OVERRIDE: ${{ inputs.version_override }}
+        run: |
+          set -euo pipefail
+          STAGE_ARGS=(
+            --triple "${{ matrix.triple }}"
+            --node-bin "target/${{ matrix.target }}/release/${{ matrix.cdylib_name }}"
+            --execd-bin "target/${{ matrix.target }}/release/coreblow-execd${{ matrix.exe_ext }}"
+            --out-dir "dist-native/${{ matrix.triple }}"
+          )
+          if [[ -n "${VERSION_OVERRIDE}" ]]; then
+            STAGE_ARGS+=(--version "${VERSION_OVERRIDE}")
+          fi
+          node scripts/stage-native-npm-packages.mjs "${STAGE_ARGS[@]}"
+          ls -lh "dist-native/${{ matrix.triple }}"
+          cat "dist-native/${{ matrix.triple }}/package.json"
+
+      - name: Upload staged platform package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: coreblow-native-${{ matrix.triple }}
+          path: dist-native/${{ matrix.triple }}/**
+          if-no-files-found: error
+
+  publish-platforms:
+    name: Publish 8 Platform Packages
+    needs: [build-matrix]
+    runs-on: ubuntu-latest
+    environment: npm-publish
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Require main branch ref for non-dry-run publish
+        if: inputs.dry_run != true
+        env:
+          WORKFLOW_REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          if [[ "${WORKFLOW_REF}" != "refs/heads/main" ]]; then
+            echo "::error::Real native package publishes must be dispatched from main. Use dry_run=true for branch validation."
+            exit 1
+          fi
+
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Setup Node.js
+        uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Ensure npm >= 11.5.1 for OIDC Trusted Publishing
+        if: inputs.use_provenance == true
+        run: |
+          set -euo pipefail
+          npm install -g npm@latest
+          NPM_VERSION=$(npm --version)
+          echo "Active npm version: ${NPM_VERSION}"
+          node -e '
+            const [maj, min, pat] = process.argv[1].split(".").map(Number);
+            if (maj < 11 || (maj === 11 && min < 5) || (maj === 11 && min === 5 && pat < 1)) {
+              console.error("npm >= 11.5.1 is required for OIDC Trusted Publishing, got", process.argv[1]);
+              process.exit(1);
+            }
+          ' "${NPM_VERSION}"
+
+      - name: Configure NODE_AUTH_TOKEN fallback (first-time bootstrap without OIDC)
+        if: inputs.use_provenance == false
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+          NODE_AUTH_TOKEN: ${{ secrets.NODE_AUTH_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ "${DRY_RUN}" != "true" ]] && [[ -z "${NODE_AUTH_TOKEN:-}" ]]; then
+            echo "::error::NODE_AUTH_TOKEN secret is required when use_provenance=false and dry_run=false."
+            exit 1
+          fi
+          if [[ -n "${NODE_AUTH_TOKEN:-}" ]]; then
+            {
+              echo "registry=https://registry.npmjs.org/"
+              echo "//registry.npmjs.org/:_authToken=\${NODE_AUTH_TOKEN}"
+            } > "${HOME}/.npmrc"
+            chmod 600 "${HOME}/.npmrc"
+            echo "Configured ~/.npmrc with NODE_AUTH_TOKEN for bootstrap publish."
+          else
+            echo "NODE_AUTH_TOKEN is unset; continuing because dry_run=true."
+          fi
+
+      - name: Download all 8 staged platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: coreblow-native-*
+          path: dist-native-artifacts
+          merge-multiple: false
+
+      - name: Assemble dist-native/<triple> staging layout
+        run: |
+          set -euo pipefail
+          rm -rf dist-native
+          mkdir -p dist-native
+          for dir in dist-native-artifacts/coreblow-native-*; do
+            [[ -d "${dir}" ]] || continue
+            base="$(basename "${dir}")"
+            triple="${base#coreblow-native-}"
+            mv "${dir}" "dist-native/${triple}"
+            if [[ -f "dist-native/${triple}/coreblow-execd" ]]; then
+              chmod +x "dist-native/${triple}/coreblow-execd"
+            fi
+          done
+          ls -la dist-native
+
+      - name: Validate & publish all 8 @coreblow/native-<triple> packages
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+          USE_PROVENANCE: ${{ inputs.use_provenance }}
+          NODE_AUTH_TOKEN: ${{ inputs.use_provenance == false && secrets.NODE_AUTH_TOKEN || '' }}
+        run: |
+          set -euo pipefail
+          PUBLISH_ARGS=(
+            --staging-dir dist-native
+            --print-root-optional-deps
+          )
+          if [[ "${DRY_RUN}" == "true" ]]; then
+            PUBLISH_ARGS+=(--dry-run)
+          else
+            PUBLISH_ARGS+=(--execute)
+          fi
+          if [[ "${USE_PROVENANCE}" == "true" ]]; then
+            echo "OIDC request URL present: $([ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] && echo yes || echo no)"
+            PUBLISH_ARGS+=(--provenance)
+          fi
+
+          node scripts/publish-native-packages.mjs "${PUBLISH_ARGS[@]}"
+
+          STAGED_VERSION=$(node -p "require('./dist-native/darwin-arm64/package.json').version")
+          {
+            echo "## @coreblow/native-* Publish Summary (v${STAGED_VERSION})"
+            echo ""
+            echo "- Mode: \`$([ "${DRY_RUN}" == "true" ] && echo "dry-run" || echo "execute")\`"
+            echo "- Provenance: \`${USE_PROVENANCE}\`"
+            echo ""
+            echo "### Root \`package.json\` \`optionalDependencies\` snippet"
+            echo '```json'
+            node scripts/publish-native-packages.mjs --print-root-optional-deps --version "${STAGED_VERSION}"
+            echo '```'
+          } >> "${GITHUB_STEP_SUMMARY}"
