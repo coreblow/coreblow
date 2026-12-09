@@ -1,5 +1,12 @@
-import { describe, expect, it } from "vitest";
-import { getDefaultRedactPatterns, redactSensitiveText } from "./redact.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  __redactTest__,
+  getDefaultRedactPatterns,
+  redactSensitiveText,
+  redactToolDetail,
+  resetRedactionCache,
+  setRedactConfigLoaderForTests,
+} from "./redact.js";
 
 const defaults = getDefaultRedactPatterns();
 
@@ -118,5 +125,76 @@ describe("redactSensitiveText", () => {
       patterns: defaults,
     });
     expect(output).toBe(input);
+  });
+});
+
+describe("redaction caching", () => {
+  afterEach(() => {
+    setRedactConfigLoaderForTests(null);
+    resetRedactionCache();
+    vi.useRealTimers();
+  });
+
+  it("caches compiled default patterns across repeated calls", () => {
+    resetRedactionCache();
+    const input = "OPENAI_API_KEY=sk-1234567890abcdef";
+
+    for (let i = 0; i < 10; i += 1) {
+      expect(redactSensitiveText(input, { mode: "tools" })).toBe("OPENAI_API_KEY=sk-123…cdef");
+    }
+
+    const stats = __redactTest__.getCacheStats();
+    expect(stats.defaultCompiled).toBe(true);
+    expect(stats.patternCompileCount).toBe(defaults.length);
+  });
+
+  it("caches compiled custom pattern arrays across fresh array instances", () => {
+    resetRedactionCache();
+    const input = "token=abcdef1234567890ghij";
+
+    for (let i = 0; i < 5; i += 1) {
+      expect(
+        redactSensitiveText(input, {
+          mode: "tools",
+          patterns: ["/token=([A-Za-z0-9]+)/i"],
+        }),
+      ).toBe("token=abcdef…ghij");
+    }
+
+    const stats = __redactTest__.getCacheStats();
+    expect(stats.patternListCacheSize).toBe(1);
+    expect(stats.patternCompileCount).toBe(1);
+  });
+
+  it("caches config redaction resolution within TTL and invalidates on reset or expiry", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-05-17T10:00:00.000Z"));
+    resetRedactionCache();
+
+    let mode: "tools" | "off" = "tools";
+    const loader = vi.fn(() => ({ redactSensitive: mode }));
+    setRedactConfigLoaderForTests(loader);
+
+    const input = "OPENAI_API_KEY=sk-1234567890abcdef";
+    expect(redactSensitiveText(input)).toBe("OPENAI_API_KEY=sk-123…cdef");
+    expect(redactToolDetail(input)).toBe("OPENAI_API_KEY=sk-123…cdef");
+    expect(redactSensitiveText(input)).toBe("OPENAI_API_KEY=sk-123…cdef");
+    expect(loader).toHaveBeenCalledTimes(1);
+
+    const statsBeforeExpiry = __redactTest__.getCacheStats();
+    expect(statsBeforeExpiry.configLoadCount).toBe(1);
+    expect(statsBeforeExpiry.configCacheHitCount).toBeGreaterThanOrEqual(2);
+
+    // Advance past TTL: config should be reloaded.
+    mode = "off";
+    vi.advanceTimersByTime(statsBeforeExpiry.configCacheTtlMs + 1);
+    expect(redactSensitiveText(input)).toBe(input);
+    expect(loader).toHaveBeenCalledTimes(2);
+
+    // Explicit reset invalidates immediately without waiting for TTL.
+    mode = "tools";
+    resetRedactionCache();
+    expect(redactSensitiveText(input)).toBe("OPENAI_API_KEY=sk-123…cdef");
+    expect(loader).toHaveBeenCalledTimes(3);
   });
 });

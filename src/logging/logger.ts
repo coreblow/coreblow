@@ -47,6 +47,18 @@ const LOG_PREFIX = "coreblow";
 const LOG_SUFFIX = ".log";
 const MAX_LOG_AGE_MS = 24 * 60 * 60 * 1000; // 24h
 const DEFAULT_MAX_LOG_FILE_BYTES = 500 * 1024 * 1024; // 500 MB
+const MAX_PENDING_LOG_BUFFER_BYTES = 4 * 1024 * 1024; // 4 MB backpressure cap
+
+type FileWriteQueue = {
+  chunks: string[];
+  bufferedBytes: number;
+  scheduled: boolean;
+  inFlight: boolean;
+  waiters: Array<() => void>;
+};
+
+const fileWriteQueues = new Map<string, FileWriteQueue>();
+let exitFlushRegistered = false;
 
 const requireConfig = resolveNodeRequireFromMeta(import.meta.url);
 
@@ -229,12 +241,146 @@ function getCurrentLogFileBytes(file: string): number {
   }
 }
 
+function shouldFlushLogWritesSynchronously(): boolean {
+  return process.env.VITEST === "true" && process.env.COREBLOW_TEST_ASYNC_FILE_LOG !== "1";
+}
+
+function ensureExitFlushHook(): void {
+  if (exitFlushRegistered || !canUseNodeFs() || typeof process?.on !== "function") {
+    return;
+  }
+  exitFlushRegistered = true;
+  process.on("exit", flushLoggerSync);
+}
+
+function getOrCreateFileQueue(file: string): FileWriteQueue {
+  let queue = fileWriteQueues.get(file);
+  if (!queue) {
+    queue = {
+      chunks: [],
+      bufferedBytes: 0,
+      scheduled: false,
+      inFlight: false,
+      waiters: [],
+    };
+    fileWriteQueues.set(file, queue);
+  }
+  return queue;
+}
+
+function notifyQueueWaitersIfIdle(file: string, queue: FileWriteQueue): void {
+  if (queue.inFlight || queue.chunks.length > 0) {
+    return;
+  }
+  const waiters = queue.waiters.splice(0);
+  fileWriteQueues.delete(file);
+  for (const resolve of waiters) {
+    resolve();
+  }
+}
+
+function drainFileQueueAsync(file: string): void {
+  const queue = fileWriteQueues.get(file);
+  if (!queue) {
+    return;
+  }
+  queue.scheduled = false;
+  if (queue.inFlight) {
+    return;
+  }
+  if (queue.chunks.length === 0) {
+    notifyQueueWaitersIfIdle(file, queue);
+    return;
+  }
+  const batch = queue.chunks.join("");
+  queue.chunks.length = 0;
+  queue.bufferedBytes = 0;
+  queue.inFlight = true;
+  const onDone = () => {
+    queue.inFlight = false;
+    if (queue.chunks.length > 0) {
+      drainFileQueueAsync(file);
+    } else {
+      notifyQueueWaitersIfIdle(file, queue);
+    }
+  };
+  try {
+    fs.appendFile(file, batch, { encoding: "utf8" }, () => {
+      // Never throw on logging failures.
+      onDone();
+    });
+  } catch {
+    onDone();
+  }
+}
+
+function flushFileQueueSync(file: string): boolean {
+  const queue = fileWriteQueues.get(file);
+  if (!queue || queue.chunks.length === 0) {
+    return true;
+  }
+  const batch = queue.chunks.join("");
+  queue.chunks.length = 0;
+  queue.bufferedBytes = 0;
+  try {
+    fs.appendFileSync(file, batch, { encoding: "utf8" });
+    notifyQueueWaitersIfIdle(file, queue);
+    return true;
+  } catch {
+    notifyQueueWaitersIfIdle(file, queue);
+    return false;
+  }
+}
+
 function appendLogLine(file: string, line: string): boolean {
   try {
-    fs.appendFileSync(file, line, { encoding: "utf8" });
+    const lineBytes = Buffer.byteLength(line, "utf8");
+    const queue = getOrCreateFileQueue(file);
+    if (queue.bufferedBytes + lineBytes > MAX_PENDING_LOG_BUFFER_BYTES) {
+      return false;
+    }
+    queue.chunks.push(line);
+    queue.bufferedBytes += lineBytes;
+
+    if (shouldFlushLogWritesSynchronously()) {
+      return flushFileQueueSync(file);
+    }
+
+    ensureExitFlushHook();
+    if (!queue.inFlight && !queue.scheduled) {
+      queue.scheduled = true;
+      queueMicrotask(() => {
+        drainFileQueueAsync(file);
+      });
+    }
     return true;
   } catch {
     return false;
+  }
+}
+
+export function flushLoggerSync(): void {
+  for (const file of fileWriteQueues.keys()) {
+    flushFileQueueSync(file);
+  }
+}
+
+export async function flushLogger(): Promise<void> {
+  const pending: Array<Promise<void>> = [];
+  for (const [file, queue] of fileWriteQueues.entries()) {
+    if (!queue.inFlight && queue.chunks.length > 0) {
+      drainFileQueueAsync(file);
+    }
+    if (queue.inFlight || queue.chunks.length > 0) {
+      pending.push(
+        new Promise<void>((resolve) => {
+          queue.waiters.push(resolve);
+        }),
+      );
+    }
+  }
+  if (pending.length > 0) {
+    await Promise.all(pending);
   }
 }
 
@@ -243,6 +389,9 @@ export function getLogger(): TsLogger<LogObj> {
   const cachedLogger = loggingState.cachedLogger as TsLogger<LogObj> | null;
   const cachedSettings = loggingState.cachedSettings as ResolvedSettings | null;
   if (!cachedLogger || settingsChanged(cachedSettings, settings)) {
+    if (cachedLogger) {
+      flushLoggerSync();
+    }
     loggingState.cachedLogger = buildLogger(settings);
     loggingState.cachedSettings = settings;
   }
@@ -302,6 +451,7 @@ export function getResolvedLoggerSettings(): LoggerResolvedSettings {
 
 // Test helpers
 export function setLoggerOverride(settings: LoggerSettings | null) {
+  flushLoggerSync();
   loggingState.overrideSettings = settings;
   loggingState.cachedLogger = null;
   loggingState.cachedSettings = null;
@@ -309,6 +459,7 @@ export function setLoggerOverride(settings: LoggerSettings | null) {
 }
 
 export function resetLogger() {
+  flushLoggerSync();
   loggingState.cachedLogger = null;
   loggingState.cachedSettings = null;
   loggingState.cachedConsoleSettings = null;

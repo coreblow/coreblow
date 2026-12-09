@@ -45,7 +45,7 @@ RUN for dir in /app/extensions /app/skills; do \
       fi; \
     done
 
-RUN pnpm build 2>/dev/null || npm run build 2>/dev/null || echo "No build step — using tsx runtime"
+RUN pnpm build
 
 # ── Stage 2b: Prune ───────────────────────────────────────────────
 FROM build AS runtime-assets
@@ -88,8 +88,7 @@ RUN chown node:node /app
 # Copy runtime assets
 COPY --from=runtime-assets --chown=node:node /app/node_modules ./node_modules
 COPY --from=runtime-assets --chown=node:node /app/package.json .
-COPY --from=runtime-assets --chown=node:node /app/src ./src
-COPY --from=runtime-assets --chown=node:node /app/tsconfig.json ./
+COPY --from=runtime-assets --chown=node:node /app/dist ./dist
 COPY --from=runtime-assets --chown=node:node /app/coreblow.mjs .
 
 # Copy extension and skill assets
@@ -147,4 +146,4 @@ USER node
 HEALTHCHECK --interval=3m --timeout=10s --start-period=15s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:3000/api/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 
-CMD ["node", "--import", "tsx", "src/index.ts"]
+CMD ["node", "dist/index.js"]
