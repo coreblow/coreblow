@@ -1125,11 +1125,11 @@ export class CoreBlowGatewayClient {
         body: JSON.stringify(params),
         signal: AbortSignal.timeout(6000),
       });
-      const data = (await res.json().catch(() => ({}))) as SaveAuthCredentialResult;
+      const data = (await res.json().catch(() => ({}))) as Partial<SaveAuthCredentialResult>;
       if (!res.ok) {
         return { ok: false, error: data.error || `HTTP ${res.status}` };
       }
-      return { ok: true, ...data };
+      return { ...data, ok: data.ok ?? true };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : "Gateway unreachable" };
     }

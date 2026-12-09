@@ -1,0 +1,118 @@
+name: Desktop Tauri 2.0 PoC CI (3-OS)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "apps/desktop/src/**"
+      - "apps/desktop/src-tauri/**"
+      - "apps/desktop/package.json"
+      - "apps/desktop/index.html"
+      - "apps/desktop/vite.config.ts"
+      - "src/gateway/origin-check.ts"
+      - ".github/workflows/desktop-tauri-ci.yml"
+  pull_request:
+    paths:
+      - "apps/desktop/src/**"
+      - "apps/desktop/src-tauri/**"
+      - "apps/desktop/package.json"
+      - "apps/desktop/index.html"
+      - "apps/desktop/vite.config.ts"
+      - "src/gateway/origin-check.ts"
+      - ".github/workflows/desktop-tauri-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-tauri-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tauri-poc:
+    name: Tauri 2.0 PoC (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            platform: macos-arm64
+            exe_ext: ""
+          - os: ubuntu-24.04
+            platform: linux-x64
+            exe_ext: ""
+          - os: windows-latest
+            platform: windows-x64
+            exe_ext: ".exe"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux Tauri 2.0 system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Cargo artifacts (Tauri)
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri
+
+      - name: Install JS workspace dependencies
+        run: pnpm install --frozen-lockfile
+        env:
+          COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+
+      - name: Typecheck, test, and build Desktop renderer (React/Vite)
+        run: |
+          pnpm --filter @coreblow/desktop run typecheck
+          pnpm --filter @coreblow/desktop test
+          pnpm --filter @coreblow/desktop run build:renderer
+
+      - name: Run Tauri Rust unit tests and clippy
+        run: |
+          cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
+          cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
+
+      - name: Build Tauri 2.0 release binary
+        run: cargo build --release --manifest-path apps/desktop/src-tauri/Cargo.toml
+
+      - name: Report binary size
+        shell: bash
+        run: ls -lh "apps/desktop/src-tauri/target/release/coreblow-desktop${{ matrix.exe_ext }}"
+
+      - name: Upload Tauri PoC binary artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: coreblow-desktop-tauri-${{ matrix.platform }}
+          path: apps/desktop/src-tauri/target/release/coreblow-desktop${{ matrix.exe_ext }}
+          if-no-files-found: error
