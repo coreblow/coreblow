@@ -1,4 +1,4 @@
-name: Native Build (napi-rs)
+name: Native Build (napi-rs + execd)
 
 on:
   push:
@@ -7,15 +7,17 @@ on:
     paths:
       - "Cargo.toml"
       - "Cargo.lock"
-      - "crates/coreblow-native/**"
+      - "crates/**"
       - "packages/native/**"
+      - "src/execution/execd-client.ts"
       - ".github/workflows/native-build.yml"
   pull_request:
     paths:
       - "Cargo.toml"
       - "Cargo.lock"
-      - "crates/coreblow-native/**"
+      - "crates/**"
       - "packages/native/**"
+      - "src/execution/execd-client.ts"
       - ".github/workflows/native-build.yml"
   workflow_dispatch:
 
@@ -38,36 +40,44 @@ jobs:
             target: aarch64-apple-darwin
             os: macos-14
             run_tests: true
+            exe_ext: ""
           - triple: darwin-x64
             target: x86_64-apple-darwin
             os: macos-14
             run_tests: false
+            exe_ext: ""
           - triple: linux-x64-gnu
             target: x86_64-unknown-linux-gnu
             os: ubuntu-24.04
             run_tests: true
+            exe_ext: ""
           - triple: linux-x64-musl
             target: x86_64-unknown-linux-musl
             os: ubuntu-24.04
             run_tests: false
             musl: true
+            exe_ext: ""
           - triple: linux-arm64-gnu
             target: aarch64-unknown-linux-gnu
             os: ubuntu-24.04-arm
             run_tests: true
+            exe_ext: ""
           - triple: linux-arm64-musl
             target: aarch64-unknown-linux-musl
             os: ubuntu-24.04-arm
             run_tests: false
             musl: true
+            exe_ext: ""
           - triple: win32-x64-msvc
             target: x86_64-pc-windows-msvc
             os: windows-latest
             run_tests: true
+            exe_ext: ".exe"
           - triple: win32-arm64-msvc
             target: aarch64-pc-windows-msvc
             os: windows-latest
             run_tests: false
+            exe_ext: ".exe"
 
     steps:
       - name: Checkout repository
@@ -77,6 +87,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
+          components: clippy
 
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
@@ -95,11 +106,13 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
 
-      - name: Run Rust unit tests
+      - name: Run Rust workspace unit tests and clippy
         if: matrix.run_tests == true
-        run: cargo test --manifest-path crates/coreblow-native/Cargo.toml --target ${{ matrix.target }}
+        run: |
+          cargo test --workspace --target ${{ matrix.target }}
+          cargo clippy --workspace --all-targets --target ${{ matrix.target }} -- -D warnings
 
-      - name: Build N-API v9 binary
+      - name: Build N-API v9 binary (@coreblow/native)
         run: |
           npx --yes @napi-rs/cli@2 build \
             --platform \
@@ -108,40 +121,123 @@ jobs:
             --target ${{ matrix.target }} \
             packages/native
 
-      - name: Smoke test on Node 22+ (native + disabled fallback)
-        if: matrix.run_tests == true
+      - name: Build coreblow-execd sidecar binary
+        run: |
+          cargo build --release -p coreblow-execd --target ${{ matrix.target }}
+
+      - name: Stage platform package artifacts (.node + coreblow-execd)
         shell: bash
         run: |
-          node --experimental-strip-types -e '
-            import("./packages/native/index.ts").then(({ loadCoreBlowNative, resetCoreBlowNativeCacheForTest }) => {
-              const native = loadCoreBlowNative();
-              if (!native) throw new Error("Expected native binding to load on native runner");
-              const version = native.nativeVersion();
-              const pcm = Buffer.alloc(1600);
-              const mulaw = native.pcmToMulaw(pcm);
-              const decoded = native.mulawToPcm(mulaw);
-              if (mulaw.length !== 800 || decoded.length !== 1600) {
-                throw new Error(`Unexpected DSP output lengths: ${mulaw.length}, ${decoded.length}`);
-              }
-              process.env.COREBLOW_DISABLE_NATIVE = "1";
-              resetCoreBlowNativeCacheForTest();
-              if (loadCoreBlowNative() !== null) {
-                throw new Error("Expected COREBLOW_DISABLE_NATIVE=1 to disable native binding");
-              }
-              console.log(`Node smoke test passed (coreblow-native v${version})`);
+          set -euo pipefail
+          STAGE_DIR="dist-native/${{ matrix.triple }}"
+          mkdir -p "${STAGE_DIR}"
+          cp "packages/native/coreblow-native.${{ matrix.triple }}.node" "${STAGE_DIR}/"
+          cp "target/${{ matrix.target }}/release/coreblow-execd${{ matrix.exe_ext }}" "${STAGE_DIR}/coreblow-execd${{ matrix.exe_ext }}"
+          if [[ -z "${{ matrix.exe_ext }}" ]]; then
+            chmod +x "${STAGE_DIR}/coreblow-execd"
+          fi
+          ls -lh "${STAGE_DIR}"
+
+      - name: Smoke test on Node 22+ (coreblow-native + coreblow-execd + fallbacks)
+        if: matrix.run_tests == true
+        shell: bash
+        env:
+          EXECD_BIN: dist-native/${{ matrix.triple }}/coreblow-execd${{ matrix.exe_ext }}
+        run: |
+          node --experimental-strip-types --input-type=module -e '
+            import { spawn } from "node:child_process";
+            import path from "node:path";
+            import { loadCoreBlowNative, resetCoreBlowNativeCacheForTest } from "./packages/native/index.ts";
+
+            const native = loadCoreBlowNative();
+            if (!native) throw new Error("Expected native binding to load on native runner");
+            const version = native.nativeVersion();
+            const pcm = Buffer.alloc(1600);
+            const mulaw = native.pcmToMulaw(pcm);
+            const decoded = native.mulawToPcm(mulaw);
+            if (mulaw.length !== 800 || decoded.length !== 1600) {
+              throw new Error(`Unexpected DSP output lengths: ${mulaw.length}, ${decoded.length}`);
+            }
+            const cosine = native.cosineSimilarityF32(new Float32Array([1, 0]), new Float32Array([1, 0]));
+            if (Math.abs(cosine - 1) > 1e-6) throw new Error(`Unexpected cosine: ${cosine}`);
+            const red = native.redactSecretsFast("token=sk-ant-api03-abcdefghijklmnopqrstuvwx", []);
+            if (red.findingsCount !== 1 || !red.redacted.includes("[REDACTED_ANTHROPIC_KEY]")) {
+              throw new Error(`Unexpected redaction result: ${JSON.stringify(red)}`);
+            }
+            process.env.COREBLOW_DISABLE_NATIVE = "1";
+            resetCoreBlowNativeCacheForTest();
+            if (loadCoreBlowNative() !== null) {
+              throw new Error("Expected COREBLOW_DISABLE_NATIVE=1 to disable native binding");
+            }
+
+            const execdPath = path.resolve(process.env.EXECD_BIN);
+            const encodeFrame = (type, payload) => {
+              const buf = Buffer.isBuffer(payload) ? payload : Buffer.from(payload, "utf8");
+              const hdr = Buffer.alloc(5);
+              hdr[0] = type;
+              hdr.writeUInt32BE(buf.length, 1);
+              return Buffer.concat([hdr, buf]);
+            };
+            const runExecd = (reqObj) =>
+              new Promise((resolve, reject) => {
+                const child = spawn(execdPath, [], { stdio: ["pipe", "pipe", "pipe"] });
+                const chunks = [];
+                child.stdout.on("data", (d) => chunks.push(d));
+                child.on("error", reject);
+                child.on("close", () => {
+                  const all = Buffer.concat(chunks);
+                  let offset = 0;
+                  let control = null;
+                  const out = [];
+                  while (offset + 5 <= all.length) {
+                    const ftype = all[offset];
+                    const len = all.readUInt32BE(offset + 1);
+                    const body = all.subarray(offset + 5, offset + 5 + len);
+                    offset += 5 + len;
+                    if (ftype === 0x02) control = JSON.parse(body.toString("utf8"));
+                    if (ftype === 0x03) out.push(body);
+                  }
+                  resolve({ control, stdout: Buffer.concat(out).toString("utf8") });
+                });
+                child.stdin.end(encodeFrame(0x01, JSON.stringify(reqObj)));
+              });
+
+            const probe = await runExecd({ op: "probe" });
+            if (!probe.control?.ok) throw new Error(`execd probe failed: ${JSON.stringify(probe)}`);
+            const execRes = await runExecd({
+              op: "exec",
+              command: "echo coreblow-execd-smoke",
+              cwd: process.cwd(),
+              timeoutMs: 10000,
+              maxOutputBytes: 65536,
+              sandbox: false,
+              allowWritePaths: [],
+              protectedPaths: [],
+              denyReadCredentials: false,
+              allowToolchainCaches: true,
+              oomScoreAdj: 1000,
             });
+            if (execRes.control?.exitCode !== 0 || !execRes.stdout.includes("coreblow-execd-smoke")) {
+              throw new Error(`execd exec failed: ${JSON.stringify(execRes)}`);
+            }
+            console.log(`Node smoke test passed (coreblow-native v${version}, coreblow-execd v${probe.control.version} [${probe.control.engine}])`);
           '
 
       - name: Setup Bun
         if: matrix.run_tests == true && runner.os != 'Windows'
         uses: oven-sh/setup-bun@v2
 
-      - name: Smoke test on Bun (native + disabled fallback)
+      - name: Smoke test on Bun (coreblow-native + coreblow-execd + fallbacks)
         if: matrix.run_tests == true && runner.os != 'Windows'
         shell: bash
+        env:
+          EXECD_BIN: dist-native/${{ matrix.triple }}/coreblow-execd${{ matrix.exe_ext }}
         run: |
           bun -e '
+            import path from "node:path";
             import { loadCoreBlowNative, resetCoreBlowNativeCacheForTest } from "./packages/native/index.ts";
+            import { probeExecd, executeViaExecd, resolveExecdBinaryPath } from "./src/execution/execd-client.ts";
+
             const native = loadCoreBlowNative();
             if (!native) throw new Error("Expected native binding to load under Bun");
             const pcm = Buffer.alloc(1600);
@@ -152,12 +248,28 @@ jobs:
             if (loadCoreBlowNative() !== null) {
               throw new Error("Expected COREBLOW_DISABLE_NATIVE=1 to disable native binding under Bun");
             }
-            console.log(`Bun smoke test passed (coreblow-native v${native.nativeVersion()})`);
+
+            const execdPath = path.resolve(process.env.EXECD_BIN);
+            const probe = await probeExecd({ binaryPath: execdPath });
+            if (!probe.ok) throw new Error(`Bun execd probe failed: ${JSON.stringify(probe)}`);
+            const execRes = await executeViaExecd({
+              binaryPath: execdPath,
+              command: "echo coreblow-execd-bun",
+              cwd: process.cwd(),
+              sandbox: false,
+            });
+            if (execRes.exitCode !== 0 || !execRes.stdout.includes("coreblow-execd-bun")) {
+              throw new Error(`Bun execd exec failed: ${JSON.stringify(execRes)}`);
+            }
+            if (resolveExecdBinaryPath({ COREBLOW_DISABLE_EXECD: "1", COREBLOW_EXECD_PATH: execdPath }) !== null) {
+              throw new Error("Expected COREBLOW_DISABLE_EXECD=1 to disable execd under Bun");
+            }
+            console.log(`Bun smoke test passed (coreblow-native v${native.nativeVersion()}, coreblow-execd v${probe.version})`);
           '
 
-      - name: Upload native artifact
+      - name: Upload platform package artifact (.node + coreblow-execd)
         uses: actions/upload-artifact@v4
         with:
           name: coreblow-native-${{ matrix.triple }}
-          path: packages/native/coreblow-native.*.node
+          path: dist-native/${{ matrix.triple }}/**
           if-no-files-found: error
