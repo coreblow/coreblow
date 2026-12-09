@@ -1073,6 +1073,7 @@ mod tests {
     });
     let err = budget.copy_entry(&mut cursor, &mut out_file, None).unwrap_err();
     assert_eq!(err.reason, ERROR_ARCHIVE_EXTRACTED_SIZE_EXCEEDS_LIMIT);
+    drop(out_file);
 
     let _ = fs::remove_dir_all(&base);
   }

@@ -93,15 +93,17 @@ jobs:
           COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
 
       - name: Typecheck, test, and build Desktop renderer (React/Vite)
+        shell: bash
         run: |
           pnpm --filter @coreblow/desktop run typecheck
           pnpm --filter @coreblow/desktop test
           pnpm --filter @coreblow/desktop run build:renderer
 
-      - name: Run Tauri Rust unit tests and clippy
-        run: |
-          cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
-          cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
+      - name: Run Tauri Rust unit tests
+        run: cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
+
+      - name: Run Tauri Rust clippy
+        run: cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
 
       - name: Build Tauri 2.0 release binary
         run: cargo build --release --manifest-path apps/desktop/src-tauri/Cargo.toml

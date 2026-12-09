@@ -151,12 +151,13 @@ mod tests {
         let mut input = Vec::new();
         write_frame(&mut input, FrameType::ControlRequest, br#"{"op":"probe"}"#).expect("probe");
         write_frame(&mut input, FrameType::ControlRequest, b"{not-json").expect("bad json");
-        write_frame(
-            &mut input,
-            FrameType::ControlRequest,
-            br#"{"op":"exec","command":"printf 'raw-bytes'","sandbox":false,"timeoutMs":5000}"#,
-        )
-        .expect("exec");
+        #[cfg(unix)]
+        let exec_payload: &[u8] =
+            br#"{"op":"exec","command":"printf 'raw-bytes'","sandbox":false,"timeoutMs":5000}"#;
+        #[cfg(windows)]
+        let exec_payload: &[u8] =
+            br#"{"op":"exec","command":"echo raw-bytes","sandbox":false,"timeoutMs":5000}"#;
+        write_frame(&mut input, FrameType::ControlRequest, exec_payload).expect("exec");
 
         let output = Arc::new(Mutex::new(Vec::<u8>::new()));
         run_loop(Cursor::new(input), Arc::clone(&output));
@@ -193,7 +194,10 @@ mod tests {
             }
         };
 
+        #[cfg(unix)]
         assert_eq!(stdout, b"raw-bytes");
+        #[cfg(windows)]
+        assert_eq!(String::from_utf8_lossy(&stdout).trim(), "raw-bytes");
         assert!(matches!(
             final_resp,
             ControlResponse::ExecResult {

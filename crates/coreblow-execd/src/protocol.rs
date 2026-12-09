@@ -167,10 +167,12 @@ impl ExecRequest {
         self.sandbox.unwrap_or(true)
     }
 
+    #[cfg(any(target_os = "macos", target_os = "linux", test))]
     pub fn effective_deny_read_credentials(&self) -> bool {
         self.deny_read_credentials.unwrap_or(false)
     }
 
+    #[cfg(any(target_os = "macos", target_os = "linux", test))]
     pub fn effective_allow_toolchain_caches(&self) -> bool {
         self.allow_toolchain_caches.unwrap_or(true)
     }

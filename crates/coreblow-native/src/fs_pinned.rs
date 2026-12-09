@@ -361,3 +361,56 @@ mod tests {
     let _ = fs::remove_dir_all(&base);
   }
 }
+
+#[cfg(all(test, not(unix)))]
+mod non_unix_tests {
+  use super::*;
+  use std::fs;
+
+  #[test]
+  fn writes_nested_file_and_rejects_traversal() {
+    let base = std::env::temp_dir().join(format!("coreblow-native-test-{}", next_temp_suffix()));
+    let root = base.join("root");
+    fs::create_dir_all(&root).unwrap();
+
+    pinned_write_impl(
+      root.to_str().unwrap(),
+      "nested/deeper",
+      "note.txt",
+      true,
+      0o600,
+      b"hello",
+    )
+    .unwrap();
+    assert_eq!(
+      fs::read_to_string(root.join("nested").join("deeper").join("note.txt")).unwrap(),
+      "hello"
+    );
+
+    pinned_write_impl(
+      root.to_str().unwrap(),
+      "nested/deeper",
+      "note.txt",
+      false,
+      0o600,
+      b"updated",
+    )
+    .unwrap();
+    assert_eq!(
+      fs::read_to_string(root.join("nested").join("deeper").join("note.txt")).unwrap(),
+      "updated"
+    );
+
+    let traversal = pinned_write_impl(
+      root.to_str().unwrap(),
+      "../escape",
+      "evil.txt",
+      true,
+      0o600,
+      b"owned",
+    );
+    assert!(traversal.is_err());
+
+    let _ = fs::remove_dir_all(&base);
+  }
+}

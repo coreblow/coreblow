@@ -71,23 +71,26 @@ pub fn find_project_root() -> PathBuf {
 }
 
 pub fn get_default_shell() -> String {
-    if let Ok(shell) = std::env::var("SHELL") {
-        let trimmed = shell.trim();
-        if !trimmed.is_empty() {
-            return trimmed.to_string();
-        }
-    }
     #[cfg(windows)]
     {
         "powershell.exe".to_string()
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(not(windows))]
     {
-        "/bin/zsh".to_string()
-    }
-    #[cfg(all(not(windows), not(target_os = "macos")))]
-    {
-        "/bin/bash".to_string()
+        if let Ok(shell) = std::env::var("SHELL") {
+            let trimmed = shell.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_string();
+            }
+        }
+        #[cfg(target_os = "macos")]
+        {
+            "/bin/zsh".to_string()
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            "/bin/bash".to_string()
+        }
     }
 }
 
@@ -132,8 +135,14 @@ pub fn build_augmented_env() -> HashMap<String, String> {
         paths
     };
 
-    let mut all_paths: Vec<PathBuf> = env
-        .get("PATH")
+    // Match `PATH` case-insensitively so Windows's `Path` env var is preserved instead of shadowed.
+    let existing_path_key = env
+        .keys()
+        .find(|k| k.eq_ignore_ascii_case("PATH"))
+        .cloned();
+    let mut all_paths: Vec<PathBuf> = existing_path_key
+        .as_deref()
+        .and_then(|k| env.get(k))
         .map(std::env::split_paths)
         .map(|iter| iter.collect())
         .unwrap_or_default();
@@ -141,7 +150,8 @@ pub fn build_augmented_env() -> HashMap<String, String> {
 
     if let Ok(joined) = std::env::join_paths(all_paths) {
         if let Some(path_str) = joined.to_str() {
-            env.insert("PATH".to_string(), path_str.to_string());
+            let key = existing_path_key.unwrap_or_else(|| "PATH".to_string());
+            env.insert(key, path_str.to_string());
         }
     }
 
@@ -209,7 +219,7 @@ pub fn exec_command(command: &str, cwd: Option<&str>) -> TerminalExecResult {
 
     let mut cmd = Command::new(&shell_path);
     #[cfg(windows)]
-    cmd.args(["-Command", command]);
+    cmd.args(["-NoProfile", "-NonInteractive", "-Command", command]);
     #[cfg(not(windows))]
     cmd.args(["-c", command]);
 
@@ -305,10 +315,13 @@ pub fn open_external_terminal(cwd: Option<&str>) -> bool {
     #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
     {
         let cwd_str = target_cwd.to_string_lossy().into_owned();
-        let candidates: [(&str, Vec<&str>); 3] = [
-            ("x-terminal-emulator", vec!["--working-directory", &cwd_str]),
-            ("gnome-terminal", vec!["--working-directory", &cwd_str]),
-            ("xterm", vec![]),
+        let candidates: [(&str, &[&str]); 3] = [
+            (
+                "x-terminal-emulator",
+                &["--working-directory", cwd_str.as_str()],
+            ),
+            ("gnome-terminal", &["--working-directory", cwd_str.as_str()]),
+            ("xterm", &[]),
         ];
         for (bin, args) in candidates {
             if Command::new(bin)
@@ -442,7 +455,12 @@ mod tests {
         assert_eq!(ok_res.exit_code, 0);
         assert!(ok_res.stdout.contains("coreblow-tauri-ok"));
 
-        let err_res = exec_command("echo boom >&2; exit 7", dir.to_str());
+        #[cfg(windows)]
+        let err_cmd = "[Console]::Error.WriteLine('boom'); exit 7";
+        #[cfg(not(windows))]
+        let err_cmd = "echo boom >&2; exit 7";
+
+        let err_res = exec_command(err_cmd, dir.to_str());
         assert_eq!(err_res.exit_code, 7);
         assert!(err_res.stderr.contains("boom"));
 

@@ -1,4 +1,6 @@
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 use std::collections::HashSet;
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -14,6 +16,7 @@ use crate::protocol::{
 
 /// Default protected paths denied write access even when inside a writable directory.
 /// Mirrors `DEFAULT_PROTECTED_PATHS` in `src/security/os-sandbox.ts`.
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 pub const DEFAULT_PROTECTED_PATHS: &[&str] = &[
     ".coreblow",
     ".git/hooks",
@@ -27,6 +30,7 @@ pub const DEFAULT_PROTECTED_PATHS: &[&str] = &[
 
 /// Sensitive credential locations optionally blocked from read access when
 /// `denyReadCredentials` is enabled.
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 const DEFAULT_CREDENTIAL_READ_DENY_SUBPATHS: &[&str] = &[
     ".ssh",
     ".aws",
@@ -38,6 +42,7 @@ const DEFAULT_CREDENTIAL_READ_DENY_SUBPATHS: &[&str] = &[
 
 /// Developer toolchain cache subdirectories allowed writes when
 /// `allowToolchainCaches` is enabled. Mirrors `getToolchainCacheDirs`.
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 const TOOLCHAIN_CACHE_SUBDIRS: &[&str] = &[
     ".npm",
     ".pnpm-store",
@@ -188,6 +193,7 @@ pub fn probe_sandbox() -> ControlResponse {
     }
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 fn home_dir() -> Option<PathBuf> {
     #[cfg(windows)]
     {
@@ -204,6 +210,7 @@ fn home_dir() -> Option<PathBuf> {
     }
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 fn resolve_path_against(raw: &str, cwd: &Path, home: Option<&Path>) -> Option<PathBuf> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -224,6 +231,7 @@ fn resolve_path_against(raw: &str, cwd: &Path, home: Option<&Path>) -> Option<Pa
     }
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 fn canonicalize_with_ancestor(path: &Path) -> Option<PathBuf> {
     if let Ok(real) = fs::canonicalize(path) {
         return Some(real);
@@ -251,6 +259,7 @@ fn canonicalize_with_ancestor(path: &Path) -> Option<PathBuf> {
     None
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 fn expand_with_real_paths(paths: Vec<PathBuf>) -> Vec<PathBuf> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
@@ -272,6 +281,7 @@ fn expand_with_real_paths(paths: Vec<PathBuf>) -> Vec<PathBuf> {
     out
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 fn collect_allow_write_paths(cwd: &Path, req: &ExecRequest, home: Option<&Path>) -> Vec<PathBuf> {
     let mut raw = vec![cwd.to_path_buf(), std::env::temp_dir()];
     #[cfg(target_os = "macos")]
@@ -303,6 +313,7 @@ fn collect_allow_write_paths(cwd: &Path, req: &ExecRequest, home: Option<&Path>)
     expand_with_real_paths(raw)
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 fn collect_protected_paths(cwd: &Path, req: &ExecRequest, home: Option<&Path>) -> Vec<PathBuf> {
     let mut raw = Vec::new();
     match &req.protected_paths {
@@ -324,6 +335,7 @@ fn collect_protected_paths(cwd: &Path, req: &ExecRequest, home: Option<&Path>) -
     expand_with_real_paths(raw)
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 fn collect_credential_paths(home: Option<&Path>) -> Vec<PathBuf> {
     let Some(h) = home else {
         return Vec::new();
@@ -335,6 +347,7 @@ fn collect_credential_paths(home: Option<&Path>) -> Vec<PathBuf> {
     expand_with_real_paths(raw)
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn escape_seatbelt_string(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for ch in value.chars() {
@@ -349,6 +362,7 @@ fn escape_seatbelt_string(value: &str) -> String {
 }
 
 /// Generates an Apple Seatbelt (SBPL) profile matching `src/security/os-sandbox.ts`.
+#[cfg(any(target_os = "macos", test))]
 pub fn generate_seatbelt_profile(cwd: &Path, req: &ExecRequest) -> String {
     let home = home_dir();
     let allow_write = collect_allow_write_paths(cwd, req, home.as_deref());
@@ -845,9 +859,8 @@ mod linux {
 
     /// Best-effort write to `/proc/self/oom_score_adj` using async-signal-safe syscalls only.
     unsafe fn apply_oom_score_adj(oom_bytes: &[u8]) {
-        const PROC_OOM_PATH: &[u8] = b"/proc/self/oom_score_adj\0";
         let fd = libc::open(
-            PROC_OOM_PATH.as_ptr().cast::<libc::c_char>(),
+            c"/proc/self/oom_score_adj".as_ptr(),
             libc::O_WRONLY | libc::O_CLOEXEC,
         );
         if fd >= 0 {
@@ -1185,7 +1198,10 @@ mod tests {
         if home_dir().is_some() {
             assert!(profile.contains("(deny file-read*"));
             assert!(profile.contains(".ssh"));
-            assert!(profile.contains(".coreblow/.env"));
+            assert!(
+                profile.contains(".coreblow/.env") || profile.contains(".coreblow\\\\.env"),
+                "expected .coreblow/.env entry in profile: {profile}"
+            );
         }
 
         let _ = fs::remove_dir_all(&dir);
@@ -1194,8 +1210,12 @@ mod tests {
     #[test]
     fn executes_sandboxed_command_and_streams_stdout_stderr() {
         let dir = make_temp_dir("exec");
+        #[cfg(unix)]
+        let command = "printf 'hello-out'; printf 'hello-err' >&2";
+        #[cfg(windows)]
+        let command = "echo hello-out& echo hello-err 1>&2";
         let req = ExecRequest {
-            command: "printf 'hello-out'; printf 'hello-err' >&2".to_string(),
+            command: command.to_string(),
             cwd: Some(dir.to_string_lossy().to_string()),
             timeout_ms: Some(10_000),
             max_output_bytes: Some(1024 * 1024),
@@ -1210,8 +1230,16 @@ mod tests {
         let wire = sink.lock().expect("lock").clone();
         let (stdout, stderr) = drain_frames(&wire);
 
-        assert_eq!(String::from_utf8_lossy(&stdout), "hello-out");
-        assert_eq!(String::from_utf8_lossy(&stderr), "hello-err");
+        #[cfg(unix)]
+        {
+            assert_eq!(String::from_utf8_lossy(&stdout), "hello-out");
+            assert_eq!(String::from_utf8_lossy(&stderr), "hello-err");
+        }
+        #[cfg(windows)]
+        {
+            assert_eq!(String::from_utf8_lossy(&stdout).trim(), "hello-out");
+            assert_eq!(String::from_utf8_lossy(&stderr).trim(), "hello-err");
+        }
 
         match result {
             ControlResponse::ExecResult {
@@ -1334,7 +1362,7 @@ mod tests {
         #[cfg(unix)]
         let command = "i=0; while [ $i -lt 500 ]; do printf '0123456789'; i=$((i+1)); done";
         #[cfg(windows)]
-        let command = "for /L %i in (1,1,500) do @<nul set /p=0123456789";
+        let command = "for /L %i in (1,1,500) do @echo 0123456789";
 
         let req = ExecRequest {
             command: command.to_string(),

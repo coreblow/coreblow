@@ -43,89 +43,119 @@ jobs:
             os: macos-14
             run_tests: true
             exe_ext: ""
+            cdylib: "libcoreblow_native.dylib"
           - triple: darwin-x64
             target: x86_64-apple-darwin
             os: macos-14
             run_tests: false
             exe_ext: ""
+            cdylib: "libcoreblow_native.dylib"
           - triple: linux-x64-gnu
             target: x86_64-unknown-linux-gnu
             os: ubuntu-24.04
             run_tests: true
             exe_ext: ""
+            cdylib: "libcoreblow_native.so"
           - triple: linux-x64-musl
             target: x86_64-unknown-linux-musl
             os: ubuntu-24.04
             run_tests: false
             musl: true
             exe_ext: ""
+            cdylib: "libcoreblow_native.so"
           - triple: linux-arm64-gnu
             target: aarch64-unknown-linux-gnu
             os: ubuntu-24.04-arm
             run_tests: true
             exe_ext: ""
+            cdylib: "libcoreblow_native.so"
           - triple: linux-arm64-musl
             target: aarch64-unknown-linux-musl
             os: ubuntu-24.04-arm
             run_tests: false
             musl: true
             exe_ext: ""
+            cdylib: "libcoreblow_native.so"
           - triple: win32-x64-msvc
             target: x86_64-pc-windows-msvc
             os: windows-latest
             run_tests: true
             exe_ext: ".exe"
+            cdylib: "coreblow_native.dll"
           - triple: win32-arm64-msvc
             target: aarch64-pc-windows-msvc
             os: windows-latest
             run_tests: false
             exe_ext: ".exe"
+            cdylib: "coreblow_native.dll"
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Setup Rust toolchain
+        if: matrix.musl != true
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
           components: clippy
 
       - name: Cache Cargo artifacts
+        if: matrix.musl != true
         uses: Swatinem/rust-cache@v2
-
-      - name: Install musl tools (Linux musl targets)
-        if: matrix.musl == true
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y musl-tools
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
           node-version: "22"
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-
       - name: Run Rust workspace unit tests and clippy
         if: matrix.run_tests == true
+        shell: bash
         run: |
-          cargo test --workspace --target ${{ matrix.target }}
-          cargo clippy --workspace --all-targets --target ${{ matrix.target }} -- -D warnings
+          set -euo pipefail
+          cargo test --workspace --target "${{ matrix.target }}"
+          cargo clippy --workspace --all-targets --target "${{ matrix.target }}" -- -D warnings
 
       - name: Build N-API v9 binary (@coreblow/native)
+        if: matrix.musl != true
+        shell: bash
         run: |
-          npx --yes @napi-rs/cli@2 build \
-            --platform \
-            --release \
-            --manifest-path crates/coreblow-native/Cargo.toml \
-            --target ${{ matrix.target }} \
-            packages/native
+          set -euo pipefail
+          cargo build --release -p coreblow-native --target "${{ matrix.target }}"
+          cp "target/${{ matrix.target }}/release/${{ matrix.cdylib }}" \
+            "packages/native/coreblow-native.${{ matrix.triple }}.node"
+          ls -lh "packages/native/coreblow-native.${{ matrix.triple }}.node"
 
       - name: Build coreblow-execd sidecar binary
+        if: matrix.musl != true
+        shell: bash
         run: |
-          cargo build --release -p coreblow-execd --target ${{ matrix.target }}
+          set -euo pipefail
+          cargo build --release -p coreblow-execd --target "${{ matrix.target }}"
+          ls -lh "target/${{ matrix.target }}/release/coreblow-execd${{ matrix.exe_ext }}"
+
+      - name: Build N-API v9 binary and coreblow-execd (Linux musl in native Alpine container)
+        if: matrix.musl == true
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            -v "${{ github.workspace }}:/work" \
+            -w /work \
+            -e HOST_UID="$(id -u)" \
+            -e HOST_GID="$(id -g)" \
+            -e TARGET="${{ matrix.target }}" \
+            -e TRIPLE="${{ matrix.triple }}" \
+            rust:alpine sh -eu -c '
+              apk add --no-cache musl-dev gcc >/dev/null
+              RUSTFLAGS="-C target-feature=-crt-static" cargo build --release -p coreblow-native --target "$TARGET"
+              cargo build --release -p coreblow-execd --target "$TARGET"
+              cp "target/$TARGET/release/libcoreblow_native.so" "packages/native/coreblow-native.$TRIPLE.node"
+              chown -R "$HOST_UID:$HOST_GID" target "packages/native/coreblow-native.$TRIPLE.node"
+            '
+          ls -lh "packages/native/coreblow-native.${{ matrix.triple }}.node" \
+            "target/${{ matrix.target }}/release/coreblow-execd"
 
       - name: Stage publish-ready npm platform package (.node + coreblow-execd + package.json)
         shell: bash
@@ -223,6 +253,83 @@ jobs:
             }
             console.log(`Node smoke test passed (coreblow-native v${version}, coreblow-execd v${probe.control.version} [${probe.control.engine}])`);
           '
+
+      - name: Smoke test on Node 22 Alpine (Linux musl)
+        if: matrix.musl == true
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            -v "${{ github.workspace }}:/work" \
+            -w /work \
+            -e EXECD_BIN="dist-native/${{ matrix.triple }}/coreblow-execd" \
+            node:22-alpine node --experimental-strip-types --input-type=module -e '
+              import { spawn } from "node:child_process";
+              import path from "node:path";
+              import { loadCoreBlowNative, resetCoreBlowNativeCacheForTest } from "./packages/native/index.ts";
+
+              const native = loadCoreBlowNative();
+              if (!native) throw new Error("Expected musl native binding to load on node:22-alpine");
+              const version = native.nativeVersion();
+              const pcm = Buffer.alloc(1600);
+              const mulaw = native.pcmToMulaw(pcm);
+              const decoded = native.mulawToPcm(mulaw);
+              if (mulaw.length !== 800 || decoded.length !== 1600) {
+                throw new Error(`Unexpected musl DSP output lengths: ${mulaw.length}, ${decoded.length}`);
+              }
+              process.env.COREBLOW_DISABLE_NATIVE = "1";
+              resetCoreBlowNativeCacheForTest();
+              if (loadCoreBlowNative() !== null) {
+                throw new Error("Expected COREBLOW_DISABLE_NATIVE=1 to disable native binding on Alpine");
+              }
+
+              const execdPath = path.resolve(process.env.EXECD_BIN);
+              const encodeFrame = (type, payload) => {
+                const buf = Buffer.isBuffer(payload) ? payload : Buffer.from(payload, "utf8");
+                const hdr = Buffer.alloc(5);
+                hdr[0] = type;
+                hdr.writeUInt32BE(buf.length, 1);
+                return Buffer.concat([hdr, buf]);
+              };
+              const runExecd = (reqObj) =>
+                new Promise((resolve, reject) => {
+                  const child = spawn(execdPath, [], { stdio: ["pipe", "pipe", "pipe"] });
+                  const chunks = [];
+                  child.stdout.on("data", (d) => chunks.push(d));
+                  child.on("error", reject);
+                  child.on("close", () => {
+                    const all = Buffer.concat(chunks);
+                    let offset = 0;
+                    let control = null;
+                    const out = [];
+                    while (offset + 5 <= all.length) {
+                      const ftype = all[offset];
+                      const len = all.readUInt32BE(offset + 1);
+                      const body = all.subarray(offset + 5, offset + 5 + len);
+                      offset += 5 + len;
+                      if (ftype === 0x02) control = JSON.parse(body.toString("utf8"));
+                      if (ftype === 0x03) out.push(body);
+                    }
+                    resolve({ control, stdout: Buffer.concat(out).toString("utf8") });
+                  });
+                  child.stdin.end(encodeFrame(0x01, JSON.stringify(reqObj)));
+                });
+
+              const probe = await runExecd({ op: "probe" });
+              if (!probe.control?.ok) throw new Error(`Alpine execd probe failed: ${JSON.stringify(probe)}`);
+              const execRes = await runExecd({
+                op: "exec",
+                command: "echo coreblow-execd-alpine",
+                cwd: process.cwd(),
+                timeoutMs: 10000,
+                maxOutputBytes: 65536,
+                sandbox: false,
+              });
+              if (execRes.control?.exitCode !== 0 || !execRes.stdout.includes("coreblow-execd-alpine")) {
+                throw new Error(`Alpine execd exec failed: ${JSON.stringify(execRes)}`);
+              }
+              console.log(`Alpine musl smoke test passed (coreblow-native v${version}, coreblow-execd v${probe.control.version} [${probe.control.engine}])`);
+            '
 
       - name: Setup Bun
         if: matrix.run_tests == true && runner.os != 'Windows'

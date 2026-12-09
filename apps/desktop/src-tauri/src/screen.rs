@@ -1,11 +1,13 @@
-use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
-
 #[cfg(not(target_os = "windows"))]
 use std::fs;
 #[cfg(not(target_os = "windows"))]
+use std::path::PathBuf;
+#[cfg(not(target_os = "windows"))]
 use std::process::Command;
+#[cfg(not(target_os = "windows"))]
+use std::time::{SystemTime, UNIX_EPOCH};
 
+#[cfg(not(target_os = "windows"))]
 fn next_capture_path() -> PathBuf {
     let millis = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -20,6 +22,7 @@ fn next_capture_path() -> PathBuf {
 /// - Linux: tries `grim` (Wayland), `gnome-screenshot`, then `scrot`.
 /// - Windows: returns a descriptive PoC message.
 pub fn capture_active_screen() -> Result<String, String> {
+    #[cfg(not(target_os = "windows"))]
     let capture_path = next_capture_path();
 
     #[cfg(target_os = "macos")]
@@ -52,22 +55,25 @@ pub fn capture_active_screen() -> Result<String, String> {
 
     #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
     {
-        let path_str = capture_path.to_string_lossy().into_owned();
-        let attempts: [(&str, Vec<&str>); 3] = [
-            ("grim", vec![&path_str]),
-            ("gnome-screenshot", vec!["-f", &path_str]),
-            ("scrot", vec![&path_str]),
+        let attempts: [(&str, Option<&str>); 3] = [
+            ("grim", None),
+            ("gnome-screenshot", Some("-f")),
+            ("scrot", None),
         ];
 
         let mut errors = Vec::new();
-        for (tool, args) in attempts {
-            match Command::new(tool).args(args).output() {
+        for (tool, flag) in attempts {
+            let mut cmd = Command::new(tool);
+            if let Some(arg_flag) = flag {
+                cmd.arg(arg_flag);
+            }
+            match cmd.arg(&capture_path).output() {
                 Ok(out) if out.status.success() => {
                     if fs::metadata(&capture_path)
                         .map(|m| m.len() > 0)
                         .unwrap_or(false)
                     {
-                        return Ok(path_str);
+                        return Ok(capture_path.to_string_lossy().into_owned());
                     }
                     errors.push(format!("{tool}: produced empty file"));
                 }
@@ -90,7 +96,6 @@ pub fn capture_active_screen() -> Result<String, String> {
 
     #[cfg(target_os = "windows")]
     {
-        let _ = capture_path;
         Err("Screen capture is not yet implemented in the Windows Tauri 2.0 PoC; Windows Graphics Capture integration is planned for Phase 2B.".to_string())
     }
 }
