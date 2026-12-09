@@ -15,16 +15,6 @@
       "default": "./index.ts"
     }
   },
-  "optionalDependencies": {
-    "@coreblow/native-darwin-arm64": "0.1.0",
-    "@coreblow/native-darwin-x64": "0.1.0",
-    "@coreblow/native-linux-arm64-gnu": "0.1.0",
-    "@coreblow/native-linux-arm64-musl": "0.1.0",
-    "@coreblow/native-linux-x64-gnu": "0.1.0",
-    "@coreblow/native-linux-x64-musl": "0.1.0",
-    "@coreblow/native-win32-arm64-msvc": "0.1.0",
-    "@coreblow/native-win32-x64-msvc": "0.1.0"
-  },
   "napi": {
     "name": "coreblow-native",
     "triples": {

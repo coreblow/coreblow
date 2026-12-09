@@ -28,7 +28,9 @@ describe("dockerfile", () => {
   it("pins bundled plugin discovery to copied source extensions in runtime images", () => {
     const dockerfile = readRepoFile("Dockerfile");
 
-    expect(dockerfile).toContain("COPY --from=runtime-assets --chown=node:node /app/extensions ./extensions");
+    expect(dockerfile).toContain(
+      "COPY --from=runtime-assets --chown=node:node /app/extensions ./extensions",
+    );
     expect(dockerfile).toContain("ENV COREBLOW_BUNDLED_PLUGINS_DIR=/app/extensions");
   });
 
@@ -37,6 +39,19 @@ describe("dockerfile", () => {
 
     expect(dockerfile).toContain("ENV COREPACK_HOME=/usr/local/share/corepack");
     expect(dockerfile).toContain("corepack enable");
+  });
+
+  it("never invokes Rust/Cargo builds inside multi-arch Dockerfiles", () => {
+    const dockerfiles = [
+      "Dockerfile",
+      "Dockerfile.sandbox",
+      "Dockerfile.sandbox-common",
+      "Dockerfile.sandbox-browser",
+    ];
+    for (const file of dockerfiles) {
+      const content = readRepoFile(file);
+      expect(content).not.toMatch(/\b(cargo\s+build|rustup|rustc|@napi-rs\/cli)\b/i);
+    }
   });
 
   it.todo("installs optional browser dependencies after pnpm install");
