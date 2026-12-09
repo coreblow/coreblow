@@ -1,4 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { resetCoreBlowNativeCacheForTest } from "../../packages/native/index.js";
+import {
+  clearDynamicRedactionSecretsForTest,
+  registerDynamicRedactionSecrets,
+} from "../security/secret-redactor.js";
 import {
   __redactTest__,
   getDefaultRedactPatterns,
@@ -7,6 +12,17 @@ import {
   resetRedactionCache,
   setRedactConfigLoaderForTests,
 } from "./redact.js";
+
+const ORIGINAL_DISABLE_NATIVE = process.env.COREBLOW_DISABLE_NATIVE;
+
+function restoreNativeEnv(): void {
+  if (ORIGINAL_DISABLE_NATIVE === undefined) {
+    delete process.env.COREBLOW_DISABLE_NATIVE;
+  } else {
+    process.env.COREBLOW_DISABLE_NATIVE = ORIGINAL_DISABLE_NATIVE;
+  }
+  resetCoreBlowNativeCacheForTest();
+}
 
 const defaults = getDefaultRedactPatterns();
 
@@ -125,6 +141,27 @@ describe("redactSensitiveText", () => {
       patterns: defaults,
     });
     expect(output).toBe(input);
+  });
+
+  it("scrubs dynamic vault secrets consistently in native and fallback modes", () => {
+    try {
+      registerDynamicRedactionSecrets(["vault_secret_base", "vault_secret_base_extended"]);
+      const input = "first=vault_secret_base_extended second=vault_secret_base";
+
+      delete process.env.COREBLOW_DISABLE_NATIVE;
+      resetCoreBlowNativeCacheForTest();
+      const nativeOrAuto = redactSensitiveText(input, { mode: "off", patterns: defaults });
+
+      process.env.COREBLOW_DISABLE_NATIVE = "1";
+      resetCoreBlowNativeCacheForTest();
+      const fallback = redactSensitiveText(input, { mode: "off", patterns: defaults });
+
+      expect(nativeOrAuto).toBe("first=[REDACTED_VAULT_SECRET] second=[REDACTED_VAULT_SECRET]");
+      expect(nativeOrAuto).toEqual(fallback);
+    } finally {
+      clearDynamicRedactionSecretsForTest();
+      restoreNativeEnv();
+    }
   });
 });
 

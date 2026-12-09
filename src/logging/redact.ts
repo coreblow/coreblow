@@ -1,3 +1,4 @@
+import { loadCoreBlowNative } from "../../packages/native/index.js";
 import type { CoreBlowConfig } from "../config/config.js";
 import { compileConfigRegex } from "../security/config-regex.js";
 import { getDynamicRedactionSecrets } from "../security/secret-redactor.js";
@@ -237,9 +238,17 @@ export function redactSensitiveText(text: string, options?: RedactOptions): stri
     return text;
   }
   let next = text;
-  for (const secret of getDynamicRedactionSecrets()) {
-    if (next.includes(secret)) {
-      next = next.replaceAll(secret, "[REDACTED_VAULT_SECRET]");
+  const dynamicSecrets = getDynamicRedactionSecrets();
+  if (dynamicSecrets.length > 0) {
+    const native = loadCoreBlowNative();
+    if (native && typeof native.redactDynamicSecretsFast === "function") {
+      next = native.redactDynamicSecretsFast(next, [...dynamicSecrets], "[REDACTED_VAULT_SECRET]");
+    } else {
+      for (const secret of dynamicSecrets) {
+        if (next.includes(secret)) {
+          next = next.replaceAll(secret, "[REDACTED_VAULT_SECRET]");
+        }
+      }
     }
   }
   const resolved = options ?? resolveConfigRedaction();

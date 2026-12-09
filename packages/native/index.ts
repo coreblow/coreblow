@@ -16,12 +16,52 @@ export interface PinnedWriteIdentity {
   ino: number;
 }
 
+export interface VectorMatch {
+  index: number;
+  score: number;
+}
+
+export interface NativeRedactionResult {
+  redacted: string;
+  findingsCount: number;
+  types: string[];
+}
+
+export interface NativeArchiveExtractOptions {
+  archivePath: string;
+  destDir: string;
+  kind: "zip" | "tar";
+  stripComponents?: number;
+  maxArchiveBytes?: number;
+  maxEntries?: number;
+  maxExtractedBytes?: number;
+  maxEntryBytes?: number;
+}
+
+export interface NativeArchiveExtractResult {
+  entriesExtracted: number;
+  bytesExtracted: number;
+}
+
 export interface CoreBlowNativeBinding {
   nativeVersion(): string;
   pinnedWriteFile(options: PinnedWriteOptions, data: Buffer): PinnedWriteIdentity;
   resamplePcm(input: Buffer, inputSampleRate: number, outputSampleRate: number): Buffer;
   pcmToMulaw(pcm: Buffer): Buffer;
   mulawToPcm(mulaw: Buffer): Buffer;
+  cosineSimilarityF32(a: Float32Array, b: Float32Array): number;
+  batchCosineTopK(
+    query: Float32Array,
+    corpus: Float32Array,
+    dims: number,
+    topK: number,
+    minScore: number,
+  ): VectorMatch[];
+  encodeF32VectorsBinary(flat: Float32Array): Buffer;
+  decodeF32VectorsBinary(buf: Buffer): Float32Array;
+  redactSecretsFast(input: string, dynamicSecrets: string[]): NativeRedactionResult;
+  redactDynamicSecretsFast(input: string, dynamicSecrets: string[], replacement: string): string;
+  extractArchiveSafe(options: NativeArchiveExtractOptions): NativeArchiveExtractResult;
 }
 
 const nativeRequire = createRequire(import.meta.url);
@@ -106,7 +146,14 @@ function isCoreBlowNativeBinding(candidate: unknown): candidate is CoreBlowNativ
     typeof record.pinnedWriteFile === "function" &&
     typeof record.resamplePcm === "function" &&
     typeof record.pcmToMulaw === "function" &&
-    typeof record.mulawToPcm === "function"
+    typeof record.mulawToPcm === "function" &&
+    typeof record.cosineSimilarityF32 === "function" &&
+    typeof record.batchCosineTopK === "function" &&
+    typeof record.encodeF32VectorsBinary === "function" &&
+    typeof record.decodeF32VectorsBinary === "function" &&
+    typeof record.redactSecretsFast === "function" &&
+    typeof record.redactDynamicSecretsFast === "function" &&
+    typeof record.extractArchiveSafe === "function"
   );
 }
 

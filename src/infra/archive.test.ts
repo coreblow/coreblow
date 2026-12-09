@@ -366,4 +366,87 @@ describe("archive utils", () => {
       ).rejects.toThrow(/absolute|drive path|escapes destination/i);
     });
   });
+
+  it("extracts tar.gz and zip archives with stripComponents", async () => {
+    const workDir = await makeTempDir("strip");
+    const pkgDir = path.join(workDir, "package");
+    await fs.mkdir(pkgDir, { recursive: true });
+    await fs.writeFile(path.join(pkgDir, "hello.txt"), "stripped-tar");
+
+    const tgzPath = path.join(workDir, "bundle.tar.gz");
+    const tgzExtractDir = path.join(workDir, "extract-tgz");
+    await fs.mkdir(tgzExtractDir, { recursive: true });
+    await tar.c({ cwd: workDir, file: tgzPath, gzip: true }, ["package"]);
+
+    await extractArchive({
+      archivePath: tgzPath,
+      destDir: tgzExtractDir,
+      stripComponents: 1,
+      timeoutMs: ARCHIVE_EXTRACT_TIMEOUT_MS,
+    });
+    await expect(fs.readFile(path.join(tgzExtractDir, "hello.txt"), "utf-8")).resolves.toBe(
+      "stripped-tar",
+    );
+
+    const zipPath = path.join(workDir, "bundle.zip");
+    const zipExtractDir = path.join(workDir, "extract-zip");
+    await fs.mkdir(zipExtractDir, { recursive: true });
+    const zip = new JSZip();
+    zip.file("package/hello.txt", "stripped-zip");
+    await fs.writeFile(zipPath, await zip.generateAsync({ type: "nodebuffer" }));
+
+    await extractArchive({
+      archivePath: zipPath,
+      destDir: zipExtractDir,
+      stripComponents: 1,
+      timeoutMs: ARCHIVE_EXTRACT_TIMEOUT_MS,
+    });
+    await expect(fs.readFile(path.join(zipExtractDir, "hello.txt"), "utf-8")).resolves.toBe(
+      "stripped-zip",
+    );
+  });
+
+  it("rejects archives that exceed maxEntries and maxEntryBytes limits", async () => {
+    await withArchiveCase("zip", async ({ archivePath, extractDir }) => {
+      const zip = new JSZip();
+      zip.file("a.txt", "alpha");
+      zip.file("b.txt", "beta");
+      await fs.writeFile(archivePath, await zip.generateAsync({ type: "nodebuffer" }));
+
+      await expect(
+        extractArchive({
+          archivePath,
+          destDir: extractDir,
+          timeoutMs: ARCHIVE_EXTRACT_TIMEOUT_MS,
+          limits: { maxEntries: 1 },
+        }),
+      ).rejects.toThrow("archive entry count exceeds limit");
+
+      await expect(
+        extractArchive({
+          archivePath,
+          destDir: extractDir,
+          timeoutMs: ARCHIVE_EXTRACT_TIMEOUT_MS,
+          limits: { maxEntryBytes: 3 },
+        }),
+      ).rejects.toThrow("archive entry extracted size exceeds limit");
+    });
+  });
+
+  it.runIf(process.platform !== "win32")("rejects tar entries that are symlinks", async () => {
+    await withArchiveCase("tar", async ({ workDir, archivePath, extractDir }) => {
+      const srcDir = path.join(workDir, "src");
+      await fs.mkdir(srcDir, { recursive: true });
+      await fs.symlink("/etc/passwd", path.join(srcDir, "evil-link"));
+      await tar.c({ cwd: srcDir, file: archivePath }, ["evil-link"]);
+
+      await expect(
+        extractArchive({
+          archivePath,
+          destDir: extractDir,
+          timeoutMs: ARCHIVE_EXTRACT_TIMEOUT_MS,
+        }),
+      ).rejects.toThrow(/tar entry is a link/i);
+    });
+  });
 });

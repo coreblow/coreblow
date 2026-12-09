@@ -8,12 +8,14 @@ import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import JSZip from "jszip";
 import * as tar from "tar";
+import { loadCoreBlowNative } from "../../packages/native/index.js";
 import {
   resolveArchiveOutputPath,
   stripArchivePath,
   validateArchiveEntryPath,
 } from "./archive-path.js";
 import {
+  ArchiveSecurityError,
   createArchiveSymlinkTraversalError,
   mergeExtractedTreeIntoDestination,
   prepareArchiveDestinationDir,
@@ -571,6 +573,180 @@ export function createTarEntryPreflightChecker(params: {
   };
 }
 
+type NativeArchiveExtractOptions = {
+  archivePath: string;
+  destDir: string;
+  kind: ArchiveKind;
+  stripComponents?: number;
+  maxArchiveBytes?: number;
+  maxEntries?: number;
+  maxExtractedBytes?: number;
+  maxEntryBytes?: number;
+};
+
+type NativeArchiveExtractResult = {
+  entriesExtracted: number;
+  bytesExtracted: number;
+};
+
+type NativeArchiveBinding = {
+  extractArchiveSafe?: (options: NativeArchiveExtractOptions) => NativeArchiveExtractResult;
+};
+
+function getNativeExtractArchiveSafe():
+  | ((options: NativeArchiveExtractOptions) => NativeArchiveExtractResult)
+  | null {
+  const native = loadCoreBlowNative() as NativeArchiveBinding | null;
+  if (!native || typeof native.extractArchiveSafe !== "function") {
+    return null;
+  }
+  return native.extractArchiveSafe.bind(native);
+}
+
+function normalizeNativeArchiveError(err: unknown): Error {
+  if (err instanceof ArchiveSecurityError) {
+    return err;
+  }
+  const message = err instanceof Error ? err.message : String(err);
+  if (message.startsWith("archive destination is a symlink")) {
+    return new ArchiveSecurityError("destination-symlink", message);
+  }
+  if (message.startsWith("archive destination is not a directory")) {
+    return new ArchiveSecurityError("destination-not-directory", message);
+  }
+  if (message.startsWith("archive entry traverses symlink in destination:")) {
+    return new ArchiveSecurityError("destination-symlink-traversal", message);
+  }
+  return err instanceof Error ? err : new Error(message);
+}
+
+async function mergeStagedNativeTreeIntoDestination(params: {
+  sourceDir: string;
+  destinationDir: string;
+  destinationRealDir: string;
+}): Promise<void> {
+  const walk = async (currentSourceDir: string): Promise<void> => {
+    const entries = await fs.readdir(currentSourceDir, { withFileTypes: true });
+    for (const entry of entries) {
+      const sourcePath = path.join(currentSourceDir, entry.name);
+      const relPath = path.relative(params.sourceDir, sourcePath);
+      const originalPath = relPath.split(path.sep).join("/");
+      const destinationPath = path.resolve(params.destinationDir, relPath);
+      const sourceStat = await fs.lstat(sourcePath);
+
+      if (sourceStat.isSymbolicLink()) {
+        throw symlinkTraversalError(originalPath);
+      }
+
+      if (sourceStat.isDirectory()) {
+        await prepareArchiveOutputPath({
+          destinationDir: params.destinationDir,
+          destinationRealDir: params.destinationRealDir,
+          relPath,
+          outPath: destinationPath,
+          originalPath,
+          isDirectory: true,
+        });
+        await walk(sourcePath);
+        const dirMode = sourceStat.mode & 0o777;
+        if (dirMode !== 0) {
+          const finalDirPath = path.join(params.destinationRealDir, relPath);
+          await fs.chmod(finalDirPath, dirMode).catch(() => undefined);
+        }
+        continue;
+      }
+
+      if (!sourceStat.isFile()) {
+        throw new Error(`archive staging contains unsupported entry: ${originalPath}`);
+      }
+
+      await prepareArchiveOutputPath({
+        destinationDir: params.destinationDir,
+        destinationRealDir: params.destinationRealDir,
+        relPath,
+        outPath: destinationPath,
+        originalPath,
+        isDirectory: false,
+      });
+
+      const opened = await openZipOutputFile({
+        relPath,
+        originalPath,
+        destinationRealDir: params.destinationRealDir,
+      });
+      const targetRealPath = opened.openedRealPath;
+      await opened.handle.close().catch(() => undefined);
+
+      let renamed = false;
+      try {
+        await fs.rename(sourcePath, targetRealPath);
+        renamed = true;
+        const verifiedPath = await verifyZipWriteResult({
+          destinationRealDir: params.destinationRealDir,
+          relPath,
+          expectedStat: sourceStat,
+        });
+        const fileMode = sourceStat.mode & 0o777;
+        if (fileMode !== 0) {
+          await fs.chmod(verifiedPath, fileMode).catch(() => undefined);
+        }
+      } catch (err) {
+        if (renamed || opened.createdForWrite) {
+          await cleanupPartialRegularFile(targetRealPath).catch(() => undefined);
+        }
+        if (err instanceof SafeOpenError) {
+          throw symlinkTraversalError(originalPath);
+        }
+        throw err;
+      }
+    }
+  };
+
+  await walk(params.sourceDir);
+}
+
+async function extractArchiveWithNative(params: {
+  nativeExtract: (options: NativeArchiveExtractOptions) => NativeArchiveExtractResult;
+  archivePath: string;
+  destDir: string;
+  kind: ArchiveKind;
+  stripComponents?: number;
+  limits?: ArchiveExtractLimits;
+}): Promise<void> {
+  const limits = resolveExtractLimits(params.limits);
+  const destinationRealDir = await prepareArchiveDestinationDir(params.destDir);
+  const stat = await fs.stat(params.archivePath);
+  if (stat.size > limits.maxArchiveBytes) {
+    throw new Error(ERROR_ARCHIVE_SIZE_EXCEEDS_LIMIT);
+  }
+  const strip = Math.max(0, Math.floor(params.stripComponents ?? 0));
+
+  await withStagedArchiveDestination({
+    destinationRealDir,
+    run: async (stagingDir) => {
+      try {
+        params.nativeExtract({
+          archivePath: params.archivePath,
+          destDir: stagingDir,
+          kind: params.kind,
+          stripComponents: strip,
+          maxArchiveBytes: limits.maxArchiveBytes,
+          maxEntries: limits.maxEntries,
+          maxExtractedBytes: limits.maxExtractedBytes,
+          maxEntryBytes: limits.maxEntryBytes,
+        });
+      } catch (err) {
+        throw normalizeNativeArchiveError(err);
+      }
+      await mergeStagedNativeTreeIntoDestination({
+        sourceDir: stagingDir,
+        destinationDir: params.destDir,
+        destinationRealDir,
+      });
+    },
+  });
+}
+
 export async function extractArchive(params: {
   archivePath: string;
   destDir: string;
@@ -587,6 +763,23 @@ export async function extractArchive(params: {
   }
 
   const label = kind === "zip" ? "extract zip" : "extract tar";
+  const nativeExtract = getNativeExtractArchiveSafe();
+  if (nativeExtract) {
+    await withTimeout(
+      extractArchiveWithNative({
+        nativeExtract,
+        archivePath: params.archivePath,
+        destDir: params.destDir,
+        kind,
+        stripComponents: params.stripComponents,
+        limits: params.limits,
+      }),
+      params.timeoutMs,
+      label,
+    );
+    return;
+  }
+
   if (kind === "tar") {
     await withTimeout(
       (async () => {
@@ -674,11 +867,12 @@ export async function readJsonFile<T>(filePath: string): Promise<T> {
 
 import { createStandaloneSingleton } from "./service-patterns.js";
 export class ArchiveService {
-  [Symbol.toStringTag] = 'ArchiveService';
+  [Symbol.toStringTag] = "ArchiveService";
 }
 
-
-const { getInstance: getArchiveService, __testing: __testing_archive } =
-  createStandaloneSingleton({ create: () => new ArchiveService(), defaultDeps: {} });
+const { getInstance: getArchiveService, __testing: __testing_archive } = createStandaloneSingleton({
+  create: () => new ArchiveService(),
+  defaultDeps: {},
+});
 
 export { getArchiveService, __testing_archive };

@@ -10,8 +10,13 @@ repository.workspace = true
 crate-type = ["cdylib"]
 
 [dependencies]
+aho-corasick = "1"
+flate2 = "1"
 napi = { version = "2", default-features = false, features = ["napi9"] }
 napi-derive = "2"
+regex = "1"
+tar = "0.4"
+zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "0.38", features = ["fs"] }

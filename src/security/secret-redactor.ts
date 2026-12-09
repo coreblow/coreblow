@@ -5,6 +5,8 @@
  * passwords, and private key blocks in tool outputs, logs, and streamed chunks.
  */
 
+import { loadCoreBlowNative } from "../../packages/native/index.js";
+
 export interface RedactionResult {
   redacted: string;
   findingsCount: number;
@@ -135,11 +137,17 @@ export function redactSecrets(text: string): RedactionResult {
     return { redacted: text ?? "", findingsCount: 0, types: [] };
   }
 
+  const dynamicSecrets = DYNAMIC_SECRETS.size > 0 ? [...getDynamicRedactionSecrets()] : [];
+  const native = loadCoreBlowNative();
+  if (native && typeof native.redactSecretsFast === "function") {
+    return native.redactSecretsFast(text, dynamicSecrets);
+  }
+
   let redacted = text;
   let findingsCount = 0;
   const typesSet = new Set<string>();
 
-  for (const dynamicSecret of getDynamicRedactionSecrets()) {
+  for (const dynamicSecret of dynamicSecrets) {
     if (redacted.includes(dynamicSecret)) {
       findingsCount += redacted.split(dynamicSecret).length - 1;
       typesSet.add("vault_secret");

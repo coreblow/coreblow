@@ -1,7 +1,27 @@
-import { describe, expect, it } from "vitest";
-import { redactSecrets } from "./secret-redactor.js";
+import { afterEach, describe, expect, it } from "vitest";
+import { resetCoreBlowNativeCacheForTest } from "../../packages/native/index.js";
+import {
+  clearDynamicRedactionSecretsForTest,
+  redactSecrets,
+  registerDynamicRedactionSecrets,
+} from "./secret-redactor.js";
+
+const ORIGINAL_DISABLE_NATIVE = process.env.COREBLOW_DISABLE_NATIVE;
+
+function restoreNativeEnv(): void {
+  if (ORIGINAL_DISABLE_NATIVE === undefined) {
+    delete process.env.COREBLOW_DISABLE_NATIVE;
+  } else {
+    process.env.COREBLOW_DISABLE_NATIVE = ORIGINAL_DISABLE_NATIVE;
+  }
+  resetCoreBlowNativeCacheForTest();
+}
 
 describe("secret-redactor", () => {
+  afterEach(() => {
+    clearDynamicRedactionSecretsForTest();
+    restoreNativeEnv();
+  });
   it("masks Anthropic API keys", () => {
     const raw = "Using Anthropic key sk-ant-api03-abcdef1234567890abcdef1234567890 for inference.";
     const result = redactSecrets(raw);
@@ -94,5 +114,68 @@ MIIEowIBAAKCAQEA0Y1+abcdefghijklmnopqrstuvwxyz
     expect(result.redacted).not.toContain("my_super_secret_token_987654");
     expect(result.redacted).toContain("[REDACTED_CARD_DATA]");
     expect(result.redacted).toContain("[REDACTED_SECRET]");
+  });
+
+  it("masks registered dynamic vault secrets with leftmost-longest precedence", () => {
+    registerDynamicRedactionSecrets(["abc", "vault_secret", "vault_secret_extended"]);
+    const raw = "abc vault_secret_extended and vault_secret with AKIAIOSFODNN7EXAMPLE";
+    const result = redactSecrets(raw);
+    expect(result.redacted).toBe(
+      "abc [REDACTED_VAULT_SECRET] and [REDACTED_VAULT_SECRET] with [REDACTED_AWS_KEY]",
+    );
+    expect(result.findingsCount).toBe(3);
+    expect(result.types).toEqual(["vault_secret", "aws_access_key"]);
+  });
+
+  it("achieves exact output parity between native binding and pure-TS fallback", () => {
+    registerDynamicRedactionSecrets(["vault_tok_short", "vault_tok_short_plus"]);
+    const samples = [
+      "",
+      "Clean log line with no credentials whatsoever.",
+      "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA0Y1+abcdefghijklmnopqrstuvwxyz\n-----END RSA PRIVATE KEY-----",
+      "Anthropic sk-ant-api03-abcdef1234567890abcdef1234567890",
+      "OpenAI sk-proj-1234567890abcdefghijklmnop and sk-svcacct-1234567890abcdefghijklmnop",
+      "Google AIzaSyD1234567890abcdef1234567890abcde",
+      "Groq gsk_abcdef1234567890abcdef",
+      "GitHub ghp_1234567890abcdefghijklmnopqrstuvwx github_pat_1234567890abcdefghijklmnopqrstuvwxyzABCD",
+      "AWS AKIAIOSFODNN7EXAMPLE",
+      "Slack xoxb-12345678901-12345678901-abcdefghijklmnopqrstuvwx xapp-1-A0123456789-1234567890-0123456789abcdef0123456789abcdef",
+      "Telegram 123456789:ABCdefGHIjklMNOpqrSTUvwxYZ_12345678",
+      'Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.xyz {"authorization": "bearer abcdef0123456789.token"}',
+      "postgres://app_user:super_secret_p4ssword@db.internal:5432/coreblow mongodb+srv://admin:m0ng0_s3cr3t@cluster0.net/prod",
+      'CARD_NUMBER=4111-1111-1111-1111 CVV=999 "cardNumber": "4242 4242 4242 4242"',
+      'CUSTOM_API_KEY="my_super_secret_token_987654" CLIENT_SECRET=abcdefgh12345678',
+      "vault_tok_short_plus and vault_tok_short alongside gsk_abcdef1234567890abcdef",
+    ];
+
+    for (const sample of samples) {
+      delete process.env.COREBLOW_DISABLE_NATIVE;
+      resetCoreBlowNativeCacheForTest();
+      const nativeOrAutoResult = redactSecrets(sample);
+
+      process.env.COREBLOW_DISABLE_NATIVE = "1";
+      resetCoreBlowNativeCacheForTest();
+      const fallbackResult = redactSecrets(sample);
+
+      expect(nativeOrAutoResult).toEqual(fallbackResult);
+    }
+  });
+
+  it("handles ReDoS adversarial inputs in linear time", () => {
+    const adversarial = [
+      `-----BEGIN RSA PRIVATE KEY-----${"A".repeat(25_000)}`,
+      `CARD_NUMBER=${"1 ".repeat(12_000)}`,
+      `Authorization: Bearer ${"x".repeat(25_000)}`,
+      `${"A_".repeat(12_000)}API_KEY`,
+      `postgres://user:${"p".repeat(25_000)}`,
+    ].join(" ");
+
+    const start = performance.now();
+    const result = redactSecrets(adversarial);
+    const elapsedMs = performance.now() - start;
+
+    expect(elapsedMs).toBeLessThan(1_000);
+    expect(result.findingsCount).toBeGreaterThanOrEqual(1);
+    expect(result.types).toContain("bearer_token");
   });
 });
