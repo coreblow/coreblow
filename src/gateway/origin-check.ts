@@ -3,9 +3,20 @@ import { isLoopbackHost, normalizeHostHeader } from "./net.js";
 type OriginCheckResult =
   | {
       ok: true;
-      matchedBy: "allowlist" | "host-header-fallback" | "local-loopback" | "local-file";
+      matchedBy:
+        | "allowlist"
+        | "host-header-fallback"
+        | "local-loopback"
+        | "local-file"
+        | "local-tauri";
     }
   | { ok: false; reason: string };
+
+const PACKAGED_TAURI_ORIGINS = new Set([
+  "tauri://localhost",
+  "http://tauri.localhost",
+  "https://tauri.localhost",
+]);
 
 function isPackagedFileOrigin(originRaw?: string): boolean {
   const trimmed = (originRaw ?? "").trim();
@@ -24,9 +35,14 @@ function isPackagedFileOrigin(originRaw?: string): boolean {
   return false;
 }
 
+function isPackagedTauriOrigin(originRaw?: string): boolean {
+  const lower = (originRaw ?? "").trim().toLowerCase();
+  return PACKAGED_TAURI_ORIGINS.has(lower);
+}
+
 function parseOrigin(
   originRaw?: string,
-): { origin: string; host: string; hostname: string } | null {
+): { origin: string; host: string; hostname: string; protocol: string } | null {
   const trimmed = (originRaw ?? "").trim();
   if (!trimmed || trimmed === "null") {
     return null;
@@ -37,6 +53,7 @@ function parseOrigin(
       origin: url.origin.toLowerCase(),
       host: url.host.toLowerCase(),
       hostname: url.hostname.toLowerCase(),
+      protocol: url.protocol.toLowerCase(),
     };
   } catch {
     return null;
@@ -57,6 +74,16 @@ export function checkBrowserOrigin(params: {
       return { ok: true, matchedBy: "local-file" };
     }
     return { ok: false, reason: "origin missing or invalid" };
+  }
+
+  // Packaged Tauri 2.0 desktop shells send tauri://localhost (macOS/Linux WKWebView/WebKitGTK)
+  // or http(s)://tauri.localhost (Windows WebView2). Allow strictly for genuinely local loopback
+  // clients so remote CSRF protection remains intact.
+  if (isPackagedTauriOrigin(params.origin)) {
+    if (params.isLocalClient === true) {
+      return { ok: true, matchedBy: "local-tauri" };
+    }
+    return { ok: false, reason: "origin not allowed" };
   }
 
   const parsedOrigin = parseOrigin(params.origin);
@@ -81,7 +108,11 @@ export function checkBrowserOrigin(params: {
   }
 
   // Dev fallback only for genuinely local socket clients, not Host-header claims.
-  if (params.isLocalClient && isLoopbackHost(parsedOrigin.hostname)) {
+  if (
+    params.isLocalClient &&
+    (parsedOrigin.protocol === "http:" || parsedOrigin.protocol === "https:") &&
+    isLoopbackHost(parsedOrigin.hostname)
+  ) {
     return { ok: true, matchedBy: "local-loopback" };
   }
 

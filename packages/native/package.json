@@ -4,8 +4,7 @@
   "private": true,
   "description": "Optional N-API v9 Rust native acceleration bridge for CoreBlow with pure-TS fallback",
   "files": [
-    "index.ts",
-    "coreblow-native.*.node"
+    "index.ts"
   ],
   "type": "module",
   "main": "./index.ts",

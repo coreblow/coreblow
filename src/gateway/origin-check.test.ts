@@ -101,6 +101,147 @@ describe("checkBrowserOrigin", () => {
       expected: { ok: false as const, reason: "origin missing or invalid" },
     },
     {
+      name: 'accepts "tauri://localhost" origin for local Tauri clients',
+      input: {
+        requestHost: "127.0.0.1:19496",
+        origin: "tauri://localhost",
+        isLocalClient: true,
+      },
+      expected: { ok: true as const, matchedBy: "local-tauri" as const },
+    },
+    {
+      name: 'accepts "http://tauri.localhost" origin for local Tauri clients',
+      input: {
+        requestHost: "127.0.0.1:19496",
+        origin: "http://tauri.localhost",
+        isLocalClient: true,
+      },
+      expected: { ok: true as const, matchedBy: "local-tauri" as const },
+    },
+    {
+      name: 'accepts "https://tauri.localhost" origin for local Tauri clients',
+      input: {
+        requestHost: "127.0.0.1:19496",
+        origin: "https://tauri.localhost",
+        isLocalClient: true,
+      },
+      expected: { ok: true as const, matchedBy: "local-tauri" as const },
+    },
+    {
+      name: "accepts trimmed case-insensitive Tauri origins for local clients",
+      input: {
+        requestHost: "127.0.0.1:19496",
+        origin: " TAURI://LOCALHOST ",
+        isLocalClient: true,
+      },
+      expected: { ok: true as const, matchedBy: "local-tauri" as const },
+    },
+    {
+      name: 'rejects "tauri://localhost" origin for non-local clients',
+      input: {
+        requestHost: "gateway.example.com:19496",
+        origin: "tauri://localhost",
+        isLocalClient: false,
+      },
+      expected: { ok: false as const, reason: "origin not allowed" },
+    },
+    {
+      name: 'rejects "http://tauri.localhost" origin for non-local clients',
+      input: {
+        requestHost: "gateway.example.com:19496",
+        origin: "http://tauri.localhost",
+        isLocalClient: false,
+      },
+      expected: { ok: false as const, reason: "origin not allowed" },
+    },
+    {
+      name: 'rejects "https://tauri.localhost" origin for non-local clients',
+      input: {
+        requestHost: "gateway.example.com:19496",
+        origin: "https://tauri.localhost",
+        isLocalClient: false,
+      },
+      expected: { ok: false as const, reason: "origin not allowed" },
+    },
+    {
+      name: 'rejects "tauri://localhost" origin when isLocalClient is omitted',
+      input: {
+        requestHost: "gateway.example.com:19496",
+        origin: "tauri://localhost",
+      },
+      expected: { ok: false as const, reason: "origin not allowed" },
+    },
+    {
+      name: 'rejects "http://tauri.localhost" origin when isLocalClient is omitted',
+      input: {
+        requestHost: "gateway.example.com:19496",
+        origin: "http://tauri.localhost",
+      },
+      expected: { ok: false as const, reason: "origin not allowed" },
+    },
+    {
+      name: 'rejects "https://tauri.localhost" origin when isLocalClient is omitted',
+      input: {
+        requestHost: "gateway.example.com:19496",
+        origin: "https://tauri.localhost",
+      },
+      expected: { ok: false as const, reason: "origin not allowed" },
+    },
+    {
+      name: 'rejects "tauri://evil.example" even for local clients',
+      input: {
+        requestHost: "127.0.0.1:19496",
+        origin: "tauri://evil.example",
+        isLocalClient: true,
+      },
+      expected: { ok: false as const, reason: "origin not allowed" },
+    },
+    {
+      name: 'rejects "http://tauri.localhost.evil.com" even for local clients',
+      input: {
+        requestHost: "127.0.0.1:19496",
+        origin: "http://tauri.localhost.evil.com",
+        isLocalClient: true,
+      },
+      expected: { ok: false as const, reason: "origin not allowed" },
+    },
+    {
+      name: 'rejects "https://evil.tauri.localhost" even for local clients',
+      input: {
+        requestHost: "127.0.0.1:19496",
+        origin: "https://evil.tauri.localhost",
+        isLocalClient: true,
+      },
+      expected: { ok: false as const, reason: "origin not allowed" },
+    },
+    {
+      name: 'rejects "tauri://localhost:9999" with port even for local clients',
+      input: {
+        requestHost: "127.0.0.1:19496",
+        origin: "tauri://localhost:9999",
+        isLocalClient: true,
+      },
+      expected: { ok: false as const, reason: "origin not allowed" },
+    },
+    {
+      name: 'rejects "tauri://127.0.0.1" even for local clients',
+      input: {
+        requestHost: "127.0.0.1:19496",
+        origin: "tauri://127.0.0.1",
+        isLocalClient: true,
+      },
+      expected: { ok: false as const, reason: "origin not allowed" },
+    },
+    {
+      name: 'rejects "http://tauri.localhost:8080" with port even for local clients',
+      input: {
+        requestHost: "127.0.0.1:19496",
+        origin: "http://tauri.localhost:8080",
+        isLocalClient: true,
+      },
+      expected: { ok: false as const, reason: "origin not allowed" },
+    },
+    {
       name: "rejects malformed origin URLs",
       input: {
         requestHost: "gateway.example.com:18789",
