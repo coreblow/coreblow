@@ -1,9 +1,14 @@
+import { exec, execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
-import { exec, execFile } from "node:child_process";
-import { buildSandboxedCommand, checkSandboxAvailability } from "../security/os-sandbox.js";
+import {
+  buildSandboxedCommand,
+  checkSandboxAvailability,
+  isCommandExcludedFromSandbox,
+} from "../security/os-sandbox.js";
 import { isDangerousShellCommand } from "../tui/ink/input-prefixes.js";
+import { executeViaExecd, probeExecd, resolveExecdBinaryPath } from "./execd-client.js";
 
 export type ExecutionBackendType = "local" | "sandbox" | "docker" | "ssh" | "node" | "cloud";
 
@@ -93,6 +98,22 @@ export async function probeBackendAvailability(
       };
 
     case "sandbox": {
+      const execdBin = resolveExecdBinaryPath();
+      if (execdBin) {
+        try {
+          const probe = await probeExecd({ binaryPath: execdBin, timeoutMs: 3000 });
+          if (probe?.ok && probe.sandboxAvailable) {
+            return {
+              type: "sandbox",
+              available: true,
+              status: "available",
+              details: probe.details || `coreblow-execd (${probe.engine}) active`,
+            };
+          }
+        } catch {
+          // Fall through to legacy os-sandbox availability probe.
+        }
+      }
       const avail = checkSandboxAvailability();
       return {
         type: "sandbox",
@@ -192,14 +213,14 @@ export async function probeBackendAvailability(
 
     case "cloud": {
       const endpoint =
-        config?.cloudEndpoint?.trim() ||
-        process.env.COREBLOW_CLOUD_SANDBOX_URL?.trim();
+        config?.cloudEndpoint?.trim() || process.env.COREBLOW_CLOUD_SANDBOX_URL?.trim();
       if (!endpoint) {
         return {
           type: "cloud",
           available: false,
           status: "unconfigured",
-          details: "Cloud runner endpoint not set (set COREBLOW_CLOUD_SANDBOX_URL in ~/.coreblow/.env)",
+          details:
+            "Cloud runner endpoint not set (set COREBLOW_CLOUD_SANDBOX_URL in ~/.coreblow/.env)",
         };
       }
       return {
@@ -276,6 +297,38 @@ export async function executeCommandOnBackend(
 
   // 3. OS-level Sandbox execution
   if (config.type === "sandbox") {
+    const mergedEnv = options.env ? { ...process.env, ...options.env } : process.env;
+    const execdBin = resolveExecdBinaryPath(mergedEnv);
+    if (execdBin) {
+      const excluded = isCommandExcludedFromSandbox(command);
+      try {
+        const execdResult = await executeViaExecd({
+          command,
+          cwd,
+          timeoutMs,
+          maxOutputBytes: maxBytes,
+          sandbox: !excluded,
+          allowToolchainCaches: true,
+          env: mergedEnv,
+          abortSignal: options.abortSignal,
+          binaryPath: execdBin,
+        });
+        return {
+          stdout: execdResult.stdout,
+          stderr: execdResult.stderr,
+          exitCode: execdResult.exitCode,
+          durationMs: execdResult.durationMs || Date.now() - startTime,
+          backend: "sandbox",
+          sandboxed: execdResult.sandboxed,
+        };
+      } catch (err) {
+        if (options.abortSignal?.aborted) {
+          throw err;
+        }
+        // Seamless fallback to legacy buildSandboxedCommand + exec path.
+      }
+    }
+
     const sandboxed = buildSandboxedCommand(command, {
       enabled: true,
       mode: "regular",
@@ -448,9 +501,7 @@ export async function executeCommandOnBackend(
 
   // 7. Cloud Sandbox execution
   if (config.type === "cloud") {
-    const endpoint =
-      config.cloudEndpoint?.trim() ||
-      process.env.COREBLOW_CLOUD_SANDBOX_URL?.trim();
+    const endpoint = config.cloudEndpoint?.trim() || process.env.COREBLOW_CLOUD_SANDBOX_URL?.trim();
     if (!endpoint) {
       throw new Error(
         "Cloud execution backend unconfigured. Set COREBLOW_CLOUD_SANDBOX_URL in ~/.coreblow/.env or pass --backend-target <url>.",

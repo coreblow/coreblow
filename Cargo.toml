@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/coreblow-native"]
+members = ["crates/coreblow-native", "crates/coreblow-execd"]
 
 [workspace.package]
 version = "0.1.0"
