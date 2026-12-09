@@ -9,6 +9,7 @@ on:
       - "Cargo.lock"
       - "crates/**"
       - "packages/native/**"
+      - "scripts/stage-native-npm-packages.mjs"
       - "src/execution/execd-client.ts"
       - ".github/workflows/native-build.yml"
   pull_request:
@@ -17,6 +18,7 @@ on:
       - "Cargo.lock"
       - "crates/**"
       - "packages/native/**"
+      - "scripts/stage-native-npm-packages.mjs"
       - "src/execution/execd-client.ts"
       - ".github/workflows/native-build.yml"
   workflow_dispatch:
@@ -125,18 +127,17 @@ jobs:
         run: |
           cargo build --release -p coreblow-execd --target ${{ matrix.target }}
 
-      - name: Stage platform package artifacts (.node + coreblow-execd)
+      - name: Stage publish-ready npm platform package (.node + coreblow-execd + package.json)
         shell: bash
         run: |
           set -euo pipefail
-          STAGE_DIR="dist-native/${{ matrix.triple }}"
-          mkdir -p "${STAGE_DIR}"
-          cp "packages/native/coreblow-native.${{ matrix.triple }}.node" "${STAGE_DIR}/"
-          cp "target/${{ matrix.target }}/release/coreblow-execd${{ matrix.exe_ext }}" "${STAGE_DIR}/coreblow-execd${{ matrix.exe_ext }}"
-          if [[ -z "${{ matrix.exe_ext }}" ]]; then
-            chmod +x "${STAGE_DIR}/coreblow-execd"
-          fi
-          ls -lh "${STAGE_DIR}"
+          node scripts/stage-native-npm-packages.mjs \
+            --triple "${{ matrix.triple }}" \
+            --node-bin "packages/native/coreblow-native.${{ matrix.triple }}.node" \
+            --execd-bin "target/${{ matrix.target }}/release/coreblow-execd${{ matrix.exe_ext }}" \
+            --out-dir "dist-native/${{ matrix.triple }}"
+          ls -lh "dist-native/${{ matrix.triple }}"
+          cat "dist-native/${{ matrix.triple }}/package.json"
 
       - name: Smoke test on Node 22+ (coreblow-native + coreblow-execd + fallbacks)
         if: matrix.run_tests == true

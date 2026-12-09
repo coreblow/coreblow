@@ -1,4 +1,6 @@
+import fs from "node:fs";
 import { createRequire } from "node:module";
+import path from "node:path";
 
 const TELEPHONY_SAMPLE_RATE = 8000;
 const RESAMPLE_FILTER_TAPS = 31;
@@ -17,12 +19,74 @@ function isNativeDisabled(): boolean {
   return raw === "1" || raw === "true" || raw === "yes";
 }
 
+function detectLinuxMusl(): boolean {
+  if (process.platform !== "linux") {
+    return false;
+  }
+  try {
+    const report = process.report?.getReport?.();
+    if (report && typeof report === "object" && "header" in report) {
+      const header = (report as { header?: { glibcVersionRuntime?: unknown } }).header;
+      if (
+        typeof header?.glibcVersionRuntime === "string" &&
+        header.glibcVersionRuntime.length > 0
+      ) {
+        return false;
+      }
+      return true;
+    }
+  } catch {
+    // Fall through to filesystem probe when process.report is unavailable (e.g. Bun).
+  }
+  try {
+    return fs.readdirSync("/lib").some((entry) => entry.startsWith("ld-musl-"));
+  } catch {
+    return false;
+  }
+}
+
+function resolvePlatformTriple(): string | null {
+  const { platform, arch } = process;
+  if (platform === "darwin") {
+    return arch === "arm64" ? "darwin-arm64" : arch === "x64" ? "darwin-x64" : null;
+  }
+  if (platform === "linux") {
+    const abi = detectLinuxMusl() ? "musl" : "gnu";
+    return arch === "x64" ? `linux-x64-${abi}` : arch === "arm64" ? `linux-arm64-${abi}` : null;
+  }
+  if (platform === "win32") {
+    return arch === "x64" ? "win32-x64-msvc" : arch === "arm64" ? "win32-arm64-msvc" : null;
+  }
+  return null;
+}
+
 function isNativeAudioBinding(candidate: unknown): candidate is NativeAudioBinding {
   if (!candidate || typeof candidate !== "object") {
     return false;
   }
   const record = candidate as Record<string, unknown>;
   return typeof record.resamplePcm === "function" && typeof record.pcmToMulaw === "function";
+}
+
+function tryRequireNativeAudio(specifier: string): NativeAudioBinding | null {
+  try {
+    const loaded: unknown = extensionRequire(specifier);
+    if (isNativeAudioBinding(loaded)) {
+      return loaded;
+    }
+    if (loaded && typeof loaded === "object" && "loadCoreBlowNative" in loaded) {
+      const loader = (loaded as { loadCoreBlowNative?: unknown }).loadCoreBlowNative;
+      if (typeof loader === "function") {
+        const binding: unknown = loader();
+        if (isNativeAudioBinding(binding)) {
+          return binding;
+        }
+      }
+    }
+  } catch {
+    // Optional native acceleration unavailable; try next source or fall back to pure TypeScript.
+  }
+  return null;
 }
 
 function loadOptionalNativeAudio(): NativeAudioBinding | null {
@@ -32,21 +96,47 @@ function loadOptionalNativeAudio(): NativeAudioBinding | null {
   if (cachedNativeAudio !== undefined) {
     return cachedNativeAudio;
   }
-  try {
-    const loaded: unknown = extensionRequire("@coreblow/native");
-    if (loaded && typeof loaded === "object" && "loadCoreBlowNative" in loaded) {
-      const loader = (loaded as { loadCoreBlowNative?: unknown }).loadCoreBlowNative;
-      if (typeof loader === "function") {
-        const binding: unknown = loader();
-        cachedNativeAudio = isNativeAudioBinding(binding) ? binding : null;
+
+  const triple = resolvePlatformTriple();
+  if (triple) {
+    // 1. Direct platform package resolution for Docker Stage 3 and global npm installs
+    const directPlatform = tryRequireNativeAudio(`@coreblow/native-${triple}`);
+    if (directPlatform) {
+      cachedNativeAudio = directPlatform;
+      return cachedNativeAudio;
+    }
+  }
+
+  // 2. Monorepo workspace loader package
+  const workspaceLoader = tryRequireNativeAudio("@coreblow/native");
+  if (workspaceLoader) {
+    cachedNativeAudio = workspaceLoader;
+    return cachedNativeAudio;
+  }
+
+  // 3. Repo-local compiled .node fallback during local development
+  if (triple) {
+    const localBinary = path.resolve(
+      process.cwd(),
+      "packages",
+      "native",
+      `coreblow-native.${triple}.node`,
+    );
+    if (fs.existsSync(localBinary)) {
+      const localBinding = tryRequireNativeAudio(localBinary);
+      if (localBinding) {
+        cachedNativeAudio = localBinding;
         return cachedNativeAudio;
       }
     }
-  } catch {
-    // Optional native acceleration unavailable; fall back to pure TypeScript.
   }
+
   cachedNativeAudio = null;
   return cachedNativeAudio;
+}
+
+export function resetTelephonyNativeAudioCacheForTest(): void {
+  cachedNativeAudio = undefined;
 }
 
 function clamp16(value: number): number {

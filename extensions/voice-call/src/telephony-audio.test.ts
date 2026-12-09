@@ -1,5 +1,20 @@
-import { describe, expect, it } from "vitest";
-import { convertPcmToMulaw8k, resamplePcmTo8k } from "./telephony-audio.js";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  convertPcmToMulaw8k,
+  resamplePcmTo8k,
+  resetTelephonyNativeAudioCacheForTest,
+} from "./telephony-audio.js";
+
+const ORIGINAL_DISABLE_NATIVE = process.env.COREBLOW_DISABLE_NATIVE;
+
+afterEach(() => {
+  if (ORIGINAL_DISABLE_NATIVE === undefined) {
+    delete process.env.COREBLOW_DISABLE_NATIVE;
+  } else {
+    process.env.COREBLOW_DISABLE_NATIVE = ORIGINAL_DISABLE_NATIVE;
+  }
+  resetTelephonyNativeAudioCacheForTest();
+});
 
 function makeSinePcm(
   sampleRate: number,
@@ -57,5 +72,22 @@ describe("telephony-audio convertPcmToMulaw8k", () => {
     const mulaw = convertPcmToMulaw8k(input, 24_000);
     // 0.5s @ 8kHz => 4000 8-bit samples
     expect(mulaw.length).toBe(4_000);
+  });
+
+  it("maintains byte-for-byte parity between default resolution and COREBLOW_DISABLE_NATIVE=1", () => {
+    const input = makeSinePcm(16_000, 1_000, 0.1);
+
+    delete process.env.COREBLOW_DISABLE_NATIVE;
+    resetTelephonyNativeAudioCacheForTest();
+    const defaultResampled = resamplePcmTo8k(input, 16_000);
+    const defaultMulaw = convertPcmToMulaw8k(input, 16_000);
+
+    process.env.COREBLOW_DISABLE_NATIVE = "1";
+    resetTelephonyNativeAudioCacheForTest();
+    const fallbackResampled = resamplePcmTo8k(input, 16_000);
+    const fallbackMulaw = convertPcmToMulaw8k(input, 16_000);
+
+    expect(defaultResampled.equals(fallbackResampled)).toBe(true);
+    expect(defaultMulaw.equals(fallbackMulaw)).toBe(true);
   });
 });
