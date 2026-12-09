@@ -1,0 +1,36 @@
+[workspace]
+
+[package]
+name = "coreblow-desktop"
+version = "2.6.1-beta.3"
+description = "CoreBlow Studio Desktop — Tauri 2.0 Rust Shell"
+authors = ["CoreBlow Team <support@coreblow.com>"]
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/coreblow/coreblow"
+
+[lib]
+name = "coreblow_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "coreblow-desktop"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+aes-gcm = "0.10"
+base64 = "0.22"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-clipboard-manager = "2"
+tauri-plugin-dialog = "2"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+opt-level = "s"
+strip = "symbols"

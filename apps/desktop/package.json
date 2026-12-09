@@ -16,7 +16,10 @@
     "test": "vitest run",
     "start": "electron dist-electron/main.cjs",
     "pack": "pnpm build && electron-builder --dir",
-    "dist": "pnpm build && electron-builder"
+    "dist": "pnpm build && electron-builder",
+    "tauri:check": "cargo check --manifest-path src-tauri/Cargo.toml",
+    "tauri:test": "cargo test --manifest-path src-tauri/Cargo.toml",
+    "tauri:build:rust": "cargo build --release --manifest-path src-tauri/Cargo.toml"
   },
   "dependencies": {
     "electron-updater": "^6.8.11",

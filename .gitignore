@@ -68,4 +68,6 @@ apps/shared/*/build/
 
 # Rust build artifacts & compiled N-API native binaries
 /target/
+apps/desktop/src-tauri/target/
+apps/desktop/src-tauri/gen/
 *.node
