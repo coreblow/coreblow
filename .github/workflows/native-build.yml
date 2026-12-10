@@ -40,13 +40,13 @@ jobs:
         include:
           - triple: darwin-arm64
             target: aarch64-apple-darwin
-            os: macos-14
+            os: macos-latest
             run_tests: true
             exe_ext: ""
             cdylib: "libcoreblow_native.dylib"
           - triple: darwin-x64
             target: x86_64-apple-darwin
-            os: macos-14
+            os: macos-latest
             run_tests: false
             exe_ext: ""
             cdylib: "libcoreblow_native.dylib"
