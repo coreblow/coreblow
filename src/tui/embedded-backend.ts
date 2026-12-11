@@ -14,6 +14,8 @@ import { defaultRuntime } from "../runtime.js";
 import { VERSION } from "../version.js";
 import type {
   ChatSendOptions,
+  GoalContractSummary,
+  GoalDraftSummary,
   TuiAgentsList,
   TuiBackend,
   TuiEvent,
@@ -593,20 +595,36 @@ export class EmbeddedTuiBackend implements TuiBackend {
     return this.getStatus();
   }
 
-  async goalGet(opts: { sessionId: string; id?: string }) {
+  private async withGoalStore<T>(
+    fn: (store: import("../agents/goals/index.js").GoalContractStore) => T,
+  ): Promise<T> {
     const { GoalContractStore } = await import("../agents/goals/index.js");
     const store = new GoalContractStore(this.options.env, this.options.goalsDbPath);
     try {
-      const contract = opts.id ? store.getById(opts.id) : store.getLatestForSession(opts.sessionId);
-      return { contract };
+      return fn(store);
     } finally {
       store.close();
     }
   }
 
-  async goalDraft(opts: { objective: string }) {
-    const { draftGoalContractText } = await import("../agents/goals/runner.js");
-    return draftGoalContractText(opts.objective);
+  async goalGet(opts: {
+    sessionId: string;
+    id?: string;
+  }): Promise<{ contract: GoalContractSummary | null }> {
+    const id = typeof opts.id === "string" ? opts.id.trim() : "";
+    const sessionId = typeof opts.sessionId === "string" ? opts.sessionId.trim() : "";
+    return this.withGoalStore((store) => ({
+      contract: id ? store.getById(id) : sessionId ? store.getLatestForSession(sessionId) : null,
+    }));
+  }
+
+  async goalDraft(opts: { objective: string }): Promise<GoalDraftSummary> {
+    const objective = typeof opts.objective === "string" ? opts.objective.trim() : "";
+    if (!objective) {
+      throw new Error("objective required");
+    }
+    const { draftGoalContractText } = await import("../agents/goals/index.js");
+    return draftGoalContractText(objective);
   }
 
   async goalSet(opts: {
@@ -615,44 +633,53 @@ export class EmbeddedTuiBackend implements TuiBackend {
     acceptanceCriteria?: string[];
     gateCommands?: string[];
     maxIterations?: number;
-  }) {
-    const { GoalContractStore } = await import("../agents/goals/index.js");
-    const store = new GoalContractStore(this.options.env, this.options.goalsDbPath);
-    try {
-      return {
-        contract: store.createOrReplaceForSession(opts),
-      };
-    } finally {
-      store.close();
+  }): Promise<{ contract: GoalContractSummary }> {
+    const sessionId = typeof opts.sessionId === "string" ? opts.sessionId.trim() : "main";
+    const objective = typeof opts.objective === "string" ? opts.objective.trim() : "";
+    if (!objective) {
+      throw new Error("objective required");
     }
+    return this.withGoalStore((store) => ({
+      contract: store.createOrReplaceForSession({
+        sessionId: sessionId || "main",
+        objective,
+        acceptanceCriteria: opts.acceptanceCriteria,
+        gateCommands: opts.gateCommands,
+        maxIterations: opts.maxIterations,
+      }),
+    }));
   }
 
-  async goalWait(opts: { sessionId: string; pid: number }) {
-    const { GoalContractStore } = await import("../agents/goals/index.js");
-    const store = new GoalContractStore(this.options.env, this.options.goalsDbPath);
-    try {
-      const latest = store.getLatestForSession(opts.sessionId);
+  async goalWait(opts: {
+    sessionId: string;
+    pid: number;
+  }): Promise<{ contract: GoalContractSummary | null }> {
+    const sessionId = typeof opts.sessionId === "string" ? opts.sessionId.trim() : "main";
+    if (!Number.isInteger(opts.pid) || opts.pid <= 0) {
+      throw new Error("valid pid required");
+    }
+    return this.withGoalStore((store) => {
+      const latest = store.getLatestForSession(sessionId || "main");
       if (!latest) {
         return { contract: null };
       }
       return { contract: store.update(latest.id, { status: "waiting", waitPid: opts.pid }) };
-    } finally {
-      store.close();
-    }
+    });
   }
 
-  async goalCancel(opts: { sessionId: string; id?: string }) {
-    const { GoalContractStore } = await import("../agents/goals/index.js");
-    const store = new GoalContractStore(this.options.env, this.options.goalsDbPath);
-    try {
-      const target = opts.id ? store.getById(opts.id) : store.getLatestForSession(opts.sessionId);
+  async goalCancel(opts: {
+    sessionId: string;
+    id?: string;
+  }): Promise<{ contract: GoalContractSummary | null }> {
+    const sessionId = typeof opts.sessionId === "string" ? opts.sessionId.trim() : "main";
+    const id = typeof opts.id === "string" ? opts.id.trim() : "";
+    return this.withGoalStore((store) => {
+      const target = id ? store.getById(id) : store.getLatestForSession(sessionId || "main");
       if (!target) {
         return { contract: null };
       }
       return { contract: store.update(target.id, { status: "cancelled" }) };
-    } finally {
-      store.close();
-    }
+    });
   }
 
   async goalExecuteCommand(opts: { sessionId: string; rawArgs: string }): Promise<string> {

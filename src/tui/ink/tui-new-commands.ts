@@ -1,9 +1,11 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { PersonaEngine } from "../../agents/persona-engine.js";
 import { loadManagedCuratorSkills } from "../../agents/skills/curator.js";
 import {
@@ -74,7 +76,6 @@ export type TuiCommandAction =
   | { type: "reload_subsystem"; target: "all" | "mcp" | "skills" | "env" }
   | { type: "attach_image"; attachment: TuiImageAttachment }
   | { type: "spawn_background"; prompt: string }
-  | { type: "open_browser"; subcommand: string }
   | { type: "set_memory_approval"; enabled: boolean };
 
 export interface TuiCommandResult {
@@ -353,8 +354,15 @@ export async function handleBackupCommand(params: {
         timeout: 30_000,
         stdio: ["ignore", "pipe", "pipe"],
       });
+      let canonicalCwd = cwd;
+      try {
+        canonicalCwd = fs.realpathSync(cwd);
+      } catch {
+        // Fall back to resolved cwd when realpath is unavailable
+      }
+      const displayPath = path.relative(canonicalCwd, outPath) || path.basename(outPath);
       return {
-        text: `Exported profile "${profile}" backup archive to ${path.relative(cwd, outPath) || path.basename(outPath)}.`,
+        text: `Exported profile "${profile}" backup archive to ${displayPath}.`,
       };
     } catch (err) {
       return {
@@ -1887,34 +1895,208 @@ export function handleVoiceCommand(params: {
   };
 }
 
-/**
- * `/browser [connect|disconnect|status|tabs]`
- */
-export function handleBrowserCommand(params: { args: readonly string[] }): TuiCommandResult {
-  const sub = params.args[0]?.trim().toLowerCase() ?? "status";
-  if (sub !== "connect" && sub !== "disconnect" && sub !== "status" && sub !== "tabs") {
-    return { isError: true, text: "Usage: /browser [connect|disconnect|status|tabs]" };
-  }
-  const cfg = loadConfig();
-  const browserCfg = cfg.browser;
-  const enabled = browserCfg?.enabled !== false;
-  const profile = browserCfg?.defaultProfile ?? "default";
+const execFileAsync = promisify(execFile);
 
-  if (sub === "status") {
+const DEFAULT_BROWSER_CLI_TIMEOUT_MS = 8_000;
+
+export type BrowserCliRunner = (params: {
+  command: string;
+  args: string[];
+  timeoutMs: number;
+  cwd: string;
+}) => Promise<{ stdout: string; stderr: string }>;
+
+function isCoreBlowCliEntrypoint(candidate: string): boolean {
+  const base = path.basename(candidate).toLowerCase();
+  if (
+    base === "coreblow.mjs" ||
+    base === "coreblow.js" ||
+    base === "coreblow" ||
+    base === "entry.js" ||
+    base === "entry.mjs"
+  ) {
+    return fs.existsSync(candidate);
+  }
+  return false;
+}
+
+export function resolveCoreBlowBrowserCliInvocation(browserArgs: readonly string[]): {
+  command: string;
+  args: string[];
+} {
+  const argvEntry = process.argv[1]?.trim();
+  if (argvEntry && isCoreBlowCliEntrypoint(argvEntry)) {
     return {
-      text: [
-        `── CoreBlow Browser Control ──`,
-        `  • Enabled: ${enabled ? "yes" : "no"} · Default Profile: ${profile}`,
-        `  • Subcommands: /browser connect | disconnect | tabs | status (full CLI: \`coreblow browser\`)`,
-      ].join("\n"),
-      action: { type: "open_browser", subcommand: "status" },
+      command: process.execPath,
+      args: [argvEntry, "browser", ...browserArgs],
     };
   }
 
+  try {
+    const moduleDir = path.dirname(fileURLToPath(import.meta.url));
+    const repoRoot = path.resolve(moduleDir, "../../..");
+    for (const rel of ["coreblow.mjs", "dist/entry.js", "dist/index.js"]) {
+      const candidate = path.join(repoRoot, rel);
+      if (fs.existsSync(candidate)) {
+        return {
+          command: process.execPath,
+          args: [candidate, "browser", ...browserArgs],
+        };
+      }
+    }
+  } catch {
+    // Fall back to PATH-resolved `coreblow` binary
+  }
+
   return {
-    text: `Browser action "${sub}" requested (profile: ${profile}).`,
-    action: { type: "open_browser", subcommand: sub },
+    command: "coreblow",
+    args: ["browser", ...browserArgs],
   };
+}
+
+async function defaultBrowserCliRunner(params: {
+  command: string;
+  args: string[];
+  timeoutMs: number;
+  cwd: string;
+}): Promise<{ stdout: string; stderr: string }> {
+  const result = await execFileAsync(params.command, params.args, {
+    cwd: params.cwd,
+    timeout: params.timeoutMs,
+    maxBuffer: 2 * 1024 * 1024,
+    windowsHide: true,
+  });
+  return {
+    stdout: typeof result.stdout === "string" ? result.stdout : String(result.stdout ?? ""),
+    stderr: typeof result.stderr === "string" ? result.stderr : String(result.stderr ?? ""),
+  };
+}
+
+function extractCliErrorDetail(err: unknown): string {
+  if (err && typeof err === "object") {
+    const record = err as {
+      killed?: boolean;
+      signal?: string;
+      code?: string | number;
+      stderr?: string | Buffer;
+      stdout?: string | Buffer;
+      message?: string;
+    };
+    if (record.killed || record.signal === "SIGTERM" || record.code === "ETIMEDOUT") {
+      return "Command timed out waiting for the CoreBlow browser service.";
+    }
+    const stderr =
+      typeof record.stderr === "string"
+        ? record.stderr.trim()
+        : Buffer.isBuffer(record.stderr)
+          ? record.stderr.toString("utf8").trim()
+          : "";
+    if (stderr) {
+      return stderr;
+    }
+    const stdout =
+      typeof record.stdout === "string"
+        ? record.stdout.trim()
+        : Buffer.isBuffer(record.stdout)
+          ? record.stdout.toString("utf8").trim()
+          : "";
+    if (stdout) {
+      return stdout;
+    }
+    if (typeof record.message === "string" && record.message.trim()) {
+      return record.message.trim();
+    }
+  }
+  return String(err);
+}
+
+/**
+ * `/browser [connect|disconnect|status|tabs]`
+ * Executes live CoreBlow browser CLI actions via safe `execFile` argument arrays
+ * without importing excluded `extensions/browser/**` modules directly.
+ */
+export async function handleBrowserCommand(params: {
+  args: readonly string[];
+  cwd?: string;
+  timeoutMs?: number;
+  runBrowserCli?: BrowserCliRunner;
+}): Promise<TuiCommandResult> {
+  const tokens = params.args.map((a) => a.trim()).filter(Boolean);
+  const sub = tokens[0]?.toLowerCase() ?? "status";
+  if (sub !== "connect" && sub !== "disconnect" && sub !== "status" && sub !== "tabs") {
+    return { isError: true, text: "Usage: /browser [connect|disconnect|status|tabs]" };
+  }
+
+  const cfg = loadConfig();
+  const browserCfg = cfg.browser;
+  const enabled = browserCfg?.enabled !== false;
+  const profile = tokens[1]?.trim() || browserCfg?.defaultProfile || "default";
+  const cwd = path.resolve(params.cwd ?? process.cwd());
+  const timeoutMs = params.timeoutMs ?? DEFAULT_BROWSER_CLI_TIMEOUT_MS;
+  const runner = params.runBrowserCli ?? defaultBrowserCliRunner;
+
+  const cliSubcommand =
+    sub === "connect"
+      ? "start"
+      : sub === "disconnect"
+        ? "stop"
+        : sub === "tabs"
+          ? "tabs"
+          : "status";
+  const invocation = resolveCoreBlowBrowserCliInvocation([
+    "--browser-profile",
+    profile,
+    cliSubcommand,
+  ]);
+
+  try {
+    const { stdout, stderr } = await runner({
+      command: invocation.command,
+      args: invocation.args,
+      timeoutMs,
+      cwd,
+    });
+    const output = (stdout || stderr || "").trim();
+
+    if (sub === "status") {
+      const lines = [
+        `── CoreBlow Browser Control ──`,
+        `  • Enabled: ${enabled ? "yes" : "no"} · Default Profile: ${profile}`,
+        ...(output ? [``, output] : [`  • Live Status: browser CLI returned no output.`]),
+      ];
+      return { text: lines.join("\n") };
+    }
+
+    if (output) {
+      return { text: output };
+    }
+
+    const fallbackSummary =
+      sub === "connect"
+        ? `Browser profile "${profile}" started and connected.`
+        : sub === "disconnect"
+          ? `Browser profile "${profile}" stopped.`
+          : `No open browser tabs reported for profile "${profile}".`;
+    return { text: fallbackSummary };
+  } catch (err) {
+    const detail = extractCliErrorDetail(err);
+    const hint = `Ensure the CoreBlow Gateway and Chrome/Playwright browser runtime are available, or run \`coreblow browser --browser-profile ${profile} ${cliSubcommand}\` directly.`;
+    if (sub === "status") {
+      return {
+        isError: true,
+        text: [
+          `── CoreBlow Browser Control ──`,
+          `  • Enabled: ${enabled ? "yes" : "no"} · Default Profile: ${profile}`,
+          `  • Live Status Error: ${detail}`,
+          `  • ${hint}`,
+        ].join("\n"),
+      };
+    }
+    return {
+      isError: true,
+      text: `Browser ${sub} failed (profile: ${profile}): ${detail}\n${hint}`,
+    };
+  }
 }
 
 /**

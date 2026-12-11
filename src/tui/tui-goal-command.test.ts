@@ -60,4 +60,35 @@ describe("executeTuiGoalCommand", () => {
 
     expect(await run("cancel")).toContain("(cancelled,");
   });
+
+  it("works with a default EmbeddedTuiBackend using isolated COREBLOW_STATE_DIR for all goal subcommands", async () => {
+    const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "coreblow-tui-goal-env-"));
+    tempDirs.push(stateDir);
+    const prevStateDir = process.env.COREBLOW_STATE_DIR;
+    process.env.COREBLOW_STATE_DIR = stateDir;
+    try {
+      const client = new EmbeddedTuiBackend();
+      const sessionKey = "agent:main:tui-env-goal";
+      const run = (rawArgs: string) => executeTuiGoalCommand({ client, sessionKey, rawArgs });
+
+      expect(await run("status")).toContain("No active or recent /goal contract");
+      expect(await run("draft Ship smoke test fixes")).toContain("[CoreFlow /goal draft]");
+      expect(await run("Ship smoke test fixes")).toContain("Activated:");
+      expect(await run("status")).toContain("Ship smoke test fixes");
+      expect(await run("show")).toContain("Objective: Ship smoke test fixes");
+      expect(await run("add Pass all tests")).toContain("Added criterion #1");
+      expect(await run("subgoals")).toContain("1. [ ] Pass all tests");
+      expect(await run("pause Maintenance")).toContain("(paused,");
+      expect(await run("resume")).toContain("(active,");
+      expect(await run("wait 12345")).toContain("Waiting PID: 12345");
+      expect(await run("unwait")).toContain("Cleared wait state:");
+      expect(await run("clear")).toContain("(cancelled,");
+    } finally {
+      if (prevStateDir === undefined) {
+        delete process.env.COREBLOW_STATE_DIR;
+      } else {
+        process.env.COREBLOW_STATE_DIR = prevStateDir;
+      }
+    }
+  });
 });

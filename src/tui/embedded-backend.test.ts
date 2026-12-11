@@ -825,4 +825,41 @@ describe("EmbeddedTuiBackend", () => {
     expect(after.contract?.iterations).toBe(2);
     backend.stop();
   });
+
+  it("supports executeTuiGoalCommand end-to-end with default EmbeddedTuiBackend and COREBLOW_STATE_DIR", async () => {
+    const { EmbeddedTuiBackend } = await import("./embedded-backend.js");
+    const { executeTuiGoalCommand } = await import("./tui-goal-command.js");
+    const isolatedStateDir = fs.mkdtempSync(path.join(os.tmpdir(), "coreblow-goal-state-"));
+    const prevStateDir = process.env.COREBLOW_STATE_DIR;
+    process.env.COREBLOW_STATE_DIR = isolatedStateDir;
+    try {
+      const backend = new EmbeddedTuiBackend();
+      const sessionKey = "agent:main:tui:smoke";
+      const run = (rawArgs: string) =>
+        executeTuiGoalCommand({ client: backend, sessionKey, rawArgs });
+
+      expect(await run("status")).toContain("No active or recent /goal contract");
+      expect(await run("draft Verify embedded goal RPCs")).toContain("[CoreFlow /goal draft]");
+
+      const setOut = await run("Verify embedded goal RPCs");
+      expect(setOut).toContain("Activated:");
+      expect(setOut).toContain("Verify embedded goal RPCs");
+
+      expect(await run("status")).toContain("Verify embedded goal RPCs");
+      expect(await run("show")).toContain("Objective: Verify embedded goal RPCs");
+      expect(await run("subgoals")).toContain("No subgoals or acceptance criteria defined");
+      expect(await run("pause Waiting for review")).toContain("(paused,");
+      expect(await run("resume")).toContain("(active,");
+      expect(await run("wait 4242")).toContain("Waiting PID: 4242");
+      expect(await run("unwait")).toContain("Cleared wait state:");
+      expect(await run("clear")).toContain("(cancelled,");
+    } finally {
+      if (prevStateDir === undefined) {
+        delete process.env.COREBLOW_STATE_DIR;
+      } else {
+        process.env.COREBLOW_STATE_DIR = prevStateDir;
+      }
+      fs.rmSync(isolatedStateDir, { recursive: true, force: true });
+    }
+  });
 });

@@ -821,10 +821,6 @@ async function applyCommandResult(res: TuiCommandResult, ctx: SlashDispatchConte
         }
         return;
       }
-      case "open_browser": {
-        // Text summary already describes browser status/action
-        break;
-      }
     }
   }
 
@@ -2129,7 +2125,7 @@ export async function dispatchSlashCommand(
     }
 
     case "/browser": {
-      const res = handleBrowserCommand({ args });
+      const res = await handleBrowserCommand({ args, cwd });
       await applyCommandResult(res, ctx);
       return;
     }

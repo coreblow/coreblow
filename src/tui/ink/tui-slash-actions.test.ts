@@ -106,6 +106,24 @@ describe("tui-slash-actions", () => {
     expect(escapeRes.message).toContain("Export refused");
   });
 
+  it("reports a clean relative path without ../ when exporting inside a symlinked cwd", async () => {
+    const realRoot = mkTmp("coreblow-export-real-");
+    const linkParent = mkTmp("coreblow-export-link-");
+    const symlinkCwd = path.join(linkParent, "workspace-link");
+    fs.symlinkSync(realRoot, symlinkCwd, "dir");
+
+    const res = await exportTranscriptToFile({
+      messages: [{ id: "1", role: "assistant", text: "Hello from symlinked cwd" }],
+      args: ["md", "smoke-export.md"],
+      cwd: symlinkCwd,
+      sessionKey: "agent:main:symlink-test",
+    });
+    expect(res.ok).toBe(true);
+    expect(res.message).toContain("to smoke-export.md");
+    expect(res.message).not.toContain("..");
+    expect(fs.existsSync(path.join(realRoot, "smoke-export.md"))).toBe(true);
+  });
+
   it("copies the Nth-from-last assistant response with /copy [number]", () => {
     const messages = [
       { id: "1", role: "user" as const, text: "First" },

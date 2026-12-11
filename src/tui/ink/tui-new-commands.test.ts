@@ -1,3 +1,4 @@
+import type { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -152,6 +153,28 @@ describe("tui-new-commands: Session & Git", () => {
     // Prune keeping 0
     const pruneRes = await handleBackupCommand({ args: ["snapshot", "prune", "0"], cwd, env });
     expect(pruneRes.text).toContain("Pruned 1");
+
+    // Verify /backup export inside a symlinked cwd reports a clean relative filename without `../`
+    const realExportRoot = mkTmp("coreblow-backup-real-");
+    const linkParent = mkTmp("coreblow-backup-linkparent-");
+    const symlinkCwd = path.join(linkParent, "linked-work");
+    fs.symlinkSync(realExportRoot, symlinkCwd, "dir");
+
+    const exportRes = await handleBackupCommand({
+      args: ["export", "default", "-o", "profile-backup.tar.gz"],
+      cwd: symlinkCwd,
+      env,
+      execFileSyncFn: ((_file: string, tarArgs?: readonly string[]) => {
+        const outIdx = tarArgs ? tarArgs.indexOf("-czf") : -1;
+        if (outIdx >= 0 && tarArgs?.[outIdx + 1]) {
+          fs.writeFileSync(tarArgs[outIdx + 1], "stub-archive", "utf8");
+        }
+        return "" as unknown as Buffer;
+      }) as typeof execFileSync,
+    });
+    expect(exportRes.isError).toBeUndefined();
+    expect(exportRes.text).toContain("to profile-backup.tar.gz.");
+    expect(exportRes.text).not.toContain("..");
   });
 
   it("handles /pause, /title, /branch, /history, /undo, /retry, /discard, /handoff, /review", () => {
@@ -434,10 +457,92 @@ describe("tui-new-commands: Info, Config & Tools", () => {
       type: "set_voice_mode",
       mode: "tts",
     });
-    expect(handleBrowserCommand({ args: ["tabs"] }).action).toEqual({
-      type: "open_browser",
-      subcommand: "tabs",
+    const browserCalls: Array<{ command: string; args: string[]; timeoutMs: number }> = [];
+    const mockBrowserRunner = async (params: {
+      command: string;
+      args: string[];
+      timeoutMs: number;
+      cwd: string;
+    }) => {
+      browserCalls.push({
+        command: params.command,
+        args: params.args,
+        timeoutMs: params.timeoutMs,
+      });
+      const sub = params.args.at(-1);
+      if (sub === "status") {
+        return { stdout: "Browser running (profile: default, cdp: 127.0.0.1:9222)", stderr: "" };
+      }
+      if (sub === "start") {
+        return { stdout: "Started CoreBlow browser profile default", stderr: "" };
+      }
+      if (sub === "stop") {
+        return { stdout: "Stopped CoreBlow browser profile default", stderr: "" };
+      }
+      if (sub === "tabs") {
+        return { stdout: "1. https://docs.coreblow.com (active)", stderr: "" };
+      }
+      return { stdout: "", stderr: "" };
+    };
+
+    const statusRes = await handleBrowserCommand({
+      args: ["status"],
+      cwd,
+      runBrowserCli: mockBrowserRunner,
     });
+    expect(statusRes.isError).toBeUndefined();
+    expect(statusRes.text).toContain("CoreBlow Browser Control");
+    expect(statusRes.text).toContain("Browser running");
+    expect(browserCalls.at(-1)?.args.slice(-3)).toEqual(["--browser-profile", "default", "status"]);
+
+    const connectRes = await handleBrowserCommand({
+      args: ["connect"],
+      cwd,
+      runBrowserCli: mockBrowserRunner,
+    });
+    expect(connectRes.isError).toBeUndefined();
+    expect(connectRes.text).toContain("Started CoreBlow browser");
+    expect(browserCalls.at(-1)?.args.slice(-3)).toEqual(["--browser-profile", "default", "start"]);
+
+    const disconnectRes = await handleBrowserCommand({
+      args: ["disconnect"],
+      cwd,
+      runBrowserCli: mockBrowserRunner,
+    });
+    expect(disconnectRes.isError).toBeUndefined();
+    expect(disconnectRes.text).toContain("Stopped CoreBlow browser");
+    expect(browserCalls.at(-1)?.args.slice(-3)).toEqual(["--browser-profile", "default", "stop"]);
+
+    const tabsRes = await handleBrowserCommand({
+      args: ["tabs"],
+      cwd,
+      runBrowserCli: mockBrowserRunner,
+    });
+    expect(tabsRes.isError).toBeUndefined();
+    expect(tabsRes.text).toContain("https://docs.coreblow.com");
+    expect(browserCalls.at(-1)?.args.slice(-3)).toEqual(["--browser-profile", "default", "tabs"]);
+
+    const failedBrowserRes = await handleBrowserCommand({
+      args: ["connect"],
+      cwd,
+      runBrowserCli: async () => {
+        const err = Object.assign(new Error("Command failed"), {
+          stderr: "Gateway unreachable at ws://127.0.0.1:19496",
+        });
+        throw err;
+      },
+    });
+    expect(failedBrowserRes.isError).toBe(true);
+    expect(failedBrowserRes.text).toContain("Browser connect failed");
+    expect(failedBrowserRes.text).toContain("Gateway unreachable");
+
+    const invalidBrowserRes = await handleBrowserCommand({
+      args: ["invalid"],
+      cwd,
+      runBrowserCli: mockBrowserRunner,
+    });
+    expect(invalidBrowserRes.isError).toBe(true);
+    expect(invalidBrowserRes.text).toContain("Usage: /browser");
     expect(handleReloadCommand({ args: ["skills"] }).action).toEqual({
       type: "reload_subsystem",
       target: "skills",

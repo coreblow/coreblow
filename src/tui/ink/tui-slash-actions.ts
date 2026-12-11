@@ -390,7 +390,13 @@ export async function exportTranscriptToFile(params: {
   try {
     fs.mkdirSync(path.dirname(targetPath), { recursive: true });
     fs.writeFileSync(targetPath, payload, "utf8");
-    const rel = path.relative(cwd, targetPath) || path.basename(targetPath);
+    let canonicalCwd = cwd;
+    try {
+      canonicalCwd = fs.realpathSync(cwd);
+    } catch {
+      // Fall back to resolved cwd when realpath is unavailable
+    }
+    const rel = path.relative(canonicalCwd, targetPath) || path.basename(targetPath);
     return {
       ok: true,
       filePath: targetPath,
