@@ -20,6 +20,7 @@ import {
 import { resolveConfiguredSecretInputString } from "../gateway/resolve-configured-secret-input-string.js";
 import { GATEWAY_CLIENT_MODES, GATEWAY_CLIENT_NAMES } from "../utils/message-channel.js";
 import { VERSION } from "../version.js";
+import type { TuiSessionPatchParams } from "./tui-backend.js";
 import type { ResponseUsageMode, SessionInfo, SessionScope } from "./tui-types.js";
 
 export type GatewayConnectionOptions = {
@@ -292,8 +293,30 @@ export class GatewayChatClient {
     return await this.client.request<GatewayAgentsList>("agents.list", {});
   }
 
-  async patchSession(opts: SessionsPatchParams): Promise<SessionsPatchResult> {
-    return await this.client.request<SessionsPatchResult>("sessions.patch", opts);
+  async patchSession(opts: TuiSessionPatchParams): Promise<SessionsPatchResult> {
+    const { permissionMode, persona: _persona, ...wireBase } = opts;
+    const wireOpts: SessionsPatchParams = { ...wireBase };
+    if (
+      permissionMode !== undefined &&
+      wireOpts.execAsk === undefined &&
+      wireOpts.execSecurity === undefined
+    ) {
+      if (permissionMode === "auto") {
+        wireOpts.execAsk = "off";
+        wireOpts.execSecurity = "full";
+      } else if (permissionMode === "acceptEdits") {
+        wireOpts.execAsk = "on-miss";
+      } else if (permissionMode === "plan") {
+        wireOpts.execSecurity = "deny";
+        wireOpts.execAsk = "always";
+      } else if (permissionMode === "manual") {
+        wireOpts.execAsk = "always";
+      } else if (permissionMode === null) {
+        wireOpts.execAsk = null;
+        wireOpts.execSecurity = null;
+      }
+    }
+    return await this.client.request<SessionsPatchResult>("sessions.patch", wireOpts);
   }
 
   async resetSession(key: string, reason?: "new" | "reset") {

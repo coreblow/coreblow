@@ -8,6 +8,14 @@ export const GOAL_MAX_TRANSPORT_FAILURES = 5;
 
 export type ParsedGoalSubcommand =
   | { action: "status" }
+  | { action: "show" }
+  | { action: "subgoals" }
+  | { action: "add"; criterion: string }
+  | { action: "remove"; target: "all" | number }
+  | { action: "gate_add"; command: string }
+  | { action: "pause"; reason?: string }
+  | { action: "resume" }
+  | { action: "unwait" }
   | { action: "cancel" }
   | { action: "wait"; pid: number }
   | { action: "draft"; objective: string }
@@ -16,29 +24,84 @@ export type ParsedGoalSubcommand =
 
 export function parseGoalCommand(rawArgs: string): ParsedGoalSubcommand {
   const trimmed = rawArgs.trim();
-  if (!trimmed || trimmed === "status") {
+  const lower = trimmed.toLowerCase();
+  if (!trimmed || lower === "status") {
     return { action: "status" };
   }
-  if (trimmed === "cancel" || trimmed === "clear" || trimmed === "stop") {
+  if (lower === "show") {
+    return { action: "show" };
+  }
+  if (lower === "subgoals" || /^subgoals\s+list$/i.test(trimmed)) {
+    return { action: "subgoals" };
+  }
+  if (lower === "cancel" || lower === "clear" || lower === "stop") {
     return { action: "cancel" };
   }
-  if (trimmed.startsWith("wait")) {
+  if (lower === "resume") {
+    return { action: "resume" };
+  }
+  if (lower === "unwait") {
+    return { action: "unwait" };
+  }
+  if (/^pause(?:\s|$)/i.test(trimmed)) {
+    const reason = trimmed.slice(5).trim();
+    return reason ? { action: "pause", reason } : { action: "pause" };
+  }
+  if (/^add(?:\s|$)/i.test(trimmed)) {
+    const criterion = trimmed.slice(3).trim();
+    if (!criterion) {
+      return { action: "error", message: "Usage: /goal add <criterion>" };
+    }
+    return { action: "add", criterion };
+  }
+  if (/^remove(?:\s|$)/i.test(trimmed)) {
+    const targetRaw = trimmed.slice(6).trim();
+    if (!targetRaw) {
+      return { action: "error", message: "Usage: /goal remove <N|all>" };
+    }
+    if (targetRaw.toLowerCase() === "all") {
+      return { action: "remove", target: "all" };
+    }
+    if (!/^\d+$/.test(targetRaw)) {
+      return { action: "error", message: "Usage: /goal remove <N|all>" };
+    }
+    const index = Number.parseInt(targetRaw, 10);
+    if (!Number.isInteger(index) || index <= 0) {
+      return { action: "error", message: "Usage: /goal remove <N|all>" };
+    }
+    return { action: "remove", target: index };
+  }
+  if (/^gate(?:\s|$)/i.test(trimmed)) {
+    const gateRest = trimmed.slice(4).trim();
+    if (/^add(?:\s|$)/i.test(gateRest)) {
+      const command = gateRest.slice(3).trim();
+      if (!command) {
+        return { action: "error", message: "Usage: /goal gate add <cmd>" };
+      }
+      return { action: "gate_add", command };
+    }
+    return { action: "error", message: "Usage: /goal gate add <cmd>" };
+  }
+  if (/^wait(?:\s|$)/i.test(trimmed)) {
     const pidRaw = trimmed.slice(4).trim();
+    if (!/^\d+$/.test(pidRaw)) {
+      return { action: "error", message: "Usage: /goal wait <pid>" };
+    }
     const pid = Number.parseInt(pidRaw, 10);
     if (!Number.isInteger(pid) || pid <= 0) {
       return { action: "error", message: "Usage: /goal wait <pid>" };
     }
     return { action: "wait", pid };
   }
-  if (trimmed.startsWith("draft")) {
+  if (/^draft(?:\s|$)/i.test(trimmed)) {
     const objective = trimmed.slice(5).trim();
     if (!objective) {
       return { action: "error", message: "Usage: /goal draft <objective>" };
     }
     return { action: "draft", objective };
   }
-  if (trimmed.startsWith("-- ")) {
-    const objective = trimmed.slice(3).trim();
+  if (trimmed === "--" || trimmed.startsWith("-- ")) {
+    const objective = trimmed.slice(2).trim();
     return objective
       ? { action: "set", objective }
       : { action: "error", message: "Usage: /goal -- <objective>" };
@@ -337,6 +400,72 @@ export function formatGoalContractSummary(
   return parts.join("\n");
 }
 
+export function formatGoalContractDetails(
+  contract: Pick<
+    GoalContract,
+    | "id"
+    | "objective"
+    | "status"
+    | "iterations"
+    | "maxIterations"
+    | "acceptanceCriteria"
+    | "gateCommands"
+    | "waitPid"
+    | "pauseReason"
+  > & {
+    lastGateOutput?: string | null;
+    createdAt?: string;
+    updatedAt?: string;
+  },
+): string {
+  const parts = [
+    `[CoreFlow /goal] ${contract.id} (${contract.status}, iter ${contract.iterations}/${contract.maxIterations})`,
+    `Objective: ${contract.objective}`,
+  ];
+  if (contract.acceptanceCriteria.length > 0) {
+    parts.push(
+      "Acceptance criteria:",
+      ...contract.acceptanceCriteria.map((item, idx) => `  ${idx + 1}. ${item}`),
+    );
+  } else {
+    parts.push("Acceptance criteria: (none)");
+  }
+  if (contract.gateCommands.length > 0) {
+    parts.push(
+      "Gate commands:",
+      ...contract.gateCommands.map((cmd, idx) => `  ${idx + 1}. ${cmd}`),
+    );
+  } else {
+    parts.push("Gate commands: (none)");
+  }
+  if (contract.waitPid) {
+    parts.push(`Waiting PID: ${contract.waitPid}`);
+  }
+  if (contract.pauseReason) {
+    parts.push(`Pause reason: ${contract.pauseReason}`);
+  }
+  if (contract.lastGateOutput) {
+    parts.push(`Last gate output:\n${tailOutput(contract.lastGateOutput, 500)}`);
+  }
+  if (contract.updatedAt) {
+    parts.push(`Updated: ${contract.updatedAt}`);
+  }
+  return parts.join("\n");
+}
+
+export function formatGoalSubgoals(
+  contract: Pick<GoalContract, "id" | "objective" | "status" | "acceptanceCriteria">,
+): string {
+  const header = `[CoreFlow /goal subgoals] ${contract.id} (${contract.status}) — ${contract.objective}`;
+  if (contract.acceptanceCriteria.length === 0) {
+    return `${header}\nNo subgoals or acceptance criteria defined. Use \`/goal add <criterion>\` to add one.`;
+  }
+  return [
+    header,
+    ...contract.acceptanceCriteria.map((item, idx) => `${idx + 1}. [ ] ${item}`),
+  ].join("\n");
+}
+
 export function formatGoalDraftSummary(draft: {
   objective: string;
   acceptanceCriteria: string[];
@@ -407,6 +536,109 @@ export function executeGoalCommand(params: {
         return latest
           ? formatGoalContractSummary(latest)
           : "No active or recent /goal contract for this session.";
+      }
+      case "show": {
+        const latest = store.getLatestForSession(params.sessionId);
+        return latest
+          ? formatGoalContractDetails(latest)
+          : "No active or recent /goal contract for this session.";
+      }
+      case "subgoals": {
+        const latest = store.getLatestForSession(params.sessionId);
+        return latest
+          ? formatGoalSubgoals(latest)
+          : "No active or recent /goal contract for this session.";
+      }
+      case "add": {
+        const latest = store.getLatestForSession(params.sessionId);
+        if (!latest) {
+          return "No active or recent /goal contract for this session. Run `/goal <objective>` first.";
+        }
+        const nextCriteria = [...latest.acceptanceCriteria, parsed.criterion];
+        const updated = store.update(latest.id, { acceptanceCriteria: nextCriteria }) ?? latest;
+        return `Added criterion #${nextCriteria.length}: ${parsed.criterion}\n${formatGoalSubgoals(updated)}`;
+      }
+      case "remove": {
+        const latest = store.getLatestForSession(params.sessionId);
+        if (!latest) {
+          return "No active or recent /goal contract for this session.";
+        }
+        if (latest.acceptanceCriteria.length === 0) {
+          return "No acceptance criteria to remove.";
+        }
+        if (parsed.target === "all") {
+          const removedCount = latest.acceptanceCriteria.length;
+          const updated = store.update(latest.id, { acceptanceCriteria: [] }) ?? latest;
+          return `Removed all ${removedCount} acceptance criteria.\n${formatGoalContractSummary(updated)}`;
+        }
+        if (parsed.target > latest.acceptanceCriteria.length) {
+          return `Criterion #${parsed.target} not found (1..${latest.acceptanceCriteria.length} available).`;
+        }
+        const targetIndex = parsed.target - 1;
+        const removed = latest.acceptanceCriteria[targetIndex];
+        const nextCriteria = latest.acceptanceCriteria.filter((_item, idx) => idx !== targetIndex);
+        const updated = store.update(latest.id, { acceptanceCriteria: nextCriteria }) ?? latest;
+        return `Removed criterion #${parsed.target}: ${removed}\n${formatGoalSubgoals(updated)}`;
+      }
+      case "gate_add": {
+        const latest = store.getLatestForSession(params.sessionId);
+        if (!latest) {
+          return "No active or recent /goal contract for this session. Run `/goal <objective>` first.";
+        }
+        if (latest.gateCommands.includes(parsed.command)) {
+          return `Gate command already configured: ${parsed.command}\n${formatGoalContractSummary(latest)}`;
+        }
+        const nextGates = [...latest.gateCommands, parsed.command];
+        const updated = store.update(latest.id, { gateCommands: nextGates }) ?? latest;
+        return `Added gate command #${nextGates.length}: ${parsed.command}\n${formatGoalContractSummary(updated)}`;
+      }
+      case "pause": {
+        const latest = store.getLatestForSession(params.sessionId);
+        if (!latest) {
+          return "No /goal contract found to pause.";
+        }
+        if (latest.status === "completed" || latest.status === "cancelled") {
+          return `Goal contract ${latest.id} is already ${latest.status} and cannot be paused.`;
+        }
+        const paused =
+          store.update(latest.id, {
+            status: "paused",
+            pauseReason: parsed.reason ?? "Paused by user.",
+          }) ?? latest;
+        return formatGoalContractSummary(paused);
+      }
+      case "resume": {
+        const latest = store.getLatestForSession(params.sessionId);
+        if (!latest) {
+          return "No /goal contract found to resume.";
+        }
+        if (latest.status === "completed" || latest.status === "cancelled") {
+          return `Goal contract ${latest.id} is ${latest.status} and cannot be resumed. Start a new goal with \`/goal <objective>\`.`;
+        }
+        const resumed =
+          store.update(latest.id, {
+            status: "active",
+            pauseReason: null,
+            waitPid: null,
+            consecutiveParseFailures: 0,
+            consecutiveTransportFailures: 0,
+          }) ?? latest;
+        return `Resumed:\n${formatGoalContractSummary(resumed)}`;
+      }
+      case "unwait": {
+        const latest = store.getLatestForSession(params.sessionId);
+        if (!latest) {
+          return "No /goal contract found.";
+        }
+        if (latest.status !== "waiting" && latest.waitPid === null) {
+          return `Goal contract ${latest.id} is not waiting (status: ${latest.status}).`;
+        }
+        const resumed =
+          store.update(latest.id, {
+            status: "active",
+            waitPid: null,
+          }) ?? latest;
+        return `Cleared wait state:\n${formatGoalContractSummary(resumed)}`;
       }
       case "cancel": {
         const latest = store.getLatestForSession(params.sessionId);

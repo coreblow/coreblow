@@ -1,50 +1,49 @@
-import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import path from "node:path";
 import process from "node:process";
-import { promisify } from "node:util";
 import { Box, Text, useInput, useApp } from "ink";
 import React, { useState, useEffect, useCallback, useRef, useMemo } from "react";
-import {
-  recordTerminalSessionBreadcrumb,
-  resolveSessionByIdOrQuery,
-} from "../../cli/session-resume.js";
+import { recordTerminalSessionBreadcrumb } from "../../cli/session-resume.js";
 import { mutatePersistedConfig, saveDefaultModelConfig } from "../../cli/setup-state.js";
 import { loadConfig } from "../../config/config.js";
-import { DEFAULT_GATEWAY_PORT } from "../../config/paths.js";
 import { resolveAgentModelPrimaryValue } from "../../config/model-input.js";
+import { DEFAULT_GATEWAY_PORT } from "../../config/paths.js";
 import {
   executeCommandOnBackend,
   formatBackendBadge,
   type ExecutionBackendConfig,
 } from "../../execution/execution-backend.js";
 import { setEmbeddedExecApprovalHandler } from "../../infra/embedded-exec-approval.js";
-import { getCheckpointManager } from "../../security/checkpoint-manager.js";
-import { buildSandboxedCommand, type SandboxMode } from "../../security/os-sandbox.js";
+import { type SandboxMode } from "../../security/os-sandbox.js";
 import { getSqliteSession, isSqliteAvailable } from "../../sessions/sqlite-session-store.js";
 import { getUnifiedSession } from "../../sessions/unified-session-store.js";
 import { VERSION } from "../../version.js";
 import {
   loadInstalledSkillsMetadata,
+  resolveCanonicalSlashCommand,
   SLASH_CATEGORY_LABELS,
   type InstalledSkillMetadata,
 } from "../slash-registry.js";
-import type { TuiBackend, TuiModelChoice } from "../tui-backend.js";
+import type { ChatSideResultPayload, TuiBackend, TuiModelChoice } from "../tui-backend.js";
+import { extractTextFromMessage } from "../tui-formatters.js";
 import type { TuiOptions } from "../tui-types.js";
 import { ApprovalModal, type ApprovalDecision } from "./ApprovalModal.js";
 import { BackendModal } from "./BackendModal.js";
 import { BotsModal } from "./BotsModal.js";
-import { expandContextReferences } from "./context-expander.js";
 import {
-  calculateContextMetrics,
-  compactHistory,
-  getContextBreakdown,
-} from "./context-telemetry.js";
+  applyChatDeltaMessage,
+  applyChatFinalMessage,
+  isMatchingChatSessionKey,
+  type ChatStreamPayload,
+} from "./chat-stream-events.js";
+import { CommandPaletteModal } from "./CommandPaletteModal.js";
+import { expandContextReferences } from "./context-expander.js";
+import type { ContextTelemetryStats } from "./context-telemetry.js";
 import { CronModal } from "./CronModal.js";
 import { DiffView } from "./DiffView.js";
 import { FirstRunWizard } from "./FirstRunWizard.js";
 import {
   cyclePermissionMode,
-  getPermissionModeBadge,
   getVisibleSlashWindow,
   collapsePastedText,
   expandPastedChips,
@@ -52,7 +51,6 @@ import {
   isSlashPopupActive,
   parseShellEscape,
   isDangerousShellCommand,
-  executeLocalShell,
   resolveTabCompletion,
   stepSlashSelectionIndex,
   DraftStashStack,
@@ -64,26 +62,43 @@ import { ModelPickerModal } from "./ModelPickerModal.js";
 import { PoolModal } from "./PoolModal.js";
 import { RewindModal, type RewindMode } from "./RewindModal.js";
 import { SandboxModal } from "./SandboxModal.js";
-import { SessionPickerModal } from "./SessionPickerModal.js";
-import { StatusBar } from "./StatusBar.js";
-import { inkPalette } from "./theme.js";
 import {
-  applyChatDeltaMessage,
-  applyChatFinalMessage,
-  isMatchingChatSessionKey,
-  type ChatStreamPayload,
-} from "./chat-stream-events.js";
+  InputHistoryRing,
+  PromptQueueManager,
+  SessionLoopManager,
+  type SessionLoopTickContext,
+} from "./session-history-store.js";
+import { SessionPickerModal } from "./SessionPickerModal.js";
+import {
+  applyChatSideResultMessage,
+  dispatchSlashCommand,
+  evaluateEmbeddedExecPermission,
+  executeRewindAction,
+  formatApprovalSteeringPrompt,
+  formatMessageTimestamp,
+  formatPendingImagesBlock,
+  nextTuiMessageId,
+  type BackgroundTaskEntry,
+  type ReasoningDisplayMode,
+  type TuiMessageItem,
+  type TuiModalName,
+} from "./slash-dispatch.js";
+import { StatusBar } from "./StatusBar.js";
+import { getInkPalette, subscribeSkinChange } from "./theme.js";
 import { settleRunningToolCallMessages, upsertToolCallMessage } from "./tool-call-events.js";
-import { ToolRow, TurnSummaryRule, type ToolCallItem } from "./ToolRow.js";
+import { ToolRow } from "./ToolRow.js";
+import type {
+  ApprovalsPolicyMode,
+  AutoPruneMode,
+  BusySubmitMode,
+  TuiImageAttachment,
+  TuiStatusbarConfig,
+  VoiceUiMode,
+} from "./tui-new-commands.js";
 import { parseSquadMention, executeWarRoomTurn } from "./warroom-cli.js";
 import { WelcomeHero } from "./WelcomeHero.js";
 
-export interface MessageItem {
-  id: string;
-  role: "user" | "assistant" | "system" | "tool" | "error";
-  text: string;
-  toolCall?: ToolCallItem;
-}
+export type MessageItem = TuiMessageItem;
 
 export interface CoreBlowAppProps {
   backend: TuiBackend;
@@ -91,23 +106,11 @@ export interface CoreBlowAppProps {
   needsSetup?: boolean;
 }
 
-type ActiveModal =
-  | "none"
-  | "model"
-  | "setup"
-  | "help"
-  | "diff"
-  | "rewind"
-  | "approval"
-  | "sessions"
-  | "pool"
-  | "memory"
-  | "sandbox"
-  | "cron"
-  | "bots"
-  | "backend";
-
-const execFileAsync = promisify(execFile);
+type ExtendedConfigShape = {
+  uiMode?: "basic" | "pro";
+  sandbox?: { mode?: SandboxMode; enabled?: boolean };
+  executionBackend?: ExecutionBackendConfig;
+};
 
 function shortenCwd(cwd: string = process.cwd()): string {
   const home = process.env.HOME || "";
@@ -158,35 +161,58 @@ function mapThinkingDefaultToEffort(raw?: string): ReasoningEffort {
   return "off";
 }
 
+function normalizeMessageRole(raw: string): MessageItem["role"] {
+  if (
+    raw === "user" ||
+    raw === "assistant" ||
+    raw === "system" ||
+    raw === "tool" ||
+    raw === "error"
+  ) {
+    return raw;
+  }
+  return "user";
+}
+
 export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSetup = false }) => {
   const { exit } = useApp();
   const cfg = loadConfig();
+  const extCfg = cfg as unknown as ExtendedConfigShape;
 
-  const initialModalState: ActiveModal =
+  const initialModalState: TuiModalName =
     opts.initialModal && opts.initialModal !== "none"
-      ? (opts.initialModal as ActiveModal)
+      ? (opts.initialModal as TuiModalName)
       : needsSetup
         ? "setup"
         : "none";
 
-  const [modal, setModal] = useState<ActiveModal>(initialModalState);
+  const [modal, setModal] = useState<TuiModalName>(initialModalState);
   const [setupInitialProvider, setSetupInitialProvider] = useState<string | undefined>(undefined);
-  const [uiMode, setUiMode] = useState<"basic" | "pro">((cfg as any).uiMode || "pro");
+  const [uiMode, setUiMode] = useState<"basic" | "pro">(extCfg.uiMode || "pro");
   const [sandboxMode, setSandboxMode] = useState<SandboxMode>(
-    (cfg as any).sandbox?.mode || ((cfg as any).sandbox?.enabled ? "regular" : "off"),
+    extCfg.sandbox?.mode || (extCfg.sandbox?.enabled ? "regular" : "off"),
   );
+  const [skinVersion, setSkinVersion] = useState(0);
+  const palette = getInkPalette();
 
   const isEmbeddedBackend = backend.connection.url.includes("embedded");
   const [disconnectReason, setDisconnectReason] = useState<string | null>(
     () => backend.lastDisconnectReason ?? null,
   );
 
+  const initialSessionKey = useMemo(
+    () => resolveInitialTuiSessionKey(opts.session),
+    [opts.session],
+  );
+  const sessionKeyRef = useRef(initialSessionKey);
+  const [sessionTitle, setSessionTitle] = useState<string>(initialSessionKey);
+
   const [messages, setMessages] = useState<MessageItem[]>(() => {
     const initiallyReady = isEmbeddedBackend || Boolean(backend.isConnected?.());
     const initText = initiallyReady
-      ? `CoreBlow v${VERSION} ready · Type / for commands, @ for context, ! for local shell, Ctrl+P for sessions.`
+      ? `CoreBlow v${VERSION} ready · Type / for commands, @ for context, ! for local shell, Ctrl+K palette, Ctrl+P sessions.`
       : `Connecting to CoreBlow Gateway (${backend.connection.url}) · Type / for commands, Ctrl+C to cancel.`;
-    return [{ id: "init", role: "system", text: initText }];
+    return [{ id: "init", role: "system", text: initText, createdAt: Date.now() }];
   });
   const [inputVal, setInputVal] = useState("");
   const [cursorPos, setCursorPos] = useState(0);
@@ -201,6 +227,7 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
   useEffect(() => {
     cursorPosRef.current = cursorPos;
   }, [cursorPos]);
+
   const [slashSelectedIndex, setSlashSelectedIndex] = useState(0);
   const [slashPopupDismissed, setSlashPopupDismissed] = useState(false);
   const [activeModel, setActiveModel] = useState<string>(
@@ -209,8 +236,26 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
   const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort>(() =>
     mapThinkingDefaultToEffort(cfg.agents?.defaults?.thinkingDefault),
   );
+  const reasoningEffortRef = useRef(reasoningEffort);
+  useEffect(() => {
+    reasoningEffortRef.current = reasoningEffort;
+  }, [reasoningEffort]);
+
+  const [reasoningDisplayMode, setReasoningDisplayMode] = useState<ReasoningDisplayMode>("show");
   const [permissionMode, setPermissionMode] = useState<PermissionMode>("manual");
+  const permissionModeRef = useRef<PermissionMode>("manual");
+  const [approvalsMode, setApprovalsMode] = useState<ApprovalsPolicyMode>("manual");
+  const approvalsModeRef = useRef<ApprovalsPolicyMode>("manual");
+  useEffect(() => {
+    approvalsModeRef.current = approvalsMode;
+  }, [approvalsMode]);
+
   const [isBusy, setIsBusy] = useState(false);
+  const isBusyRef = useRef(false);
+  useEffect(() => {
+    isBusyRef.current = isBusy;
+  }, [isBusy]);
+
   const [statusMsg, setStatusMsg] = useState<string | null>(() => {
     if (!isEmbeddedBackend && !backend.isConnected?.()) {
       return `Connecting to CoreBlow Gateway (${backend.connection.url})...`;
@@ -222,10 +267,48 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
   const [modelsList, setModelsList] = useState<TuiModelChoice[]>([]);
   const [installedSkills, setInstalledSkills] = useState<InstalledSkillMetadata[]>([]);
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
+  const activeRunIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    activeRunIdRef.current = activeRunId;
+  }, [activeRunId]);
+
   const [toolsExpanded, setToolsExpanded] = useState(false);
+  const [showTimestamps, setShowTimestamps] = useState(false);
+  const [statusbarConfig, setStatusbarConfig] = useState<TuiStatusbarConfig>({
+    enabled: true,
+    battery: false,
+    indicator: "unicode",
+  });
+  const [footerEnabled, setFooterEnabled] = useState(true);
+  const [busyMode, setBusyMode] = useState<BusySubmitMode>("queue");
+  const busyModeRef = useRef<BusySubmitMode>("queue");
+  useEffect(() => {
+    busyModeRef.current = busyMode;
+  }, [busyMode]);
+
+  const [autopruneMode, setAutopruneMode] = useState<AutoPruneMode>("off");
+  const [voiceMode, setVoiceMode] = useState<VoiceUiMode>("off");
+  const [memoryApprovalEnabled, setMemoryApprovalEnabled] = useState(true);
+  const [disabledTools, setDisabledTools] = useState<Set<string>>(() => new Set());
+  const [pendingImages, setPendingImages] = useState<TuiImageAttachment[]>([]);
+  const pendingImagesRef = useRef<TuiImageAttachment[]>([]);
+  useEffect(() => {
+    pendingImagesRef.current = pendingImages;
+  }, [pendingImages]);
+
+  const [backgroundTasks, setBackgroundTasks] = useState<BackgroundTaskEntry[]>([]);
+  const [telemetryStats, setTelemetryStats] = useState<ContextTelemetryStats>({
+    compactionsCount: 0,
+    compactedTokensSaved: 0,
+    totalDurationMs: 0,
+    totalOutputTokens: 0,
+  });
+  const turnStartMsRef = useRef<number | null>(null);
+
   const [diffString, setDiffString] = useState("");
   const [terminalColumns, setTerminalColumns] = useState(process.stdout.columns || 80);
   const [terminalRows, setTerminalRows] = useState(process.stdout.rows || 24);
+  const [scrollOffset, setScrollOffset] = useState(0);
   const [pendingApproval, setPendingApproval] = useState<{
     approvalId?: string;
     tool: string;
@@ -235,11 +318,76 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
   const toolStartTimesRef = useRef<Map<string, number>>(new Map());
   const approvalResolveRef = useRef<((decision: ApprovalDecision) => void) | null>(null);
 
+  // Input history, draft stash, pasted chips, prompt queue, and recurring loop
+  const inputHistoryRef = useRef(new InputHistoryRing(200));
+  const draftStackRef = useRef(new DraftStashStack());
+  const pastedChipsRef = useRef(new Map<string, string>());
+  const promptQueueRef = useRef(new PromptQueueManager());
+  const sessionLoopRef = useRef(new SessionLoopManager());
+  const [draftCount, setDraftCount] = useState(0);
+  const [queueCount, setQueueCount] = useState(0);
+  const [loopActive, setLoopActive] = useState(false);
+
+  const syncQueueCount = useCallback(() => {
+    setQueueCount(promptQueueRef.current.size);
+  }, []);
+
+  const syncLoopActive = useCallback(() => {
+    setLoopActive(sessionLoopRef.current.getStatus().active);
+  }, []);
+
+  // Dispose recurring loop timer cleanly on unmount
+  useEffect(() => {
+    const loop = sessionLoopRef.current;
+    return () => {
+      loop.dispose();
+    };
+  }, []);
+
+  // Subscribe to runtime skin changes so palette re-renders immediately
+  useEffect(() => {
+    return subscribeSkinChange(() => {
+      setSkinVersion((v) => v + 1);
+    });
+  }, []);
+
+  const appendMessage = useCallback((role: MessageItem["role"], text: string) => {
+    setMessages((prev) => [
+      ...prev,
+      { id: nextTuiMessageId(role), role, text, createdAt: Date.now() },
+    ]);
+  }, []);
+
+  const syncPermissionMode = useCallback(
+    (nextMode: PermissionMode) => {
+      permissionModeRef.current = nextMode;
+      setPermissionMode(nextMode);
+      backend.setPermissionMode?.(sessionKeyRef.current, nextMode);
+      void backend
+        .patchSession?.({ key: sessionKeyRef.current, permissionMode: nextMode })
+        ?.catch(() => {});
+    },
+    [backend],
+  );
+
+  // Enforce active permissionMode & approvalsMode in embedded exec approval handler
   useEffect(() => {
     if (!isEmbeddedBackend) {
       return;
     }
     setEmbeddedExecApprovalHandler(async (req) => {
+      const evaluation = evaluateEmbeddedExecPermission({
+        permissionMode: permissionModeRef.current,
+        approvalsMode: approvalsModeRef.current,
+        req,
+      });
+      if (evaluation.action === "allow") {
+        return evaluation.decision;
+      }
+      if (evaluation.action === "deny") {
+        appendMessage("system", evaluation.reason);
+        return "deny";
+      }
       return await new Promise<ApprovalDecision>((resolve) => {
         approvalResolveRef.current?.("deny");
         approvalResolveRef.current = resolve;
@@ -257,7 +405,16 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
       pendingResolve?.("deny");
       setEmbeddedExecApprovalHandler(null);
     };
-  }, [isEmbeddedBackend]);
+  }, [isEmbeddedBackend, appendMessage]);
+
+  const triggerRedraw = useCallback(() => {
+    if (process.stdout.isTTY && !process.env.VITEST) {
+      process.stdout.write("\x1b[2J\x1b[H");
+    }
+    setTerminalColumns(process.stdout.columns || 80);
+    setTerminalRows(process.stdout.rows || 24);
+    setSkinVersion((v) => v + 1);
+  }, []);
 
   useEffect(() => {
     let resizeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -268,7 +425,6 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
       resizeTimer = setTimeout(() => {
         resizeTimer = null;
         if (process.stdout.isTTY && !process.env.VITEST) {
-          // Clear wrapped/stale frames before Ink redraws at the new terminal size
           process.stdout.write("\x1b[2J\x1b[H");
         }
         setTerminalColumns(process.stdout.columns || 80);
@@ -284,7 +440,7 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
     };
   }, []);
 
-  // Lazily scan bundled + workspace SKILL.md frontmatter without blocking first paint or loading extensions
+  // Lazily scan bundled + workspace SKILL.md frontmatter without blocking first paint
   useEffect(() => {
     let cancelled = false;
     queueMicrotask(() => {
@@ -297,7 +453,9 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
         if (!cancelled) {
           setInstalledSkills(skills);
         }
-      } catch {}
+      } catch {
+        // Best-effort skill scan
+      }
     });
     return () => {
       cancelled = true;
@@ -305,15 +463,9 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
   }, []);
 
   const [backendConfig, setBackendConfig] = useState<ExecutionBackendConfig>({
-    type: opts.backendType || (cfg as any).executionBackend?.type || "local",
-    target: opts.backendTarget || (cfg as any).executionBackend?.target,
+    type: opts.backendType || extCfg.executionBackend?.type || "local",
+    target: opts.backendTarget || extCfg.executionBackend?.target,
   });
-
-  // Stashed drafts and pasted chips
-  const draftStackRef = useRef(new DraftStashStack());
-  const pastedChipsRef = useRef(new Map<string, string>());
-  const sessionKeyRef = useRef(resolveInitialTuiSessionKey(opts.session));
-  const [draftCount, setDraftCount] = useState(0);
 
   // Determine backend badge
   const executionBadge = formatBackendBadge(backendConfig.type, backendConfig.target);
@@ -340,33 +492,40 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
   // Resume / Load previous conversation recap
   const resumeSessionRecord = useCallback((sessionId: string) => {
     sessionKeyRef.current = sessionId;
+    setScrollOffset(0);
     recordTerminalSessionBreadcrumb({ sessionId, cwd: process.cwd() });
     try {
       const rec = isSqliteAvailable() ? getSqliteSession(sessionId) : getUnifiedSession(sessionId);
       if (rec && Array.isArray(rec.messages) && rec.messages.length > 0) {
         const lastExchanges = rec.messages.slice(-6);
         const recapTitle = rec.title || rec.id;
+        setSessionTitle(recapTitle);
         const recapMessages: MessageItem[] = [
           {
-            id: `recap_header_${Date.now()}`,
+            id: nextTuiMessageId("recap_header"),
             role: "system",
             text: `── Previous Conversation Recap (${recapTitle}) ──`,
+            createdAt: Date.now(),
           },
           ...lastExchanges.map((m) => ({
-            id: m.id || String(Date.now() + Math.random()),
-            role: (m.role === "assistant" ? "assistant" : "user") as any,
+            id: m.id || nextTuiMessageId("recap"),
+            role: normalizeMessageRole(m.role),
             text: m.content,
+            createdAt: m.createdAt || Date.now(),
           })),
           {
-            id: `recap_footer_${Date.now()}`,
+            id: nextTuiMessageId("recap_footer"),
             role: "system",
             text: `Resumed session ${recapTitle}. Enter a prompt to continue.`,
+            createdAt: Date.now(),
           },
         ];
         setMessages(recapMessages);
         if (rec.model) {
           setActiveModel(rec.model);
         }
+      } else {
+        setSessionTitle(sessionId);
       }
     } catch {
       // Best-effort
@@ -408,7 +567,7 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
             m.id === "init"
               ? {
                   ...m,
-                  text: `CoreBlow v${VERSION} ready · Type / for commands, @ for context, ! for local shell, Ctrl+P for sessions.`,
+                  text: `CoreBlow v${VERSION} ready · Type / for commands, @ for context, ! for local shell, Ctrl+K palette, Ctrl+P sessions.`,
                 }
               : m,
           ),
@@ -435,21 +594,189 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
     };
   }, [backend]);
 
-  // Subscribe to backend events
+  const abortActiveTurn = useCallback(() => {
+    const runId = activeRunIdRef.current;
+    if (runId) {
+      void backend.abortChat({ sessionKey: sessionKeyRef.current, runId }).catch(() => {});
+      activeRunIdRef.current = null;
+      setActiveRunId(null);
+      isBusyRef.current = false;
+      setIsBusy(false);
+      setStatusMsg(null);
+      appendMessage("system", "Turn aborted.");
+    }
+  }, [backend, appendMessage]);
+
+  const enqueueSteeringPrompt = useCallback(
+    (promptText: string) => {
+      const added = promptQueueRef.current.enqueue(promptText);
+      if (added && promptQueueRef.current.size > 1) {
+        promptQueueRef.current.move(promptQueueRef.current.size, 1);
+      }
+      syncQueueCount();
+    },
+    [syncQueueCount],
+  );
+
+  const sendPromptText = useCallback(
+    async (
+      promptText: string,
+      sendOpts?: { displayText?: string; statusLabel?: string; bypassBusyPolicy?: boolean },
+    ) => {
+      const trimmed = promptText.trim();
+      if (!trimmed) {
+        return;
+      }
+
+      if (isBusyRef.current && !sendOpts?.bypassBusyPolicy) {
+        const mode = busyModeRef.current;
+        if (mode === "queue") {
+          promptQueueRef.current.enqueue(trimmed);
+          syncQueueCount();
+          appendMessage(
+            "system",
+            `Queued prompt #${promptQueueRef.current.size}: "${trimmed.slice(0, 80)}${trimmed.length > 80 ? "…" : ""}"`,
+          );
+          return;
+        }
+        if (mode === "steer") {
+          enqueueSteeringPrompt(trimmed);
+          appendMessage(
+            "system",
+            `Queued steering prompt for active turn: "${trimmed.slice(0, 80)}${trimmed.length > 80 ? "…" : ""}"`,
+          );
+          return;
+        }
+        if (mode === "interrupt") {
+          abortActiveTurn();
+        }
+      }
+
+      const attachedBlock = formatPendingImagesBlock(pendingImagesRef.current);
+      if (attachedBlock) {
+        pendingImagesRef.current = [];
+        setPendingImages([]);
+      }
+      const finalMessage = `${attachedBlock}${trimmed}`;
+
+      setScrollOffset(0);
+      appendMessage("user", sendOpts?.displayText ?? trimmed);
+      isBusyRef.current = true;
+      setIsBusy(true);
+      setStatusMsg(sendOpts?.statusLabel ?? "Thinking...");
+      turnStartMsRef.current = Date.now();
+
+      try {
+        const res = await backend.sendChat({
+          sessionKey: sessionKeyRef.current,
+          message: finalMessage,
+          thinking: reasoningEffortRef.current,
+          deliver: opts.deliver,
+        });
+        activeRunIdRef.current = res.runId;
+        setActiveRunId(res.runId);
+      } catch (err) {
+        isBusyRef.current = false;
+        setIsBusy(false);
+        setStatusMsg(null);
+        turnStartMsRef.current = null;
+        const errText = String(err);
+        const isDisconnected = /gateway not connected/i.test(errText);
+        const effectiveReason = disconnectReason ?? backend.lastDisconnectReason;
+        const displayErr = isDisconnected
+          ? `Send failed: Gateway not connected${effectiveReason ? ` (${effectiveReason})` : ""}. Check \`coreblow gateway status\` or run \`coreblow tui --local\`.`
+          : `Send failed: ${errText}`;
+        appendMessage("error", displayErr);
+      }
+    },
+    [
+      abortActiveTurn,
+      appendMessage,
+      backend,
+      disconnectReason,
+      enqueueSteeringPrompt,
+      opts.deliver,
+      syncQueueCount,
+    ],
+  );
+
+  const sendPromptTextRef = useRef(sendPromptText);
+  useEffect(() => {
+    sendPromptTextRef.current = sendPromptText;
+  }, [sendPromptText]);
+
+  const drainNextQueuedPrompt = useCallback(() => {
+    if (isBusyRef.current || promptQueueRef.current.size === 0) {
+      return;
+    }
+    const next = promptQueueRef.current.dequeue();
+    syncQueueCount();
+    if (!next) {
+      return;
+    }
+    queueMicrotask(() => {
+      void sendPromptTextRef.current(next.prompt, {
+        displayText: next.prompt,
+        statusLabel: "Running queued prompt...",
+        bypassBusyPolicy: true,
+      });
+    });
+  }, [syncQueueCount]);
+
+  // Subscribe to backend events (including `chat`, `chat.side_result`, `agent`, `exec.approval.requested`)
   useEffect(() => {
     backend.onEvent = (evt) => {
+      if (evt.event === "chat.side_result") {
+        const payload = evt.payload as ChatSideResultPayload | undefined;
+        if (!payload || !isMatchingChatSessionKey(payload.sessionKey, sessionKeyRef.current)) {
+          return;
+        }
+        const sideRunId =
+          typeof payload.runId === "string" && payload.runId.trim()
+            ? payload.runId.trim()
+            : undefined;
+        setMessages(
+          (prev) => applyChatSideResultMessage(prev, payload, sessionKeyRef.current).messages,
+        );
+        if (!sideRunId || sideRunId === activeRunIdRef.current) {
+          isBusyRef.current = false;
+          setIsBusy(false);
+          activeRunIdRef.current = null;
+          setActiveRunId(null);
+          setStatusMsg(null);
+          drainNextQueuedPrompt();
+        }
+        return;
+      }
+
       if (evt.event === "chat") {
         const payload = evt.payload as ChatStreamPayload | undefined;
         if (!payload || !isMatchingChatSessionKey(payload.sessionKey, sessionKeyRef.current)) {
           return;
         }
         if (payload.state === "delta") {
-          setMessages((prev) => applyChatDeltaMessage(prev, payload));
+          setMessages((prev) =>
+            applyChatDeltaMessage(prev, payload, Date.now(), (msg) => ({
+              ...msg,
+              createdAt: Date.now(),
+            })),
+          );
         } else if (payload.state === "final" || payload.state === "aborted") {
+          isBusyRef.current = false;
           setIsBusy(false);
+          activeRunIdRef.current = null;
           setActiveRunId(null);
           setStatusMsg(null);
           const settleStatus = payload.state === "aborted" ? "error" : "success";
+          const durationMs =
+            turnStartMsRef.current !== null ? Math.max(1, Date.now() - turnStartMsRef.current) : 0;
+          turnStartMsRef.current = null;
+
+          const payloadAssistantText =
+            payload.state === "final" && payload.message != null
+              ? extractTextFromMessage(payload.message)
+              : "";
+
           setMessages((prev) => {
             const settled = settleRunningToolCallMessages(
               prev,
@@ -457,13 +784,48 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
               toolStartTimesRef.current,
             );
             return payload.state === "final"
-              ? applyChatFinalMessage(settled, payload)
+              ? applyChatFinalMessage(settled, payload, Date.now(), (msg) => ({
+                  ...msg,
+                  createdAt: Date.now(),
+                }))
               : settled;
           });
+
+          if (payload.state === "final" && durationMs > 0 && payloadAssistantText) {
+            const outputTokens = Math.max(1, Math.ceil(payloadAssistantText.length / 3.8));
+            setTelemetryStats((prev) => ({
+              ...prev,
+              lastDurationMs: durationMs,
+              lastOutputTokens: outputTokens,
+              totalDurationMs: (prev.totalDurationMs ?? 0) + durationMs,
+              totalOutputTokens: (prev.totalOutputTokens ?? 0) + outputTokens,
+            }));
+          }
+
+          // Check active `/loop --until <condition>` against latest assistant reply
+          const loopStatus = sessionLoopRef.current.getStatus();
+          if (
+            payload.state === "final" &&
+            loopStatus.active &&
+            loopStatus.untilCondition &&
+            payloadAssistantText.toLowerCase().includes(loopStatus.untilCondition.toLowerCase())
+          ) {
+            sessionLoopRef.current.stop();
+            syncLoopActive();
+            appendMessage(
+              "system",
+              `Session loop stopped: matched --until condition "${loopStatus.untilCondition}".`,
+            );
+          }
+
+          drainNextQueuedPrompt();
         } else if (payload.state === "error") {
+          isBusyRef.current = false;
           setIsBusy(false);
+          activeRunIdRef.current = null;
           setActiveRunId(null);
           setStatusMsg(null);
+          turnStartMsRef.current = null;
           const rawErr = String(payload.errorMessage || "Unknown error");
           const needsAuthHint =
             /(api key|auth|credential|unauthorized|no api key found)/i.test(rawErr) &&
@@ -488,11 +850,13 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
           setMessages((prev) => [
             ...settleRunningToolCallMessages(prev, "error", toolStartTimesRef.current),
             {
-              id: String(Date.now()),
+              id: nextTuiMessageId("err"),
               role: "error",
               text,
+              createdAt: Date.now(),
             },
           ]);
+          drainNextQueuedPrompt();
         }
       } else if (evt.event === "agent") {
         const payload = evt.payload as { stream?: unknown; data?: Record<string, unknown> };
@@ -511,17 +875,14 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
         };
         const approvalId = typeof payload?.id === "string" ? payload.id.trim() : "";
         const reqSessionKey =
-          typeof payload?.request?.sessionKey === "string"
-            ? payload.request.sessionKey
-            : undefined;
+          typeof payload?.request?.sessionKey === "string" ? payload.request.sessionKey : undefined;
         if (
           approvalId &&
           (!reqSessionKey || isMatchingChatSessionKey(reqSessionKey, sessionKeyRef.current))
         ) {
           const command =
             typeof payload.request?.command === "string" ? payload.request.command : approvalId;
-          const cwd =
-            typeof payload.request?.cwd === "string" ? payload.request.cwd : undefined;
+          const cwd = typeof payload.request?.cwd === "string" ? payload.request.cwd : undefined;
           setPendingApproval({
             approvalId,
             tool: "exec",
@@ -532,798 +893,314 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
         }
       }
     };
-  }, [backend]);
+  }, [
+    activeModel,
+    appendMessage,
+    backend,
+    cfg.models?.providers,
+    drainNextQueuedPrompt,
+    syncLoopActive,
+  ]);
 
-  const abortActiveTurn = useCallback(() => {
-    if (activeRunId) {
-      void backend
-        .abortChat({ sessionKey: sessionKeyRef.current, runId: activeRunId })
-        .catch(() => {});
-      setActiveRunId(null);
-      setIsBusy(false);
-      setMessages((prev) => [
-        ...prev,
-        { id: String(Date.now()), role: "system", text: "Turn aborted." },
-      ]);
-    }
-  }, [backend, activeRunId]);
+  const onLoopTick = useCallback(
+    async (tickCtx: SessionLoopTickContext) => {
+      syncLoopActive();
+      const label =
+        tickCtx.maxRuns !== null
+          ? `[Loop ${tickCtx.runNumber}/${tickCtx.maxRuns}]`
+          : `[Loop #${tickCtx.runNumber}]`;
+      if (isBusyRef.current) {
+        promptQueueRef.current.enqueue(tickCtx.prompt);
+        syncQueueCount();
+        appendMessage("system", `${label} Busy — queued tick prompt.`);
+        return;
+      }
+      await sendPromptTextRef.current(tickCtx.prompt, {
+        displayText: `${label} ${tickCtx.prompt}`,
+        statusLabel: `${label} running...`,
+        bypassBusyPolicy: true,
+      });
+    },
+    [appendMessage, syncLoopActive, syncQueueCount],
+  );
 
   const handleSlashCommand = useCallback(
     async (cmdText: string) => {
-      const [cmd, ...args] = cmdText.trim().split(/\s+/);
-      const command = cmd?.toLowerCase();
-
-      switch (command) {
-        case "/exit":
-        case "/quit":
-          exit();
-          break;
-        case "/help":
-          setModal("help");
-          break;
-        case "/model":
-        case "/models":
-          setSetupInitialProvider(undefined);
-          setModal("model");
-          break;
-        case "/setup":
-          setSetupInitialProvider(undefined);
-          setModal("setup");
-          break;
-        case "/chat": {
-          setMessages([]);
-          try {
-            await backend.resetSession(sessionKeyRef.current, "reset");
-          } catch {}
-          break;
-        }
-        case "/agent": {
-          const lines = [
-            "── CoreBlow War Room Squad ──",
-            "  • @lead — Lead Architect & Orchestrator",
-            "  • @coder — Implementation & Shortest Diffs",
-            "  • @researcher — Documentation & API Contracts",
-            "  • @auditor — Security & Vulnerability Auditor",
-            "  • @verifier — Test & Verification Gatekeeper",
-            "  • @all — Broadcast to full squad",
-          ];
-          setMessages((prev) => [
+      await dispatchSlashCommand(cmdText, {
+        backend,
+        isEmbeddedBackend,
+        backendBadge,
+        sessionKey: sessionKeyRef.current,
+        setSessionKey: (nextKey) => {
+          sessionKeyRef.current = nextKey;
+        },
+        sessionTitle,
+        setSessionTitle,
+        messages,
+        setMessages,
+        appendMessage,
+        activeModel,
+        setActiveModel,
+        modelsList,
+        setModelsList,
+        reasoningEffort,
+        setReasoningEffort,
+        reasoningDisplayMode,
+        setReasoningDisplayMode,
+        permissionMode,
+        syncPermissionMode,
+        approvalsMode,
+        setApprovalsMode,
+        uiMode,
+        setUiMode,
+        sandboxMode,
+        toolsExpanded,
+        setToolsExpanded,
+        showTimestamps,
+        setShowTimestamps,
+        statusbarConfig,
+        setStatusbarConfig,
+        footerEnabled,
+        setFooterEnabled,
+        busyMode,
+        setBusyMode,
+        autopruneMode,
+        setAutopruneMode,
+        voiceMode,
+        setVoiceMode,
+        memoryApprovalEnabled,
+        setMemoryApprovalEnabled,
+        disabledTools,
+        setDisabledTools,
+        installedSkills,
+        setInstalledSkills,
+        inputVal,
+        setInputVal: (text) => {
+          setInputVal(text);
+          updateCursorPos(text.length);
+        },
+        setModal,
+        setSetupInitialProvider,
+        setDiffString,
+        isBusy,
+        setIsBusy: (busy) => {
+          isBusyRef.current = busy;
+          setIsBusy(busy);
+        },
+        setStatusMsg,
+        setActiveRunId: (id) => {
+          activeRunIdRef.current = id;
+          setActiveRunId(id);
+        },
+        abortActiveTurn,
+        resumeSessionRecord,
+        sendPromptText,
+        enqueueSteeringPrompt,
+        promptQueue: promptQueueRef.current,
+        syncQueueCount,
+        sessionLoop: sessionLoopRef.current,
+        syncLoopActive,
+        onLoopTick,
+        backgroundTasks,
+        addBackgroundTask: (task) => {
+          setBackgroundTasks((prev) => [...prev.slice(-19), task]);
+        },
+        telemetryStats,
+        recordCompaction: (savedTokens) => {
+          setTelemetryStats((prev) => ({
             ...prev,
-            { id: String(Date.now()), role: "system", text: lines.join("\n") },
-          ]);
-          break;
-        }
-        case "/tool": {
-          const lines = [
-            "── CoreBlow Autonomous Toolsets ──",
-            "  • File Ops: read_file, write_file, patch, multi_patch",
-            "  • Shell: bash, sandbox-exec / bwrap isolation",
-            "  • Checkpoints: create_checkpoint, rollback, rewind",
-            "  • Sessions: sessions_list, sessions_history, sessions_send",
-            "  • Web & Search: web_search, web_fetch",
-          ];
-          setMessages((prev) => [
-            ...prev,
-            { id: String(Date.now()), role: "system", text: lines.join("\n") },
-          ]);
-          break;
-        }
-        case "/rewind":
-          setModal("rewind");
-          break;
-        case "/auth":
-        case "/keys":
-        case "/pool":
-          setModal("pool");
-          break;
-        case "/memory":
-          setModal("memory");
-          break;
-        case "/sandbox":
-          setModal("sandbox");
-          break;
-        case "/cron":
-        case "/schedule":
-          setModal("cron");
-          break;
-        case "/goal": {
-          try {
-            const { executeTuiGoalCommand } = await import("../tui-goal-command.js");
-            const summary = await executeTuiGoalCommand({
-              client: backend,
-              sessionKey: sessionKeyRef.current,
-              rawArgs: args.join(" "),
-            });
-            setMessages((prev) => [
-              ...prev,
-              { id: String(Date.now()), role: "system", text: summary },
-            ]);
-          } catch (err) {
-            setMessages((prev) => [
-              ...prev,
-              { id: String(Date.now()), role: "error", text: `Goal failed: ${String(err)}` },
-            ]);
-          }
-          break;
-        }
-        case "/bots":
-        case "/channels":
-          setModal("bots");
-          break;
-        case "/backend":
-          setModal("backend");
-          break;
-        case "/mode": {
-          const target = args[0]?.toLowerCase();
-          const nextMode =
-            target === "basic" || target === "pro" ? target : uiMode === "pro" ? "basic" : "pro";
-          setUiMode(nextMode);
-          try {
-            await mutatePersistedConfig((draft) => {
-              draft.uiMode = nextMode;
-            });
-            setMessages((prev) => [
-              ...prev,
-              {
-                id: String(Date.now()),
-                role: "system",
-                text: `UI mode changed to [${nextMode.toUpperCase()}].`,
-              },
-            ]);
-          } catch (err) {
-            setMessages((prev) => [
-              ...prev,
-              {
-                id: String(Date.now()),
-                role: "error",
-                text: `Failed to save UI mode: ${err instanceof Error ? err.message : String(err)}`,
-              },
-            ]);
-          }
-          break;
-        }
-        case "/diff": {
-          try {
-            const { stdout } = await execFileAsync("git", ["diff"], {
-              encoding: "utf8",
-              timeout: 5000,
-            });
-            setDiffString(stdout || "");
-            setModal("diff");
-          } catch (err) {
-            setMessages((prev) => [
-              ...prev,
-              {
-                id: String(Date.now()),
-                role: "error",
-                text: `Failed to inspect git diff: ${String(err)}`,
-              },
-            ]);
-          }
-          break;
-        }
-        case "/context": {
-          const breakdown = getContextBreakdown(messages);
-          const lines = [
-            `── CoreBlow Context Breakdown (${breakdown.totalTokens} tokens) ──`,
-            `  • System Prompt: ${breakdown.systemPromptTokens} tokens`,
-            `  • Project Rules & Memory: ${breakdown.rulesAndMemoryTokens} tokens`,
-            `  • Skills Definitions: ${breakdown.skillsTokens} tokens`,
-            `  • Conversation History: ${breakdown.conversationTokens} tokens`,
-            `  • Tool Outputs: ${breakdown.toolOutputsTokens} tokens`,
-            `  • Window Usage: ${breakdown.bar} ${breakdown.percentage}% of ${breakdown.maxTokens} limit`,
-          ];
-          setMessages((prev) => [
-            ...prev,
-            { id: String(Date.now()), role: "system", text: lines.join("\n") },
-          ]);
-          break;
-        }
-        case "/compact": {
-          const focus = args.join(" ");
-          const res = compactHistory(messages, { focus });
-          if (res.compressed) {
-            setMessages([
-              ...res.messages,
-              {
-                id: String(Date.now()),
-                role: "system",
-                text: `History compacted successfully (saved ~${res.savedTokens} tokens). Preserved project rules (AGENTS.md/SOUL.md) and active memory.`,
-              },
-            ]);
-          } else {
-            setMessages((prev) => [
-              ...prev,
-              {
-                id: String(Date.now()),
-                role: "system",
-                text: "History already within safe token limits; no compaction needed.",
-              },
-            ]);
-          }
-          break;
-        }
-        case "/usage":
-        case "/cost": {
-          const estimatedTokens = messages.reduce(
-            (acc, m) => acc + Math.ceil(m.text.length / 3.8),
-            0,
-          );
-          const metrics = calculateContextMetrics({
-            usedTokens: estimatedTokens,
-            provider: activeModel ? splitModelRef(activeModel).provider : undefined,
+            compactionsCount: (prev.compactionsCount ?? 0) + 1,
+            compactedTokensSaved: (prev.compactedTokensSaved ?? 0) + Math.max(0, savedTokens),
+          }));
+        },
+        resetTelemetry: () => {
+          setTelemetryStats({
+            compactionsCount: 0,
+            compactedTokensSaved: 0,
+            totalDurationMs: 0,
+            totalOutputTokens: 0,
           });
-          const lines = [
-            `── Session Usage & Estimated Cost ──`,
-            `  • Total Tokens: ${metrics.formattedUsed} (${metrics.usedTokens} tokens)`,
-            `  • Estimated Cost: $${metrics.costUsd.toFixed(4)} USD`,
-            `  • Active Context Window: ${metrics.formattedMax} (${metrics.percentage}% used)`,
-          ];
-          setMessages((prev) => [
-            ...prev,
-            { id: String(Date.now()), role: "system", text: lines.join("\n") },
-          ]);
-          break;
-        }
-        case "/clear":
-        case "/new":
-        case "/reset": {
-          setMessages([
-            {
-              id: String(Date.now()),
-              role: "system",
-              text:
-                command === "/clear"
-                  ? "Session cleared. Started fresh turn."
-                  : "Started a fresh session.",
-            },
-          ]);
-          try {
-            await backend.resetSession(sessionKeyRef.current, "reset");
-          } catch {}
-          break;
-        }
-        case "/version": {
-          setMessages((prev) => [
-            ...prev,
-            {
-              id: String(Date.now()),
-              role: "system",
-              text: `CoreBlow v${VERSION} (${process.platform}/${process.arch}, Node ${process.version})`,
-            },
-          ]);
-          break;
-        }
-        case "/status": {
-          const { formatTuiStatusReport } = await import("./tui-slash-actions.js");
-          const report = await formatTuiStatusReport({
-            activeModel,
-            reasoningEffort,
-            backend,
-            backendBadge,
-            sessionKey: sessionKeyRef.current,
-            messageCount: messages.length,
-            sandboxMode,
-            uiMode,
+        },
+        attachImage: (attachment) => {
+          setPendingImages((prev) => {
+            const next = [...prev, attachment];
+            pendingImagesRef.current = next;
+            return next;
           });
-          setMessages((prev) => [
-            ...prev,
-            { id: String(Date.now()), role: "system", text: report },
-          ]);
-          break;
-        }
-        case "/effort":
-        case "/reasoning": {
-          const level = args[0]?.trim().toLowerCase();
-          const validLevels: readonly ReasoningEffort[] = ["off", "low", "medium", "high", "max"];
-          if (!level) {
-            setMessages((prev) => [
-              ...prev,
-              {
-                id: String(Date.now()),
-                role: "system",
-                text: `Current reasoning effort: ${reasoningEffort}. Usage: /effort <off|low|medium|high|max>`,
-              },
-            ]);
-            break;
-          }
-          if (!validLevels.includes(level as ReasoningEffort)) {
-            setMessages((prev) => [
-              ...prev,
-              {
-                id: String(Date.now()),
-                role: "error",
-                text: `Invalid reasoning effort "${level}". Choose one of: off, low, medium, high, max.`,
-              },
-            ]);
-            break;
-          }
-          setReasoningEffort(level as ReasoningEffort);
-          setMessages((prev) => [
-            ...prev,
-            {
-              id: String(Date.now()),
-              role: "system",
-              text: `Reasoning effort set to [${level}].`,
-            },
-          ]);
-          break;
-        }
-        case "/copy": {
-          const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant");
-          if (!lastAssistant?.text.trim()) {
-            setMessages((prev) => [
-              ...prev,
-              {
-                id: String(Date.now()),
-                role: "system",
-                text: "No assistant reply yet to copy.",
-              },
-            ]);
-            break;
-          }
-          const { copyTextToClipboard } = await import("./tui-slash-actions.js");
-          const copied = copyTextToClipboard(lastAssistant.text);
-          setMessages((prev) => [
-            ...prev,
-            {
-              id: String(Date.now()),
-              role: copied.ok ? "system" : "error",
-              text: copied.ok
-                ? `Copied last assistant reply (${lastAssistant.text.length} chars) to clipboard via ${copied.method}.`
-                : `Clipboard copy unavailable (${copied.error}). Use /export md to save instead.`,
-            },
-          ]);
-          break;
-        }
-        case "/export": {
-          const { exportTranscriptToFile } = await import("./tui-slash-actions.js");
-          const res = await exportTranscriptToFile({
-            messages,
-            args,
-            sessionKey: sessionKeyRef.current,
-          });
-          setMessages((prev) => [
-            ...prev,
-            {
-              id: String(Date.now()),
-              role: res.ok ? "system" : "error",
-              text: res.message,
-            },
-          ]);
-          break;
-        }
-        case "/btw": {
-          const question = args.join(" ").trim();
-          if (!question) {
-            setMessages((prev) => [
-              ...prev,
-              {
-                id: String(Date.now()),
-                role: "system",
-                text: "Usage: /btw <side question>",
-              },
-            ]);
-            break;
-          }
-          setMessages((prev) => [
-            ...prev,
-            { id: String(Date.now()), role: "user", text: `/btw ${question}` },
-          ]);
-          setIsBusy(true);
-          setStatusMsg("Answering /btw side question...");
-          try {
-            const res = await backend.sendChat({
-              sessionKey: sessionKeyRef.current,
-              message: `/btw ${question}`,
-              thinking: reasoningEffort !== "off" ? reasoningEffort : undefined,
-              deliver: opts.deliver,
-            });
-            setActiveRunId(res.runId);
-          } catch (err) {
-            setIsBusy(false);
-            setMessages((prev) => [
-              ...prev,
-              { id: String(Date.now()), role: "error", text: `/btw failed: ${String(err)}` },
-            ]);
-          }
-          break;
-        }
-        case "/plan": {
-          const objective = args.join(" ").trim();
-          if (!objective) {
-            setPermissionMode("plan");
-            setMessages((prev) => [
-              ...prev,
-              {
-                id: String(Date.now()),
-                role: "system",
-                text: "Plan mode enabled. Provide an objective (`/plan <task>`) to outline an implementation plan.",
-              },
-            ]);
-            break;
-          }
-          setPermissionMode("plan");
-          setMessages((prev) => [
-            ...prev,
-            { id: String(Date.now()), role: "user", text: `/plan ${objective}` },
-          ]);
-          setIsBusy(true);
-          setStatusMsg("Drafting plan...");
-          try {
-            const res = await backend.sendChat({
-              sessionKey: sessionKeyRef.current,
-              message: `Create a concise step-by-step implementation plan before editing files:\n\n${objective}`,
-              thinking: reasoningEffort !== "off" ? reasoningEffort : undefined,
-              deliver: opts.deliver,
-            });
-            setActiveRunId(res.runId);
-          } catch (err) {
-            setIsBusy(false);
-            setMessages((prev) => [
-              ...prev,
-              { id: String(Date.now()), role: "error", text: `Plan failed: ${String(err)}` },
-            ]);
-          }
-          break;
-        }
-        case "/kanban": {
-          try {
-            const { formatKanbanSummary } = await import("./tui-slash-actions.js");
-            const summary = formatKanbanSummary(args.join(" "));
-            setMessages((prev) => [
-              ...prev,
-              { id: String(Date.now()), role: "system", text: summary },
-            ]);
-          } catch (err) {
-            setMessages((prev) => [
-              ...prev,
-              { id: String(Date.now()), role: "error", text: `Kanban failed: ${String(err)}` },
-            ]);
-          }
-          break;
-        }
-        case "/skills": {
-          const { formatSkillsSummary } = await import("./tui-slash-actions.js");
-          const latestSkills =
-            installedSkills.length > 0
-              ? installedSkills
-              : loadInstalledSkillsMetadata({
-                  workspaceDir: loadConfig().agents?.defaults?.workspace?.trim() || process.cwd(),
-                });
-          if (installedSkills.length === 0 && latestSkills.length > 0) {
-            setInstalledSkills(latestSkills);
-          }
-          const summary = formatSkillsSummary(latestSkills, args.join(" "));
-          setMessages((prev) => [
-            ...prev,
-            { id: String(Date.now()), role: "system", text: summary },
-          ]);
-          break;
-        }
-        case "/curator": {
-          try {
-            const { formatCuratorSummary } = await import("./tui-slash-actions.js");
-            const summary = await formatCuratorSummary(args.join(" "));
-            setMessages((prev) => [
-              ...prev,
-              { id: String(Date.now()), role: "system", text: summary },
-            ]);
-          } catch (err) {
-            setMessages((prev) => [
-              ...prev,
-              { id: String(Date.now()), role: "error", text: `Curator failed: ${String(err)}` },
-            ]);
-          }
-          break;
-        }
-        case "/mcp": {
-          const { formatMcpSummary } = await import("./tui-slash-actions.js");
-          const summary = await formatMcpSummary();
-          setMessages((prev) => [
-            ...prev,
-            { id: String(Date.now()), role: "system", text: summary },
-          ]);
-          break;
-        }
-        case "/plugins": {
-          const { formatPluginsSummary } = await import("./tui-slash-actions.js");
-          const summary = formatPluginsSummary();
-          setMessages((prev) => [
-            ...prev,
-            { id: String(Date.now()), role: "system", text: summary },
-          ]);
-          break;
-        }
-        case "/doctor": {
-          const { formatDoctorSummary } = await import("./tui-slash-actions.js");
-          const summary = await formatDoctorSummary(installedSkills.length);
-          setMessages((prev) => [
-            ...prev,
-            { id: String(Date.now()), role: "system", text: summary },
-          ]);
-          break;
-        }
-        case "/rollback": {
-          try {
-            const res = getCheckpointManager().rollbackCheckpoint(args[0], sessionKeyRef.current);
-            setMessages((prev) => [
-              ...prev,
-              { id: String(Date.now()), role: "system", text: res.message },
-            ]);
-          } catch (err) {
-            setMessages((prev) => [
-              ...prev,
-              { id: String(Date.now()), role: "error", text: `Rollback failed: ${String(err)}` },
-            ]);
-          }
-          break;
-        }
-        case "/desktop": {
-          try {
-            const { launchDesktopApp } = await import("../../cli/desktop-cli.js");
-            const res = launchDesktopApp({ sessionId: sessionKeyRef.current });
-            setMessages((prev) => [
-              ...prev,
-              {
-                id: String(Date.now()),
-                role: "system",
-                text: res.launched
-                  ? `CoreBlow Studio launched (${res.strategy}). Handed off session ${sessionKeyRef.current}.`
-                  : "Could not launch desktop app.",
-              },
-            ]);
-          } catch (err) {
-            setMessages((prev) => [
-              ...prev,
-              {
-                id: String(Date.now()),
-                role: "error",
-                text: `Desktop launch failed: ${String(err)}`,
-              },
-            ]);
-          }
-          break;
-        }
-        case "/sessions":
-        case "/resume": {
-          if (args.length > 0) {
-            const q = args.join(" ");
-            const found = resolveSessionByIdOrQuery(q);
-            if (found) {
-              resumeSessionRecord(found.id);
-              break;
-            }
-            setMessages((prev) => [
-              ...prev,
-              { id: String(Date.now()), role: "error", text: `Session not found matching "${q}"` },
-            ]);
-            break;
-          }
-          setModal("sessions");
-          break;
-        }
-        default: {
-          const matchedSkill = installedSkills.find((s) => s.cmd === command);
-          if (matchedSkill) {
-            const task = args.join(" ").trim();
-            setMessages((prev) => [
-              ...prev,
-              { id: String(Date.now()), role: "user", text: cmdText.trim() },
-            ]);
-            setIsBusy(true);
-            setStatusMsg(`Running skill ${matchedSkill.cmd}...`);
-            try {
-              const res = await backend.sendChat({
-                sessionKey: sessionKeyRef.current,
-                message: task
-                  ? `Use skill "${matchedSkill.name}": ${task}`
-                  : `Load and follow skill "${matchedSkill.name}" (${matchedSkill.desc}).`,
-                thinking: reasoningEffort !== "off" ? reasoningEffort : undefined,
-                deliver: opts.deliver,
-              });
-              setActiveRunId(res.runId);
-            } catch (err) {
-              setIsBusy(false);
-              setMessages((prev) => [
-                ...prev,
-                {
-                  id: String(Date.now()),
-                  role: "error",
-                  text: `Skill send failed: ${String(err)}`,
-                },
-              ]);
-            }
-            break;
-          }
-          setMessages((prev) => [
-            ...prev,
-            {
-              id: String(Date.now()),
-              role: "system",
-              text: `Unknown slash command: ${command}. Type /help.`,
-            },
-          ]);
-        }
-      }
+        },
+        clearPendingImages: () => {
+          pendingImagesRef.current = [];
+          setPendingImages([]);
+        },
+        triggerRedraw,
+        deliver: opts.deliver,
+        exit,
+      });
     },
     [
+      abortActiveTurn,
+      activeModel,
+      appendMessage,
+      approvalsMode,
+      autopruneMode,
       backend,
       backendBadge,
+      backgroundTasks,
+      busyMode,
+      disabledTools,
+      enqueueSteeringPrompt,
       exit,
+      footerEnabled,
+      inputVal,
       installedSkills,
+      isBusy,
+      isEmbeddedBackend,
+      memoryApprovalEnabled,
       messages,
-      activeModel,
+      modelsList,
+      onLoopTick,
       opts.deliver,
+      permissionMode,
+      reasoningDisplayMode,
       reasoningEffort,
       resumeSessionRecord,
       sandboxMode,
+      sendPromptText,
+      sessionTitle,
+      showTimestamps,
+      statusbarConfig,
+      syncLoopActive,
+      syncPermissionMode,
+      syncQueueCount,
+      telemetryStats,
+      toolsExpanded,
+      triggerRedraw,
       uiMode,
+      updateCursorPos,
+      voiceMode,
     ],
   );
 
-  const handleSubmit = useCallback(async (overrideRawText?: string) => {
-    let rawText = (overrideRawText ?? inputVal).trim();
-    if (!rawText) return;
+  const handleSubmit = useCallback(
+    async (overrideRawText?: string) => {
+      let rawText = (overrideRawText ?? inputVal).trim();
+      if (!rawText) return;
 
-    // Expand any paste chips back to original full content
-    if (pastedChipsRef.current.size > 0) {
-      rawText = expandPastedChips(rawText, pastedChipsRef.current);
-      pastedChipsRef.current.clear();
-    }
-
-    setInputVal("");
-    updateCursorPos(0);
-    setSlashSelectedIndex(0);
-    setSlashPopupDismissed(false);
-
-    // 1. Slash command
-    if (rawText.startsWith("/")) {
-      await handleSlashCommand(rawText);
-      return;
-    }
-
-    // 2. War Room squad mention (@lead, @coder, @researcher, @auditor, @verifier, @all)
-    const squadCheck = parseSquadMention(rawText);
-    if (squadCheck.isSquad) {
-      setMessages((prev) => [...prev, { id: String(Date.now()), role: "user", text: rawText }]);
-      setIsBusy(true);
-      setStatusMsg(`War Room specialist [@${squadCheck.role}] working...`);
-
-      try {
-        const squadRes = await executeWarRoomTurn({
-          role: squadCheck.role || "lead",
-          prompt: squadCheck.cleanPrompt,
-          sessionId: sessionKeyRef.current,
-        });
-        setIsBusy(false);
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: String(Date.now()),
-            role: "assistant",
-            text: squadRes.response,
-          },
-        ]);
-      } catch (err) {
-        setIsBusy(false);
-        setMessages((prev) => [
-          ...prev,
-          { id: String(Date.now()), role: "error", text: `War Room turn failed: ${String(err)}` },
-        ]);
+      // Expand any paste chips back to original full content
+      if (pastedChipsRef.current.size > 0) {
+        rawText = expandPastedChips(rawText, pastedChipsRef.current);
+        pastedChipsRef.current.clear();
       }
-      return;
-    }
 
-    // 3. Local shell escape (!command)
-    const shellParsed = parseShellEscape(rawText);
-    if (shellParsed.isShell) {
-      const danger = isDangerousShellCommand(shellParsed.command);
-      if (danger.dangerous) {
-        setMessages((prev) => [
-          ...prev,
-          { id: String(Date.now()), role: "user", text: `!${shellParsed.command}` },
-          {
-            id: String(Date.now() + 1),
-            role: "error",
-            text: danger.reason || "Dangerous shell command blocked.",
-          },
-        ]);
+      inputHistoryRef.current.push(rawText);
+
+      setInputVal("");
+      updateCursorPos(0);
+      setSlashSelectedIndex(0);
+      setSlashPopupDismissed(false);
+
+      // 1. Slash command
+      if (rawText.startsWith("/")) {
+        await handleSlashCommand(rawText);
         return;
       }
 
-      setMessages((prev) => [
-        ...prev,
-        { id: String(Date.now()), role: "user", text: `!${shellParsed.command}` },
-      ]);
+      // 2. War Room squad mention (@lead, @coder, @researcher, @auditor, @verifier, @all)
+      const squadCheck = parseSquadMention(rawText);
+      if (squadCheck.isSquad) {
+        setScrollOffset(0);
+        appendMessage("user", rawText);
+        isBusyRef.current = true;
+        setIsBusy(true);
+        setStatusMsg(`War Room specialist [@${squadCheck.role}] working...`);
 
-      const effectiveBackend: ExecutionBackendConfig =
-        sandboxMode !== "off" && backendConfig.type === "local"
-          ? { ...backendConfig, type: "sandbox" }
-          : backendConfig;
-
-      try {
-        const execResult = await executeCommandOnBackend(shellParsed.command, effectiveBackend, {
-          cwd: process.cwd(),
-        });
-        const out = (
-          execResult.stdout + (execResult.stderr ? `\n${execResult.stderr}` : "")
-        ).trim();
-        const statusIcon = execResult.exitCode === 0 ? "✓" : `✗ [${execResult.exitCode}]`;
-        const badge = formatBackendBadge(execResult.backend, execResult.target);
-
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: String(Date.now()),
-            role: "tool",
-            text: `! ${shellParsed.command} ${statusIcon} [${badge}]\n${out || "(no output)"}`,
-          },
-        ]);
-      } catch (err) {
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: String(Date.now()),
-            role: "error",
-            text: `Execution failed on [${formatBackendBadge(effectiveBackend.type, effectiveBackend.target)}]: ${String(err)}`,
-          },
-        ]);
+        try {
+          const squadRes = await executeWarRoomTurn({
+            role: squadCheck.role || "lead",
+            prompt: squadCheck.cleanPrompt,
+            sessionId: sessionKeyRef.current,
+          });
+          isBusyRef.current = false;
+          setIsBusy(false);
+          setStatusMsg(null);
+          appendMessage("assistant", squadRes.response);
+        } catch (err) {
+          isBusyRef.current = false;
+          setIsBusy(false);
+          setStatusMsg(null);
+          appendMessage("error", `War Room turn failed: ${String(err)}`);
+        }
+        return;
       }
-      return;
-    }
 
-    // 4. Context references (@file, @diff, etc.)
-    const contextRes = expandContextReferences(rawText);
-    if (contextRes.refused) {
-      setMessages((prev) => [
-        ...prev,
-        { id: String(Date.now()), role: "error", text: contextRes.refused! },
-      ]);
-      return;
-    }
+      // 3. Local shell escape (!command)
+      const shellParsed = parseShellEscape(rawText);
+      if (shellParsed.isShell) {
+        const danger = isDangerousShellCommand(shellParsed.command);
+        if (danger.dangerous) {
+          appendMessage("user", `!${shellParsed.command}`);
+          appendMessage("error", danger.reason || "Dangerous shell command blocked.");
+          return;
+        }
 
-    if (contextRes.warnings.length > 0) {
-      for (const w of contextRes.warnings) {
-        setMessages((prev) => [...prev, { id: String(Date.now()), role: "system", text: w }]);
+        appendMessage("user", `!${shellParsed.command}`);
+
+        const effectiveBackend: ExecutionBackendConfig =
+          sandboxMode !== "off" && backendConfig.type === "local"
+            ? { ...backendConfig, type: "sandbox" }
+            : backendConfig;
+
+        try {
+          const execResult = await executeCommandOnBackend(shellParsed.command, effectiveBackend, {
+            cwd: process.cwd(),
+          });
+          const out = (
+            execResult.stdout + (execResult.stderr ? `\n${execResult.stderr}` : "")
+          ).trim();
+          const statusIcon = execResult.exitCode === 0 ? "✓" : `✗ [${execResult.exitCode}]`;
+          const badge = formatBackendBadge(execResult.backend, execResult.target);
+
+          appendMessage(
+            "tool",
+            `! ${shellParsed.command} ${statusIcon} [${badge}]\n${out || "(no output)"}`,
+          );
+        } catch (err) {
+          appendMessage(
+            "error",
+            `Execution failed on [${formatBackendBadge(effectiveBackend.type, effectiveBackend.target)}]: ${String(err)}`,
+          );
+        }
+        return;
       }
-    }
 
-    const textToSend = contextRes.expanded;
+      // 4. Context references (@file, @diff, etc.)
+      const contextRes = expandContextReferences(rawText);
+      if (contextRes.refused) {
+        appendMessage("error", contextRes.refused);
+        return;
+      }
 
-    setMessages((prev) => [...prev, { id: String(Date.now()), role: "user", text: rawText }]);
+      if (contextRes.warnings.length > 0) {
+        for (const w of contextRes.warnings) {
+          appendMessage("system", w);
+        }
+      }
 
-    setIsBusy(true);
-    setStatusMsg("Thinking...");
-
-    try {
-      const res = await backend.sendChat({
-        sessionKey: sessionKeyRef.current,
-        message: textToSend,
-        thinking: reasoningEffort !== "off" ? reasoningEffort : undefined,
-        deliver: opts.deliver,
+      await sendPromptText(contextRes.expanded, {
+        displayText: rawText,
+        statusLabel: "Thinking...",
       });
-      setActiveRunId(res.runId);
-    } catch (err) {
-      setIsBusy(false);
-      setStatusMsg(null);
-      const errText = String(err);
-      const isDisconnected = /gateway not connected/i.test(errText);
-      const effectiveReason = disconnectReason ?? backend.lastDisconnectReason;
-      const displayErr = isDisconnected
-        ? `Send failed: Gateway not connected${effectiveReason ? ` (${effectiveReason})` : ""}. Check \`coreblow gateway status\` or run \`coreblow tui --local\`.`
-        : `Send failed: ${errText}`;
-      setMessages((prev) => [...prev, { id: String(Date.now()), role: "error", text: displayErr }]);
-    }
-  }, [
-    inputVal,
-    backend,
-    opts.deliver,
-    reasoningEffort,
-    handleSlashCommand,
-    sandboxMode,
-    disconnectReason,
-  ]);
+    },
+    [
+      appendMessage,
+      backendConfig,
+      handleSlashCommand,
+      inputVal,
+      sandboxMode,
+      sendPromptText,
+      updateCursorPos,
+    ],
+  );
 
   // Autocomplete matching for slash commands + lazily discovered installed skills
   const slashMatches = useMemo(
@@ -1335,6 +1212,15 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
     () => getVisibleSlashWindow(slashMatches, slashSelectedIndex, 7),
     [slashMatches, slashSelectedIndex],
   );
+
+  const visibleMessageLimit = Math.max(12, terminalRows - 10);
+  const maxScrollOffset = Math.max(0, messages.length - visibleMessageLimit);
+  const clampedScrollOffset = Math.min(scrollOffset, maxScrollOffset);
+  const visibleMessages = useMemo(() => {
+    const endIdx = messages.length - clampedScrollOffset;
+    const startIdx = Math.max(0, endIdx - visibleMessageLimit);
+    return messages.slice(startIdx, endIdx);
+  }, [messages, clampedScrollOffset, visibleMessageLimit]);
 
   // Global shortcuts active across all states (modals + composer)
   useInput(
@@ -1364,9 +1250,10 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
         }
         if (inputVal.length > 0) {
           setInputVal("");
-          setCursorPos(0);
+          updateCursorPos(0);
           setSlashSelectedIndex(0);
           setSlashPopupDismissed(false);
+          inputHistoryRef.current.resetNavigation();
           setStatusMsg("Cleared input. Press Ctrl+C again to exit.");
           setLastCtrlCAt(now);
           return;
@@ -1391,9 +1278,21 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
   // Main input handler when no modal is active
   useInput(
     (input, key) => {
-      // Shift+Tab: cycle permission mode
+      // Shift+Tab: cycle permission mode and enforce it in backend + approval handler
       if (key.tab && (key.shift || input === "\x1b[Z")) {
-        setPermissionMode((prev) => cyclePermissionMode(prev));
+        syncPermissionMode(cyclePermissionMode(permissionModeRef.current));
+        return;
+      }
+
+      // Transcript scrolling: PageUp/PageDown or Shift+Up/Shift+Down
+      if (key.pageUp || (key.shift && key.upArrow)) {
+        const step = Math.max(3, Math.floor(visibleMessageLimit / 2));
+        setScrollOffset((prev) => Math.min(maxScrollOffset, prev + step));
+        return;
+      }
+      if (key.pageDown || (key.shift && key.downArrow)) {
+        const step = Math.max(3, Math.floor(visibleMessageLimit / 2));
+        setScrollOffset((prev) => Math.max(0, prev - step));
         return;
       }
 
@@ -1414,7 +1313,7 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
             visibleSlashWindow.activeIndex,
           );
           setInputVal(completed);
-          setCursorPos(completed.length);
+          updateCursorPos(completed.length);
           setSlashSelectedIndex(0);
           setSlashPopupDismissed(false);
           return;
@@ -1423,6 +1322,34 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
           setSlashPopupDismissed(true);
           return;
         }
+      } else {
+        // Input history Up/Down navigation preserving active unsent draft
+        if (key.upArrow) {
+          const previous = inputHistoryRef.current.navigateUp(inputVal);
+          if (previous !== null) {
+            setInputVal(previous);
+            updateCursorPos(previous.length);
+            setSlashSelectedIndex(0);
+            setSlashPopupDismissed(true);
+          }
+          return;
+        }
+        if (key.downArrow) {
+          const next = inputHistoryRef.current.navigateDown();
+          if (next !== null) {
+            setInputVal(next);
+            updateCursorPos(next.length);
+            setSlashSelectedIndex(0);
+            setSlashPopupDismissed(true);
+          }
+          return;
+        }
+      }
+
+      // Ctrl+K: Fuzzy Command Palette
+      if (key.ctrl && input === "k") {
+        setModal("palette");
+        return;
       }
 
       // Ctrl+P: Sessions modal
@@ -1431,12 +1358,24 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
         return;
       }
 
+      // Ctrl+G: External $EDITOR prompt compose (`/prompt`)
+      if (key.ctrl && input === "g") {
+        void handleSlashCommand("/prompt");
+        return;
+      }
+
+      // Alt+V: Clipboard image attach (`/paste`)
+      if (key.meta && (input === "v" || input === "V")) {
+        void handleSlashCommand("/paste");
+        return;
+      }
+
       // Ctrl+S: Draft stash stack
       if (key.ctrl && input === "s") {
         if (inputVal.trim().length > 0) {
           const count = draftStackRef.current.push(inputVal);
           setInputVal("");
-          setCursorPos(0);
+          updateCursorPos(0);
           setSlashSelectedIndex(0);
           setSlashPopupDismissed(false);
           setDraftCount(count);
@@ -1445,7 +1384,7 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
           const popped = draftStackRef.current.pop();
           if (popped) {
             setInputVal(popped);
-            setCursorPos(popped.length);
+            updateCursorPos(popped.length);
             setSlashSelectedIndex(0);
             setSlashPopupDismissed(false);
             setDraftCount(draftStackRef.current.count());
@@ -1484,8 +1423,11 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
         return;
       }
 
-      // Multi-line / newline shortcuts: Ctrl+J or \ + Enter
-      if (key.ctrl && input === "j") {
+      // Multi-line / newline shortcuts: Ctrl+J or Alt+Enter (meta+return)
+      if (
+        (key.ctrl && input === "j") ||
+        (key.meta && (key.return || input === "\r" || input === "\n"))
+      ) {
         const pos = cursorPosRef.current;
         setInputVal((prev) => prev.slice(0, pos) + "\n" + prev.slice(pos));
         updateCursorPos(pos + 1);
@@ -1493,8 +1435,16 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
       }
 
       if (key.return || (!key.ctrl && !key.meta && (input === "\r" || input === "\n"))) {
+        const pos = cursorPosRef.current;
+        if (pos > 0 && inputVal[pos - 1] === "\\") {
+          setInputVal((prev) => prev.slice(0, pos - 1) + "\n" + prev.slice(pos));
+          updateCursorPos(pos);
+          return;
+        }
         if (inputVal.endsWith("\\")) {
+          const nextPos = inputVal.length;
           setInputVal((prev) => prev.slice(0, -1) + "\n");
+          updateCursorPos(nextPos);
           return;
         }
         if (slashPopupOpen) {
@@ -1572,10 +1522,8 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
     return messages.reduce((acc, m) => acc + Math.ceil(m.text.length / 3.8), 0);
   }, [messages]);
 
-  const hasTurns = messages.some((m) => m.role === "user" || m.role === "assistant");
-  const modelShortName = activeModel
-    ? activeModel.split("/").pop() || activeModel
-    : "not configured";
+  const hasTurns =
+    messages.some((m) => m.role === "user" || m.role === "assistant") || messages.length > 1;
 
   return (
     <Box flexDirection="column" paddingX={1} paddingY={0}>
@@ -1587,27 +1535,24 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
           paddingY={0}
           borderStyle="single"
           borderBottom
-          borderColor={inkPalette.border}
+          borderColor={palette.border}
         >
           <Box>
-            <Text color={inkPalette.accent}>◆ </Text>
-            <Text bold color={inkPalette.text}>
+            <Text color={palette.accent}>◆ </Text>
+            <Text bold color={palette.text}>
               CoreBlow v{VERSION}
             </Text>
-            <Text color={inkPalette.dim}> · {shortenCwd()}</Text>
+            <Text color={palette.dim}> · {shortenCwd()}</Text>
             {uiMode === "pro" && sandboxMode !== "off" && (
-              <Text color={inkPalette.link}> · [sandbox:{sandboxMode}]</Text>
+              <Text color={palette.link}> · [sandbox:{sandboxMode}]</Text>
             )}
           </Box>
           <Box>
             {uiMode === "pro" && draftCount > 0 && (
-              <Text color={inkPalette.accentSoft}>📌 {draftCount} · </Text>
+              <Text color={palette.accentSoft}>📌 {draftCount} · </Text>
             )}
             {uiMode === "pro" && (
-              <Text
-                bold
-                color={backendBadge === "Local" ? inkPalette.accentSoft : inkPalette.success}
-              >
+              <Text bold color={backendBadge === "Local" ? palette.accentSoft : palette.success}>
                 [{backendBadge}]
               </Text>
             )}
@@ -1630,21 +1575,31 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
 
       {modal === "none" && hasTurns && (
         <Box flexDirection="column" flexGrow={1} marginY={1}>
-          {messages.slice(-12).map((msg) => {
+          {clampedScrollOffset > 0 && (
+            <Box marginBottom={0}>
+              <Text color={palette.accentSoft}>
+                ↑ Scrolled up {clampedScrollOffset} message(s) · PageDown / Shift+↓ to jump back
+              </Text>
+            </Box>
+          )}
+          {visibleMessages.map((msg) => {
+            const tsPrefix = showTimestamps ? `${formatMessageTimestamp(msg.createdAt)} ` : "";
             if (msg.role === "user") {
               return (
                 <Box key={msg.id} marginY={0}>
-                  <Text bold color={inkPalette.accent}>
+                  {tsPrefix ? <Text color={palette.dim}>{tsPrefix}</Text> : null}
+                  <Text bold color={palette.accent}>
                     coreblow ❯{" "}
                   </Text>
-                  <Text color={inkPalette.text}>{msg.text}</Text>
+                  <Text color={palette.text}>{msg.text}</Text>
                 </Box>
               );
             }
             if (msg.role === "assistant") {
               return (
                 <Box key={msg.id} marginY={0}>
-                  <Text color={inkPalette.text}>{msg.text}</Text>
+                  {tsPrefix ? <Text color={palette.dim}>{tsPrefix}</Text> : null}
+                  <Text color={palette.text}>{msg.text}</Text>
                 </Box>
               );
             }
@@ -1654,14 +1609,16 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
               }
               return (
                 <Box key={msg.id} marginY={0}>
-                  <Text color={inkPalette.dim}>{msg.text}</Text>
+                  {tsPrefix ? <Text color={palette.dim}>{tsPrefix}</Text> : null}
+                  <Text color={palette.dim}>{msg.text}</Text>
                 </Box>
               );
             }
             if (msg.role === "error") {
               return (
                 <Box key={msg.id} marginY={0}>
-                  <Text bold color={inkPalette.error}>
+                  {tsPrefix ? <Text color={palette.dim}>{tsPrefix}</Text> : null}
+                  <Text bold color={palette.error}>
                     Error: {msg.text}
                   </Text>
                 </Box>
@@ -1669,7 +1626,8 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
             }
             return (
               <Box key={msg.id} marginY={0}>
-                <Text color={inkPalette.dim}>{msg.text}</Text>
+                {tsPrefix ? <Text color={palette.dim}>{tsPrefix}</Text> : null}
+                <Text color={palette.dim}>{msg.text}</Text>
               </Box>
             );
           })}
@@ -1677,6 +1635,28 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
       )}
 
       {/* 3. ModalSlot (exclusive overlay - HIDES StatusBar) */}
+      {modal === "palette" && (
+        <Box marginY={1}>
+          <CommandPaletteModal
+            installedSkills={installedSkills}
+            onSelect={(cmd) => {
+              setModal("none");
+              const entry = resolveCanonicalSlashCommand(cmd);
+              const needsRequiredArg = Boolean(entry?.argHint?.includes("<") && !entry?.immediate);
+              if (needsRequiredArg) {
+                const prefill = `${cmd} `;
+                setInputVal(prefill);
+                updateCursorPos(prefill.length);
+                setSlashPopupDismissed(true);
+              } else {
+                void handleSlashCommand(cmd);
+              }
+            }}
+            onClose={() => setModal("none")}
+          />
+        </Box>
+      )}
+
       {modal === "model" && (
         <Box marginY={1}>
           <ModelPickerModal
@@ -1696,32 +1676,32 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
               setReasoningEffort(effort);
               setModal("none");
 
-              setMessages((prev) => [
-                ...prev,
-                {
-                  id: String(Date.now()),
-                  role: "system",
-                  text: `Model switched to ${normalized} (effort: ${effort})${saveDefault ? " [saved default]" : ""}.`,
-                },
-              ]);
+              appendMessage(
+                "system",
+                `Model switched to ${normalized} (effort: ${effort})${saveDefault ? " [saved default]" : ""}.`,
+              );
 
               if (saveDefault) {
                 void saveDefaultModelConfig({ model: normalized }).catch((err) => {
-                  setMessages((prev) => [
-                    ...prev,
-                    {
-                      id: String(Date.now()),
-                      role: "error",
-                      text: `Failed to save default model: ${err instanceof Error ? err.message : String(err)}`,
-                    },
-                  ]);
+                  appendMessage(
+                    "error",
+                    `Failed to save default model: ${err instanceof Error ? err.message : String(err)}`,
+                  );
                 });
                 void backend
-                  .patchSession?.({ key: sessionKeyRef.current, model: null })
+                  .patchSession?.({
+                    key: sessionKeyRef.current,
+                    model: null,
+                    thinkingLevel: effort,
+                  })
                   ?.catch(() => {});
               } else {
                 void backend
-                  .patchSession?.({ key: sessionKeyRef.current, model: normalized })
+                  .patchSession?.({
+                    key: sessionKeyRef.current,
+                    model: normalized,
+                    thinkingLevel: effort,
+                  })
                   ?.catch(() => {});
               }
             }}
@@ -1743,17 +1723,12 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
                 setReasoningEffort(mapThinkingDefaultToEffort(setup.thinkingDefault));
               }
               setModal("none");
-              setMessages((prev) => [
-                ...prev,
-                {
-                  id: String(Date.now()),
-                  role: "system",
-                  text:
-                    setup.provider === "blank"
-                      ? "Setup complete! Minimal workspace defaults saved. Use /auth or /model anytime to configure a provider."
-                      : `Setup complete! Configured ${setup.provider} with default model ${setup.model || "coreblow/native"}.`,
-                },
-              ]);
+              appendMessage(
+                "system",
+                setup.provider === "blank"
+                  ? "Setup complete! Minimal workspace defaults saved. Use /auth or /model anytime to configure a provider."
+                  : `Setup complete! Configured ${setup.provider} with default model ${setup.model || "coreblow/native"}.`,
+              );
               void backend
                 .patchSession?.({ key: sessionKeyRef.current, model: null })
                 ?.catch(() => {});
@@ -1786,22 +1761,38 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
             sessionId={sessionKeyRef.current}
             onRollback={(cpId, rollbackMode: RewindMode) => {
               try {
-                const res = getCheckpointManager().rollbackCheckpoint(cpId, sessionKeyRef.current);
+                const res = executeRewindAction({
+                  checkpointId: cpId,
+                  mode: rollbackMode,
+                  sessionKey: sessionKeyRef.current,
+                  sessionTitle,
+                  messages,
+                  cwd: process.cwd(),
+                  model: activeModel || undefined,
+                });
                 setModal("none");
-                setMessages((prev) => [
-                  ...prev,
-                  {
-                    id: String(Date.now()),
-                    role: "system",
-                    text: `${res.message} (mode: ${rollbackMode})`,
-                  },
-                ]);
+                if (res.nextSessionKey) {
+                  sessionKeyRef.current = res.nextSessionKey;
+                }
+                if (res.nextTitle) {
+                  setSessionTitle(res.nextTitle);
+                }
+                if (res.nextMessages) {
+                  setMessages([
+                    ...res.nextMessages,
+                    {
+                      id: nextTuiMessageId("sys"),
+                      role: res.ok ? "system" : "error",
+                      text: res.text,
+                      createdAt: Date.now(),
+                    },
+                  ]);
+                } else {
+                  appendMessage(res.ok ? "system" : "error", res.text);
+                }
               } catch (err) {
                 setModal("none");
-                setMessages((prev) => [
-                  ...prev,
-                  { id: String(Date.now()), role: "error", text: `Rewind failed: ${String(err)}` },
-                ]);
+                appendMessage("error", `Rewind failed: ${String(err)}`);
               }
             }}
             onClose={() => setModal("none")}
@@ -1856,23 +1847,12 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
                     enabled: mode !== "off",
                   };
                 });
-                setMessages((prev) => [
-                  ...prev,
-                  {
-                    id: String(Date.now()),
-                    role: "system",
-                    text: `OS-level sandbox mode set to [${mode.toUpperCase()}].`,
-                  },
-                ]);
+                appendMessage("system", `OS-level sandbox mode set to [${mode.toUpperCase()}].`);
               } catch (err) {
-                setMessages((prev) => [
-                  ...prev,
-                  {
-                    id: String(Date.now()),
-                    role: "error",
-                    text: `Failed to save sandbox mode: ${err instanceof Error ? err.message : String(err)}`,
-                  },
-                ]);
+                appendMessage(
+                  "error",
+                  `Failed to save sandbox mode: ${err instanceof Error ? err.message : String(err)}`,
+                );
               }
             }}
             onClose={() => setModal("none")}
@@ -1905,25 +1885,17 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
                     draft.executionBackend = newCfg;
                   });
                 } catch (err) {
-                  setMessages((prev) => [
-                    ...prev,
-                    {
-                      id: String(Date.now()),
-                      role: "error",
-                      text: `Failed to save execution backend: ${err instanceof Error ? err.message : String(err)}`,
-                    },
-                  ]);
+                  appendMessage(
+                    "error",
+                    `Failed to save execution backend: ${err instanceof Error ? err.message : String(err)}`,
+                  );
                   return;
                 }
               }
-              setMessages((prev) => [
-                ...prev,
-                {
-                  id: String(Date.now()),
-                  role: "system",
-                  text: `Execution backend switched to [${formatBackendBadge(newCfg.type, newCfg.target)}]${saveDefault ? " (saved default)" : ""}.`,
-                },
-              ]);
+              appendMessage(
+                "system",
+                `Execution backend switched to [${formatBackendBadge(newCfg.type, newCfg.target)}]${saveDefault ? " (saved default)" : ""}.`,
+              );
             }}
             onClose={() => setModal("none")}
           />
@@ -1939,6 +1911,8 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
             onDecision={(decision: ApprovalDecision, comment?: string) => {
               const pendingResolve = approvalResolveRef.current;
               const gatewayApprovalId = pendingApproval.approvalId;
+              const toolName = pendingApproval.tool;
+              const toolTarget = pendingApproval.target;
               approvalResolveRef.current = null;
               setModal("none");
               setPendingApproval(null);
@@ -1949,14 +1923,49 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
                   .resolveExecApproval({ id: gatewayApprovalId, decision: gatewayDecision })
                   .catch(() => {});
               }
-              setMessages((prev) => [
-                ...prev,
-                {
-                  id: String(Date.now()),
-                  role: "system",
-                  text: `Approval ${decision}${comment ? ` with steering: "${comment}"` : ""}.`,
-                },
-              ]);
+              const trimmedComment = comment?.trim();
+              if (trimmedComment) {
+                const steeringPrompt = formatApprovalSteeringPrompt({
+                  tool: toolName,
+                  target: toolTarget,
+                  decision,
+                  comment: trimmedComment,
+                });
+                if (!isBusyRef.current) {
+                  appendMessage(
+                    "system",
+                    `Approval ${decision} — forwarding steering instruction.`,
+                  );
+                  void sendPromptText(steeringPrompt, {
+                    displayText: steeringPrompt,
+                    statusLabel: "Applying approval steering...",
+                    bypassBusyPolicy: true,
+                  });
+                } else if (!isEmbeddedBackend) {
+                  appendMessage(
+                    "system",
+                    `Approval ${decision} — injecting steering into Gateway run.`,
+                  );
+                  void backend
+                    .sendChat({
+                      sessionKey: sessionKeyRef.current,
+                      message: steeringPrompt,
+                      thinking: reasoningEffortRef.current,
+                      deliver: opts.deliver,
+                    })
+                    .catch(() => {
+                      enqueueSteeringPrompt(steeringPrompt);
+                    });
+                } else {
+                  enqueueSteeringPrompt(steeringPrompt);
+                  appendMessage(
+                    "system",
+                    `Approval ${decision} — queued steering instruction for active run: "${trimmedComment}".`,
+                  );
+                }
+              } else {
+                appendMessage("system", `Approval ${decision}.`);
+              }
             }}
           />
         </Box>
@@ -1964,7 +1973,7 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
 
       {modal === "help" && (
         <Box flexDirection="column" paddingX={1} paddingY={1} marginY={1} width="100%">
-          <Text bold color={inkPalette.accent}>
+          <Text bold color={palette.accent}>
             CoreBlow Slash Commands ({installedSkills.length} installed skills)
           </Text>
           <Box flexDirection="column" marginY={1}>
@@ -1976,27 +1985,25 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
                   marginRight={2}
                 >
                   <Text>
-                    <Text bold color={inkPalette.accent}>
+                    <Text bold color={palette.accent}>
                       {c.cmd}
                     </Text>
-                    {c.argHint ? <Text color={inkPalette.dim}> {c.argHint}</Text> : null}
+                    {c.argHint ? <Text color={palette.dim}> {c.argHint}</Text> : null}
                   </Text>
                 </Box>
                 <Box flexGrow={1} flexShrink={1}>
                   <Text>
                     {c.category ? (
-                      <Text
-                        color={inkPalette.dim}
-                      >{`[${SLASH_CATEGORY_LABELS[c.category]}] `}</Text>
+                      <Text color={palette.dim}>{`[${SLASH_CATEGORY_LABELS[c.category]}] `}</Text>
                     ) : null}
-                    <Text color={inkPalette.text}>{c.desc}</Text>
+                    <Text color={palette.text}>{c.desc}</Text>
                   </Text>
                 </Box>
               </Box>
             ))}
           </Box>
-          <Text color={inkPalette.dim}>
-            Type /skills to list skills · Esc, q, or Enter to close.
+          <Text color={palette.dim}>
+            Type /help [page|skills|filter] · /palette (Ctrl+K) · Esc, q, or Enter to close.
           </Text>
         </Box>
       )}
@@ -2004,6 +2011,17 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
       {/* 4. Bottom-Pinned Rounded Orange Composer & Whisper-Quiet Footer */}
       {modal === "none" && (
         <Box flexDirection="column" marginTop={1}>
+          {/* Pending image attachment chips */}
+          {pendingImages.length > 0 && (
+            <Box paddingX={1} marginBottom={0}>
+              <Text color={palette.accentSoft}>
+                📎 {pendingImages.length} image(s) attached:{" "}
+                {pendingImages.map((img) => path.basename(img.path)).join(", ")} (included on next
+                send)
+              </Text>
+            </Box>
+          )}
+
           {/* Autocomplete suggestions rendered borderless ABOVE the composer */}
           {slashPopupOpen && (
             <Box flexDirection="column" paddingX={1} marginBottom={0}>
@@ -2018,18 +2036,16 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
                 return (
                   <Box key={m.cmd} justifyContent="space-between">
                     <Text>
-                      <Text color={isSelected ? inkPalette.accent : inkPalette.dim}>
+                      <Text color={isSelected ? palette.accent : palette.dim}>
                         {isSelected ? "❯ " : "  "}
                         {m.cmd}
                       </Text>
-                      {m.argHint ? <Text color={inkPalette.dim}> {m.argHint}</Text> : null}
+                      {m.argHint ? <Text color={palette.dim}> {m.argHint}</Text> : null}
                     </Text>
-                    <Text color={inkPalette.dim}>
+                    <Text color={palette.dim}>
                       {m.desc}{" "}
                       {badge ? (
-                        <Text color={m.isSkill ? inkPalette.accentSoft : inkPalette.dim}>
-                          {badge}
-                        </Text>
+                        <Text color={m.isSkill ? palette.accentSoft : palette.dim}>{badge}</Text>
                       ) : null}
                     </Text>
                   </Box>
@@ -2039,20 +2055,20 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
           )}
 
           {/* Bottom-Pinned Rounded Orange Composer Box */}
-          <Box borderStyle="round" borderColor={inkPalette.accent} paddingX={1} width="100%">
-            <Text bold color={inkPalette.accent}>
+          <Box borderStyle="round" borderColor={palette.accent} paddingX={1} width="100%">
+            <Text bold color={palette.accent}>
               ❯{" "}
             </Text>
             {inputVal ? (
-              <Text color={inkPalette.text}>
+              <Text color={palette.text}>
                 {inputVal.slice(0, cursorPos)}
-                <Text inverse color={inkPalette.accent}>
+                <Text inverse color={palette.accent}>
                   {inputVal[cursorPos] || " "}
                 </Text>
                 {inputVal.slice(cursorPos + 1)}
               </Text>
             ) : (
-              <Text italic color={inkPalette.dim}>
+              <Text italic color={palette.dim}>
                 Type a message, /command, @file, or !shell...
               </Text>
             )}
@@ -2069,6 +2085,11 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
             isBusy={isBusy}
             statusMsg={statusMsg}
             columns={terminalColumns}
+            statusbarConfig={statusbarConfig}
+            footerEnabled={footerEnabled}
+            skinVersion={skinVersion}
+            queueCount={queueCount}
+            loopActive={loopActive}
           />
         </Box>
       )}

@@ -1,5 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { agentCommandFromIngress } from "../agents/agent-command.js";
+import type { AgentStreamParams } from "../agents/command/types.js";
+import { PersonaEngine } from "../agents/persona-engine.js";
+import {
+  maybeEvaluateGoalContinuation,
+  type GoalContinuationDecision,
+} from "../auto-reply/reply/goal-continuation.js";
+import type { ReplyPayload } from "../auto-reply/types.js";
+import type { SessionsPatchParams, SessionsPatchResult } from "../gateway/protocol/index.js";
 import { onAgentEvent, type AgentEventPayload } from "../infra/agent-events.js";
 import { setEmbeddedMode } from "../infra/embedded-mode.js";
 import { defaultRuntime } from "../runtime.js";
@@ -13,6 +21,57 @@ import type {
   TuiSessionList,
 } from "./tui-backend.js";
 
+export type EmbeddedPermissionMode = "manual" | "acceptEdits" | "plan" | "auto";
+
+export type EmbeddedSessionState = {
+  sessionId: string;
+  model?: string;
+  modelProvider?: string;
+  thinkingLevel?: string;
+  verboseLevel?: string;
+  reasoningLevel?: string;
+  fastMode?: boolean;
+  label?: string;
+  permissionMode?: EmbeddedPermissionMode;
+  persona?: string;
+  resetEpoch: number;
+  updatedAt: number;
+};
+
+export type EmbeddedSessionPatchParams = SessionsPatchParams & {
+  permissionMode?: EmbeddedPermissionMode | null;
+  persona?: string | null;
+};
+
+export type EmbeddedSessionResetResult = {
+  ok: true;
+  key: string;
+  reason: "new" | "reset";
+  sessionId: string;
+  resetEpoch: number;
+  entry: {
+    sessionId: string;
+    updatedAt: number;
+  };
+};
+
+export type EmbeddedGoalContinuationEvaluator = (
+  params: Parameters<typeof maybeEvaluateGoalContinuation>[0],
+) => Promise<GoalContinuationDecision>;
+
+export type EmbeddedTuiBackendOptions = {
+  maxGoalContinuationsPerTurn?: number;
+  goalContinuationEvaluator?: EmbeddedGoalContinuationEvaluator;
+  workspaceDir?: string;
+  env?: NodeJS.ProcessEnv;
+  goalsDbPath?: string;
+};
+
+const DEFAULT_MAX_GOAL_CONTINUATIONS_PER_TURN = 20;
+
+const PLAN_MODE_SYSTEM_PROMPT =
+  "[Permission mode: plan] Stay strictly read-only. Inspect files and propose a clear plan, but do not edit files or execute state-mutating commands until plan mode is exited.";
+
 type LocalRunState = {
   sessionKey: string;
   controller: AbortController;
@@ -21,6 +80,16 @@ type LocalRunState = {
   question?: string;
   finalSent: boolean;
 };
+
+type ActiveGoalLoopState = {
+  rootRunId: string;
+  currentRunId: string;
+  controller: AbortController;
+};
+
+type SingleTurnResult =
+  | { ok: true; aborted: boolean; payloads: ReplyPayload[]; text: string }
+  | { ok: false };
 
 const silentRuntime = {
   log: (..._args: unknown[]) => undefined,
@@ -53,6 +122,24 @@ function payloadText(parts: unknown): string {
     .trim();
 }
 
+function extractReplyPayloads(rawPayloads: unknown, fallbackText: string): ReplyPayload[] {
+  if (Array.isArray(rawPayloads)) {
+    const normalized: ReplyPayload[] = [];
+    for (const part of rawPayloads) {
+      if (part && typeof part === "object") {
+        const candidate = part as { text?: unknown };
+        if (typeof candidate.text === "string") {
+          normalized.push({ text: candidate.text });
+        }
+      }
+    }
+    if (normalized.length > 0) {
+      return normalized;
+    }
+  }
+  return fallbackText ? [{ text: fallbackText }] : [];
+}
+
 function timeoutSecondsFromMs(timeoutMs?: number): string | undefined {
   if (typeof timeoutMs !== "number" || !Number.isFinite(timeoutMs) || timeoutMs < 0) {
     return undefined;
@@ -78,6 +165,20 @@ function resolveDeltaPayload(text: string, previousText: string | undefined) {
   return { deltaText: text.slice(previousText.length) };
 }
 
+function splitModelProviderAndId(rawModel: string): {
+  modelProvider?: string;
+  modelId: string;
+} {
+  const slashIdx = rawModel.indexOf("/");
+  if (slashIdx <= 0 || slashIdx === rawModel.length - 1) {
+    return { modelId: rawModel };
+  }
+  return {
+    modelProvider: rawModel.slice(0, slashIdx).trim(),
+    modelId: rawModel.slice(slashIdx + 1).trim(),
+  };
+}
+
 export class EmbeddedTuiBackend implements TuiBackend {
   readonly connection = { url: "local embedded" };
   startupNotice?: string;
@@ -87,10 +188,19 @@ export class EmbeddedTuiBackend implements TuiBackend {
   onDisconnected?: (reason: string) => void;
   onGap?: (info: { expected: number; received: number }) => void;
 
-  private runs = new Map<string, LocalRunState>();
+  private readonly options: EmbeddedTuiBackendOptions;
+  private readonly personaEngine = new PersonaEngine();
+  private readonly sessionStates = new Map<string, EmbeddedSessionState>();
+  private readonly runs = new Map<string, LocalRunState>();
+  private readonly activeGoalLoops = new Map<string, ActiveGoalLoopState>();
   private unsubscribe?: () => void;
+  private stopped = false;
   private previousRuntimeLog?: typeof defaultRuntime.log;
   private previousRuntimeError?: typeof defaultRuntime.error;
+
+  constructor(options: EmbeddedTuiBackendOptions = {}) {
+    this.options = options;
+  }
 
   isConnected(): boolean {
     return Boolean(this.unsubscribe);
@@ -100,6 +210,7 @@ export class EmbeddedTuiBackend implements TuiBackend {
     if (this.unsubscribe) {
       return;
     }
+    this.stopped = false;
     setEmbeddedMode(true);
     this.previousRuntimeLog = defaultRuntime.log;
     this.previousRuntimeError = defaultRuntime.error;
@@ -114,8 +225,13 @@ export class EmbeddedTuiBackend implements TuiBackend {
   }
 
   stop() {
+    this.stopped = true;
     this.unsubscribe?.();
     this.unsubscribe = undefined;
+    for (const loop of this.activeGoalLoops.values()) {
+      loop.controller.abort();
+    }
+    this.activeGoalLoops.clear();
     for (const run of this.runs.values()) {
       run.controller.abort();
     }
@@ -125,6 +241,49 @@ export class EmbeddedTuiBackend implements TuiBackend {
     this.previousRuntimeLog = undefined;
     this.previousRuntimeError = undefined;
     setEmbeddedMode(false);
+  }
+
+  getSessionState(sessionKey: string): Readonly<EmbeddedSessionState> | undefined {
+    const state = this.sessionStates.get(sessionKey);
+    return state ? { ...state } : undefined;
+  }
+
+  getPermissionMode(sessionKey: string): EmbeddedPermissionMode | undefined {
+    return this.sessionStates.get(sessionKey)?.permissionMode;
+  }
+
+  setPermissionMode(
+    sessionKey: string,
+    mode: EmbeddedPermissionMode | null,
+  ): EmbeddedPermissionMode | undefined {
+    const state = this.ensureSessionState(sessionKey);
+    if (mode === null) {
+      delete state.permissionMode;
+    } else {
+      state.permissionMode = mode;
+    }
+    state.updatedAt = Date.now();
+    return state.permissionMode;
+  }
+
+  getPersona(sessionKey: string): string | undefined {
+    return this.sessionStates.get(sessionKey)?.persona;
+  }
+
+  setPersona(sessionKey: string, persona: string | null): string | undefined {
+    const state = this.ensureSessionState(sessionKey);
+    if (persona === null) {
+      delete state.persona;
+    } else {
+      const trimmed = persona.trim();
+      if (!trimmed) {
+        delete state.persona;
+      } else {
+        state.persona = trimmed;
+      }
+    }
+    state.updatedAt = Date.now();
+    return state.persona;
   }
 
   async sendChat(opts: ChatSendOptions): Promise<{ runId: string }> {
@@ -140,9 +299,10 @@ export class EmbeddedTuiBackend implements TuiBackend {
       finalSent: false,
     });
 
-    void this.runTurn({
+    void this.runTurnWithGoalLoop({
       runId,
       sessionKey: opts.sessionKey,
+      sessionId: opts.sessionId ?? undefined,
       message: opts.message,
       thinking: opts.thinking,
       deliver: opts.deliver,
@@ -154,22 +314,34 @@ export class EmbeddedTuiBackend implements TuiBackend {
   }
 
   async abortChat(opts: { sessionKey: string; runId: string }) {
+    let aborted = false;
     const run = this.runs.get(opts.runId);
-    if (!run || run.sessionKey !== opts.sessionKey) {
-      return { ok: true, aborted: false };
+    if (run && run.sessionKey === opts.sessionKey) {
+      run.controller.abort();
+      aborted = true;
     }
-    run.controller.abort();
-    return { ok: true, aborted: true };
+    const loop = this.activeGoalLoops.get(opts.sessionKey);
+    if (loop && (loop.rootRunId === opts.runId || loop.currentRunId === opts.runId)) {
+      loop.controller.abort();
+      const activeStep = this.runs.get(loop.currentRunId);
+      if (activeStep && activeStep.sessionKey === opts.sessionKey) {
+        activeStep.controller.abort();
+      }
+      aborted = true;
+    }
+    return { ok: true, aborted };
   }
 
   async loadHistory(opts: { sessionKey: string; limit?: number }) {
+    const state = this.sessionStates.get(opts.sessionKey);
+    const lookupKey = state && state.resetEpoch > 0 ? state.sessionId : opts.sessionKey;
     try {
       const { getSqliteSession, isSqliteAvailable } =
         await import("../sessions/sqlite-session-store.js");
-      let session = isSqliteAvailable() ? getSqliteSession(opts.sessionKey) : undefined;
+      let session = isSqliteAvailable() ? getSqliteSession(lookupKey) : undefined;
       if (!session) {
         const { getUnifiedSession } = await import("../sessions/unified-session-store.js");
-        session = getUnifiedSession(opts.sessionKey);
+        session = getUnifiedSession(lookupKey);
       }
       if (session && Array.isArray(session.messages)) {
         const messages = session.messages.map((m) => ({
@@ -229,20 +401,181 @@ export class EmbeddedTuiBackend implements TuiBackend {
     };
   }
 
-  async patchSession(opts: { key: string }) {
+  async patchSession(opts: EmbeddedSessionPatchParams): Promise<SessionsPatchResult> {
+    const state = this.ensureSessionState(opts.key);
+
+    if (opts.model === null) {
+      delete state.model;
+      delete state.modelProvider;
+    } else if (typeof opts.model === "string") {
+      const trimmed = opts.model.trim();
+      if (!trimmed) {
+        delete state.model;
+        delete state.modelProvider;
+      } else {
+        state.model = trimmed;
+        const parsed = splitModelProviderAndId(trimmed);
+        if (parsed.modelProvider) {
+          state.modelProvider = parsed.modelProvider;
+        } else {
+          delete state.modelProvider;
+        }
+      }
+    }
+
+    if (opts.thinkingLevel === null) {
+      delete state.thinkingLevel;
+    } else if (typeof opts.thinkingLevel === "string") {
+      const trimmed = opts.thinkingLevel.trim().toLowerCase();
+      if (!trimmed) {
+        delete state.thinkingLevel;
+      } else {
+        state.thinkingLevel = trimmed;
+      }
+    }
+
+    if (opts.verboseLevel === null) {
+      delete state.verboseLevel;
+    } else if (typeof opts.verboseLevel === "string") {
+      const trimmed = opts.verboseLevel.trim().toLowerCase();
+      if (!trimmed) {
+        delete state.verboseLevel;
+      } else {
+        state.verboseLevel = trimmed;
+      }
+    }
+
+    if (opts.reasoningLevel === null) {
+      delete state.reasoningLevel;
+    } else if (typeof opts.reasoningLevel === "string") {
+      const trimmed = opts.reasoningLevel.trim().toLowerCase();
+      if (!trimmed) {
+        delete state.reasoningLevel;
+      } else {
+        state.reasoningLevel = trimmed;
+      }
+    }
+
+    if (opts.fastMode === null) {
+      delete state.fastMode;
+    } else if (typeof opts.fastMode === "boolean") {
+      state.fastMode = opts.fastMode;
+    }
+
+    if (opts.label === null) {
+      delete state.label;
+    } else if (typeof opts.label === "string") {
+      const trimmed = opts.label.trim();
+      if (!trimmed) {
+        delete state.label;
+      } else {
+        state.label = trimmed;
+      }
+    }
+
+    if (opts.permissionMode === null) {
+      delete state.permissionMode;
+    } else if (opts.permissionMode !== undefined) {
+      state.permissionMode = opts.permissionMode;
+    }
+
+    if (opts.persona === null) {
+      delete state.persona;
+    } else if (typeof opts.persona === "string") {
+      const trimmed = opts.persona.trim();
+      if (!trimmed) {
+        delete state.persona;
+      } else {
+        state.persona = trimmed;
+      }
+    }
+
+    state.updatedAt = Date.now();
+
+    const parsedModel = state.model ? splitModelProviderAndId(state.model) : undefined;
+    const entry: SessionsPatchResult["entry"] = {
+      sessionId: state.sessionId,
+      updatedAt: state.updatedAt,
+      ...(state.label ? { label: state.label } : {}),
+      ...(state.thinkingLevel ? { thinkingLevel: state.thinkingLevel } : {}),
+      ...(state.verboseLevel ? { verboseLevel: state.verboseLevel } : {}),
+      ...(state.reasoningLevel ? { reasoningLevel: state.reasoningLevel } : {}),
+      ...(state.fastMode !== undefined ? { fastMode: state.fastMode } : {}),
+      ...(state.modelProvider
+        ? { modelProvider: state.modelProvider, providerOverride: state.modelProvider }
+        : {}),
+      ...(parsedModel ? { model: parsedModel.modelId, modelOverride: state.model } : {}),
+    };
+
     return {
       ok: true as const,
       path: "local embedded",
       key: opts.key,
-      entry: {
-        sessionId: opts.key,
-        updatedAt: Date.now(),
-      },
+      entry,
+      ...(parsedModel
+        ? {
+            resolved: {
+              ...(state.modelProvider ? { modelProvider: state.modelProvider } : {}),
+              model: parsedModel.modelId,
+            },
+          }
+        : {}),
     };
   }
 
-  async resetSession(key: string) {
-    return { ok: true, key };
+  async resetSession(
+    key: string,
+    reason: "new" | "reset" = "reset",
+  ): Promise<EmbeddedSessionResetResult> {
+    const activeLoop = this.activeGoalLoops.get(key);
+    if (activeLoop) {
+      activeLoop.controller.abort();
+      this.activeGoalLoops.delete(key);
+    }
+    for (const run of this.runs.values()) {
+      if (run.sessionKey === key) {
+        run.controller.abort();
+      }
+    }
+
+    const previous = this.sessionStates.get(key);
+    const previousSessionId = previous?.sessionId;
+    const nextEpoch = (previous?.resetEpoch ?? 0) + 1;
+    const nextSessionId = randomUUID();
+    const updatedAt = Date.now();
+
+    const nextState: EmbeddedSessionState = {
+      ...previous,
+      sessionId: nextSessionId,
+      resetEpoch: nextEpoch,
+      updatedAt,
+    };
+    if (reason === "new") {
+      delete nextState.label;
+    }
+    this.sessionStates.set(key, nextState);
+
+    try {
+      const { deleteUnifiedSession } = await import("../sessions/unified-session-store.js");
+      deleteUnifiedSession(key);
+      if (reason === "reset" && previousSessionId && previousSessionId !== key) {
+        deleteUnifiedSession(previousSessionId);
+      }
+    } catch {
+      // Best-effort cleanup of local session store
+    }
+
+    return {
+      ok: true as const,
+      key,
+      reason,
+      sessionId: nextSessionId,
+      resetEpoch: nextEpoch,
+      entry: {
+        sessionId: nextSessionId,
+        updatedAt,
+      },
+    };
   }
 
   async getStatus(): Promise<unknown> {
@@ -262,7 +595,7 @@ export class EmbeddedTuiBackend implements TuiBackend {
 
   async goalGet(opts: { sessionId: string; id?: string }) {
     const { GoalContractStore } = await import("../agents/goals/index.js");
-    const store = new GoalContractStore();
+    const store = new GoalContractStore(this.options.env, this.options.goalsDbPath);
     try {
       const contract = opts.id ? store.getById(opts.id) : store.getLatestForSession(opts.sessionId);
       return { contract };
@@ -284,7 +617,7 @@ export class EmbeddedTuiBackend implements TuiBackend {
     maxIterations?: number;
   }) {
     const { GoalContractStore } = await import("../agents/goals/index.js");
-    const store = new GoalContractStore();
+    const store = new GoalContractStore(this.options.env, this.options.goalsDbPath);
     try {
       return {
         contract: store.createOrReplaceForSession(opts),
@@ -296,7 +629,7 @@ export class EmbeddedTuiBackend implements TuiBackend {
 
   async goalWait(opts: { sessionId: string; pid: number }) {
     const { GoalContractStore } = await import("../agents/goals/index.js");
-    const store = new GoalContractStore();
+    const store = new GoalContractStore(this.options.env, this.options.goalsDbPath);
     try {
       const latest = store.getLatestForSession(opts.sessionId);
       if (!latest) {
@@ -310,7 +643,7 @@ export class EmbeddedTuiBackend implements TuiBackend {
 
   async goalCancel(opts: { sessionId: string; id?: string }) {
     const { GoalContractStore } = await import("../agents/goals/index.js");
-    const store = new GoalContractStore();
+    const store = new GoalContractStore(this.options.env, this.options.goalsDbPath);
     try {
       const target = opts.id ? store.getById(opts.id) : store.getLatestForSession(opts.sessionId);
       if (!target) {
@@ -322,6 +655,15 @@ export class EmbeddedTuiBackend implements TuiBackend {
     }
   }
 
+  async goalExecuteCommand(opts: { sessionId: string; rawArgs: string }): Promise<string> {
+    const { executeGoalCommand, GoalContractStore } = await import("../agents/goals/index.js");
+    return executeGoalCommand({
+      rawArgs: opts.rawArgs,
+      sessionId: opts.sessionId,
+      resolveStore: () => new GoalContractStore(this.options.env, this.options.goalsDbPath),
+    });
+  }
+
   async listModels(): Promise<TuiModelChoice[]> {
     try {
       const { discoverLiveReadyModels } = await import("../agents/live-model-discovery.js");
@@ -330,6 +672,68 @@ export class EmbeddedTuiBackend implements TuiBackend {
     } catch {
       return [];
     }
+  }
+
+  private ensureSessionState(sessionKey: string): EmbeddedSessionState {
+    const existing = this.sessionStates.get(sessionKey);
+    if (existing) {
+      return existing;
+    }
+    const created: EmbeddedSessionState = {
+      sessionId: sessionKey,
+      resetEpoch: 0,
+      updatedAt: Date.now(),
+    };
+    this.sessionStates.set(sessionKey, created);
+    return created;
+  }
+
+  private getResetEpoch(sessionKey: string): number {
+    return this.sessionStates.get(sessionKey)?.resetEpoch ?? 0;
+  }
+
+  private buildSessionPromptAndStreamParams(state: EmbeddedSessionState | undefined): {
+    extraSystemPrompt?: string;
+    streamParams?: AgentStreamParams;
+  } {
+    if (!state) {
+      return {};
+    }
+    const promptParts: string[] = [];
+    const streamParams: AgentStreamParams = {};
+
+    if (state.permissionMode === "plan") {
+      promptParts.push(PLAN_MODE_SYSTEM_PROMPT);
+    }
+
+    if (state.persona && state.persona.toLowerCase() !== "default") {
+      const builtin =
+        this.personaEngine.get(state.persona.toLowerCase()) ??
+        this.personaEngine.get(state.persona);
+      if (builtin) {
+        promptParts.push(builtin.systemPrompt);
+        if (builtin.guardrails?.blockedTopics?.length) {
+          promptParts.push(`Avoid discussing: ${builtin.guardrails.blockedTopics.join(", ")}`);
+        }
+        if (typeof builtin.temperature === "number") {
+          streamParams.temperature = builtin.temperature;
+        }
+        if (typeof builtin.maxTokens === "number") {
+          streamParams.maxTokens = builtin.maxTokens;
+        }
+      } else {
+        promptParts.push(`[Active persona] ${state.persona}`);
+      }
+    }
+
+    if (typeof state.fastMode === "boolean") {
+      streamParams.fastMode = state.fastMode;
+    }
+
+    return {
+      ...(promptParts.length > 0 ? { extraSystemPrompt: promptParts.join("\n\n") } : {}),
+      ...(Object.keys(streamParams).length > 0 ? { streamParams } : {}),
+    };
   }
 
   private emit(event: string, payload?: unknown) {
@@ -410,24 +814,38 @@ export class EmbeddedTuiBackend implements TuiBackend {
     this.runs.delete(runId);
   }
 
-  private async runTurn(params: {
+  private async runSingleTurn(params: {
     runId: string;
     sessionKey: string;
+    sessionId?: string;
     message: string;
     thinking?: string;
     deliver?: boolean;
     timeoutMs?: number;
     controller: AbortController;
-  }) {
+  }): Promise<SingleTurnResult> {
     const run = this.runs.get(params.runId);
     if (!run) {
-      return;
+      return { ok: false };
     }
+    const state = this.sessionStates.get(params.sessionKey);
+    const explicitThinking = params.thinking?.trim();
+    const effectiveThinking =
+      explicitThinking && explicitThinking.length > 0 ? explicitThinking : state?.thinkingLevel;
+    const effectiveSessionId =
+      params.sessionId?.trim() || (state && state.resetEpoch > 0 ? state.sessionId : undefined);
+    const { extraSystemPrompt, streamParams } = this.buildSessionPromptAndStreamParams(state);
+
     try {
       const result = await agentCommandFromIngress({
         message: params.message,
         sessionKey: params.sessionKey,
-        thinking: params.thinking,
+        ...(effectiveSessionId ? { sessionId: effectiveSessionId } : {}),
+        ...(state?.model ? { model: state.model } : {}),
+        ...(effectiveThinking !== undefined ? { thinking: effectiveThinking } : {}),
+        ...(state?.verboseLevel ? { verbose: state.verboseLevel } : {}),
+        ...(extraSystemPrompt ? { extraSystemPrompt } : {}),
+        ...(streamParams ? { streamParams } : {}),
         deliver: params.deliver,
         timeout: timeoutSecondsFromMs(params.timeoutMs),
         runId: params.runId,
@@ -437,7 +855,12 @@ export class EmbeddedTuiBackend implements TuiBackend {
         allowModelOverride: true,
         abortSignal: params.controller.signal,
       });
-      const text = payloadText((result as { payloads?: unknown }).payloads);
+      const rawPayloads = (result as { payloads?: unknown } | undefined)?.payloads;
+      const text = payloadText(rawPayloads);
+      const aborted =
+        params.controller.signal.aborted ||
+        (result as { meta?: { aborted?: unknown } } | undefined)?.meta?.aborted === true;
+
       if (run.isBtw) {
         this.emit("chat.side_result", {
           kind: "btw",
@@ -452,11 +875,17 @@ export class EmbeddedTuiBackend implements TuiBackend {
           state: "final",
         });
         this.runs.delete(params.runId);
-        return;
+        return { ok: false };
       }
       if (!run.finalSent) {
         this.emitFinal(params.runId, run, { text });
       }
+      return {
+        ok: true,
+        aborted,
+        payloads: extractReplyPayloads(rawPayloads, text),
+        text,
+      };
     } catch (error) {
       if (params.controller.signal.aborted) {
         this.emit("chat", {
@@ -473,6 +902,152 @@ export class EmbeddedTuiBackend implements TuiBackend {
         });
       }
       this.runs.delete(params.runId);
+      return { ok: false };
+    }
+  }
+
+  private async runTurnWithGoalLoop(params: {
+    runId: string;
+    sessionKey: string;
+    sessionId?: string;
+    message: string;
+    thinking?: string;
+    deliver?: boolean;
+    timeoutMs?: number;
+    controller: AbortController;
+  }): Promise<void> {
+    const initialResetEpoch = this.getResetEpoch(params.sessionKey);
+    const loopController = new AbortController();
+    const onInitialAbort = () => loopController.abort();
+    if (params.controller.signal.aborted) {
+      loopController.abort();
+    } else {
+      params.controller.signal.addEventListener("abort", onInitialAbort, { once: true });
+    }
+
+    const previousLoop = this.activeGoalLoops.get(params.sessionKey);
+    if (previousLoop) {
+      previousLoop.controller.abort();
+    }
+    const loopState: ActiveGoalLoopState = {
+      rootRunId: params.runId,
+      currentRunId: params.runId,
+      controller: loopController,
+    };
+    this.activeGoalLoops.set(params.sessionKey, loopState);
+
+    try {
+      const initialResult = await this.runSingleTurn(params);
+      if (!initialResult.ok || initialResult.aborted || loopController.signal.aborted) {
+        return;
+      }
+
+      const evaluator = this.options.goalContinuationEvaluator ?? maybeEvaluateGoalContinuation;
+      const maxContinuations = Math.max(
+        0,
+        this.options.maxGoalContinuationsPerTurn ?? DEFAULT_MAX_GOAL_CONTINUATIONS_PER_TURN,
+      );
+      let lastPayloads = initialResult.payloads;
+      let continuationCount = 0;
+
+      while (!this.stopped && !loopController.signal.aborted) {
+        if (this.getResetEpoch(params.sessionKey) !== initialResetEpoch) {
+          break;
+        }
+        const state = this.sessionStates.get(params.sessionKey);
+        const effectiveSessionId =
+          params.sessionId?.trim() || (state && state.resetEpoch > 0 ? state.sessionId : undefined);
+
+        let decision: GoalContinuationDecision;
+        try {
+          decision = await evaluator({
+            sessionKey: params.sessionKey,
+            sessionId: effectiveSessionId,
+            payloads: lastPayloads,
+            isHeartbeat: false,
+            workspaceDir: this.options.workspaceDir ?? process.cwd(),
+            env: this.options.env,
+            dbPath: this.options.goalsDbPath,
+          });
+        } catch {
+          break;
+        }
+
+        if (
+          this.stopped ||
+          loopController.signal.aborted ||
+          this.getResetEpoch(params.sessionKey) !== initialResetEpoch
+        ) {
+          break;
+        }
+
+        if (decision.action === "none") {
+          break;
+        }
+
+        if (decision.action !== "continue") {
+          this.emit("chat", {
+            runId: `${params.runId}:goal-summary`,
+            sessionKey: params.sessionKey,
+            state: "final",
+            message: buildAssistantMessage(decision.summaryText),
+          });
+          break;
+        }
+
+        if (continuationCount >= maxContinuations) {
+          this.emit("chat", {
+            runId: `${params.runId}:goal-cap`,
+            sessionKey: params.sessionKey,
+            state: "final",
+            message: buildAssistantMessage(
+              `[CoreFlow /goal paused]: Reached embedded turn continuation cap (${maxContinuations}).`,
+            ),
+          });
+          break;
+        }
+
+        continuationCount += 1;
+        const stepRunId = `${params.runId}:goal:${continuationCount}`;
+        const stepController = new AbortController();
+        const onLoopAbort = () => stepController.abort();
+        loopController.signal.addEventListener("abort", onLoopAbort, { once: true });
+
+        loopState.currentRunId = stepRunId;
+        this.runs.set(stepRunId, {
+          sessionKey: params.sessionKey,
+          controller: stepController,
+          buffer: "",
+          isBtw: false,
+          finalSent: false,
+        });
+
+        let stepResult: SingleTurnResult;
+        try {
+          stepResult = await this.runSingleTurn({
+            runId: stepRunId,
+            sessionKey: params.sessionKey,
+            sessionId: params.sessionId,
+            message: decision.continuationUserMessage,
+            thinking: params.thinking,
+            deliver: params.deliver,
+            timeoutMs: params.timeoutMs,
+            controller: stepController,
+          });
+        } finally {
+          loopController.signal.removeEventListener("abort", onLoopAbort);
+        }
+
+        if (!stepResult.ok || stepResult.aborted || loopController.signal.aborted) {
+          break;
+        }
+        lastPayloads = stepResult.payloads;
+      }
+    } finally {
+      params.controller.signal.removeEventListener("abort", onInitialAbort);
+      if (this.activeGoalLoops.get(params.sessionKey) === loopState) {
+        this.activeGoalLoops.delete(params.sessionKey);
+      }
     }
   }
 }

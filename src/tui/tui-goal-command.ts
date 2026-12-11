@@ -1,9 +1,17 @@
 import {
+  executeGoalCommand,
+  formatGoalContractDetails,
   formatGoalContractSummary,
   formatGoalDraftSummary,
+  formatGoalSubgoals,
+  GoalContractStore,
   parseGoalCommand,
-} from "../agents/goals/runner.js";
+} from "../agents/goals/index.js";
 import type { TuiBackend } from "./tui-backend.js";
+
+type GoalCommandCapableBackend = TuiBackend & {
+  goalExecuteCommand?: (opts: { sessionId: string; rawArgs: string }) => Promise<string>;
+};
 
 export async function executeTuiGoalCommand(params: {
   client: TuiBackend;
@@ -15,6 +23,7 @@ export async function executeTuiGoalCommand(params: {
     return parsed.message;
   }
   const sessionId = params.sessionKey.trim() || "main";
+  const commandCapableClient = params.client as GoalCommandCapableBackend;
 
   switch (parsed.action) {
     case "status": {
@@ -25,6 +34,36 @@ export async function executeTuiGoalCommand(params: {
       return res.contract
         ? formatGoalContractSummary(res.contract)
         : "No active or recent /goal contract for this session.";
+    }
+    case "show": {
+      if (params.client.goalGet) {
+        const res = await params.client.goalGet({ sessionId });
+        return res.contract
+          ? formatGoalContractDetails(res.contract)
+          : "No active or recent /goal contract for this session.";
+      }
+      if (commandCapableClient.goalExecuteCommand) {
+        return await commandCapableClient.goalExecuteCommand({
+          sessionId,
+          rawArgs: params.rawArgs,
+        });
+      }
+      return "goal show failed: backend does not support goals.get RPC.";
+    }
+    case "subgoals": {
+      if (params.client.goalGet) {
+        const res = await params.client.goalGet({ sessionId });
+        return res.contract
+          ? formatGoalSubgoals(res.contract)
+          : "No active or recent /goal contract for this session.";
+      }
+      if (commandCapableClient.goalExecuteCommand) {
+        return await commandCapableClient.goalExecuteCommand({
+          sessionId,
+          rawArgs: params.rawArgs,
+        });
+      }
+      return "goal subgoals failed: backend does not support goals.get RPC.";
     }
     case "draft": {
       if (!params.client.goalDraft) {
@@ -57,6 +96,24 @@ export async function executeTuiGoalCommand(params: {
       }
       const res = await params.client.goalSet({ sessionId, objective: parsed.objective });
       return `Activated:\n${formatGoalContractSummary(res.contract)}`;
+    }
+    case "add":
+    case "remove":
+    case "gate_add":
+    case "pause":
+    case "resume":
+    case "unwait": {
+      if (commandCapableClient.goalExecuteCommand) {
+        return await commandCapableClient.goalExecuteCommand({
+          sessionId,
+          rawArgs: params.rawArgs,
+        });
+      }
+      return executeGoalCommand({
+        rawArgs: params.rawArgs,
+        sessionId,
+        resolveStore: () => new GoalContractStore(),
+      });
     }
   }
 }

@@ -3,7 +3,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { resolveStateDir } from "../../config/paths.js";
-import { configureSqliteWalMaintenance, type SqliteWalMaintenance } from "../../infra/sqlite-wal.js";
+import {
+  configureSqliteWalMaintenance,
+  type SqliteWalMaintenance,
+} from "../../infra/sqlite-wal.js";
 
 export type GoalStatus = "active" | "paused" | "waiting" | "completed" | "cancelled";
 
@@ -114,7 +117,9 @@ export class GoalContractStore {
   }
 
   getJournalMode(): string {
-    const row = this.db.prepare("PRAGMA journal_mode;").get() as { journal_mode?: string } | undefined;
+    const row = this.db.prepare("PRAGMA journal_mode;").get() as
+      | { journal_mode?: string }
+      | undefined;
     return String(row?.journal_mode ?? "").toLowerCase();
   }
 
@@ -189,9 +194,7 @@ export class GoalContractStore {
               "SELECT * FROM goal_contracts WHERE session_id = ? ORDER BY updated_at DESC, rowid DESC",
             )
             .all(sessionId)
-        : this.db
-            .prepare("SELECT * FROM goal_contracts ORDER BY updated_at DESC, rowid DESC")
-            .all()
+        : this.db.prepare("SELECT * FROM goal_contracts ORDER BY updated_at DESC, rowid DESC").all()
     ) as GoalRow[];
     return rows.map(rowToContract);
   }
@@ -199,6 +202,9 @@ export class GoalContractStore {
   update(
     id: string,
     patch: Partial<{
+      objective: string;
+      acceptanceCriteria: string[];
+      gateCommands: string[];
       status: GoalStatus;
       iterations: number;
       consecutiveParseFailures: number;
@@ -216,6 +222,9 @@ export class GoalContractStore {
     this.db
       .prepare(
         `UPDATE goal_contracts SET
+          objective = ?,
+          acceptance_criteria_json = ?,
+          gate_commands_json = ?,
           status = ?,
           iterations = ?,
           consecutive_parse_failures = ?,
@@ -227,6 +236,9 @@ export class GoalContractStore {
          WHERE id = ?`,
       )
       .run(
+        patch.objective !== undefined ? patch.objective.trim() : existing.objective,
+        JSON.stringify(patch.acceptanceCriteria ?? existing.acceptanceCriteria),
+        JSON.stringify(patch.gateCommands ?? existing.gateCommands),
         patch.status ?? existing.status,
         patch.iterations ?? existing.iterations,
         patch.consecutiveParseFailures ?? existing.consecutiveParseFailures,

@@ -85,14 +85,14 @@ describe("CoreBlowApp modal deadlocks & global shortcuts", () => {
       expect(helpOutput).toContain("CoreBlow Slash Commands");
       expect(helpOutput).not.toContain("╭");
       expect(helpOutput).not.toContain("╰");
-      expect(helpOutput).toContain("/export [md|json] [path]");
+      expect(helpOutput).toContain("/export [md|json|html] [path] [redact]");
       expect(helpOutput).toContain("/btw <question>");
       expect(helpOutput).toContain("/goal [objective|status|draft|clear]");
       expect(helpOutput).toContain("/plan [objective]");
       expect(helpOutput).toContain("[Session]");
-      expect(helpOutput).toContain("[CoreFlow]");
+      expect(helpOutput).toContain("[Background & Automation]");
       expect(helpOutput).not.toMatch(
-        /\[path\]\[Session\]|<question>\[Session\]|\[clear\]\[CoreFlow\]|\[objective\]\[CoreFlow\]/,
+        /\[redact\]\[Session\]|<question>\[Background & Automation\]|\[clear\]\[Background & Automation\]|\[objective\]\[Session\]/,
       );
 
       stdin.write(keySeq);

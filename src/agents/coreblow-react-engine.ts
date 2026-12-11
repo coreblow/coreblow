@@ -5,6 +5,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import type { CoreBlowConfig } from "../config/config.js";
 import { loadConfig } from "../config/io.js";
+import { resolveAgentModelPrimaryValue } from "../config/model-input.js";
 import { DEFAULT_GATEWAY_PORT } from "../config/paths.js";
 import { loadCronStoreSync, resolveCronStorePath, saveCronStore } from "../cron/store.js";
 import { getActiveMicrokernel } from "../gateway/microkernel-services.js";
@@ -2083,7 +2084,10 @@ export class CoreBlowToolExecutor {
       };
     }
 
-    const host = parsedUrl.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
+    const host = parsedUrl.hostname
+      .toLowerCase()
+      .replace(/^\[|\]$/g, "")
+      .replace(/\.+$/, "");
     const isMetadataHost =
       host === "169.254.169.254" ||
       host.startsWith("169.254.") ||
@@ -2357,7 +2361,10 @@ export class CoreBlowToolExecutor {
     ]);
     const targetLayer = validLayers.has(layer) ? layer : "durable";
 
-    if (!canPersistDurablePromptMemory(this.securityConfig?.trustZone) && targetLayer !== "episodic") {
+    if (
+      !canPersistDurablePromptMemory(this.securityConfig?.trustZone) &&
+      targetLayer !== "episodic"
+    ) {
       return {
         success: false,
         output: `Blocked: untrusted Trust Zone (${this.securityConfig?.trustZone}) cannot mutate "${targetLayer}" memory.`,
@@ -3731,13 +3738,29 @@ export interface AutoDiscoverEndpointOptions {
   requestedModel?: string;
   localOllamaUrl?: string;
   apiKey?: string;
+  /** Optional explicit config override (defaults to loadConfig()). */
+  config?: CoreBlowConfig;
+  /** Optional environment override (defaults to process.env). */
+  env?: NodeJS.ProcessEnv;
 }
 
-function extractApiKeyString(key: unknown): string | undefined {
-  if (typeof key === "string" && key.trim().length > 0) {
-    return key.trim();
+function extractApiKeyString(
+  key: unknown,
+  env: NodeJS.ProcessEnv = process.env,
+): string | undefined {
+  if (typeof key !== "string") {
+    return undefined;
   }
-  return undefined;
+  const trimmed = key.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  const envRefMatch = /^\$\{([A-Z0-9_]+)\}$/.exec(trimmed);
+  if (envRefMatch) {
+    const resolved = env[envRefMatch[1]]?.trim();
+    return resolved || undefined;
+  }
+  return trimmed;
 }
 
 function readAuthProfileProviderKey(
@@ -3783,6 +3806,251 @@ function normalizeOpenRouterModelId(modelId: string | undefined): string | undef
     : modelId;
 }
 
+function isSelfLoopProviderUrl(url: string): boolean {
+  return (
+    url.includes(`127.0.0.1:${DEFAULT_GATEWAY_PORT}`) ||
+    url.includes(`localhost:${DEFAULT_GATEWAY_PORT}`)
+  );
+}
+
+function normalizeProviderBaseUrl(rawUrl: unknown): string | undefined {
+  if (typeof rawUrl !== "string") {
+    return undefined;
+  }
+  const trimmed = rawUrl.trim().replace(/\/+$/, "");
+  if (!trimmed || isSelfLoopProviderUrl(trimmed)) {
+    return undefined;
+  }
+  return trimmed;
+}
+
+type ConfiguredProviderRecord = {
+  baseUrl?: unknown;
+  apiKey?: unknown;
+  models?: Array<{ id?: unknown }>;
+};
+
+function findConfiguredProviderEntry(
+  cfg: CoreBlowConfig | undefined,
+  providerId: string,
+): { key: string; entry: ConfiguredProviderRecord } | undefined {
+  const providers = cfg?.models?.providers;
+  if (!providers || typeof providers !== "object") {
+    return undefined;
+  }
+  const lower = providerId.toLowerCase();
+  for (const [key, value] of Object.entries(providers)) {
+    if (key.toLowerCase() === lower && value && typeof value === "object") {
+      return { key, entry: value as ConfiguredProviderRecord };
+    }
+  }
+  if (lower.startsWith("custom-")) {
+    const customEntry = providers.custom;
+    if (customEntry && typeof customEntry === "object") {
+      return { key: "custom", entry: customEntry as ConfiguredProviderRecord };
+    }
+  }
+  return undefined;
+}
+
+const PROVIDER_ENV_KEY_MAP: Record<string, string> = {
+  anthropic: "ANTHROPIC_API_KEY",
+  openai: "OPENAI_API_KEY",
+  google: "GEMINI_API_KEY",
+  gemini: "GEMINI_API_KEY",
+  groq: "GROQ_API_KEY",
+  openrouter: "OPENROUTER_API_KEY",
+  nvidia: "NVIDIA_API_KEY",
+  deepseek: "DEEPSEEK_API_KEY",
+  xai: "XAI_API_KEY",
+  mistral: "MISTRAL_API_KEY",
+  custom: "COREBLOW_CUSTOM_API_KEY",
+};
+
+function resolveProviderApiKey(params: {
+  providerId: string;
+  providerEntry?: ConfiguredProviderRecord;
+  cfg?: CoreBlowConfig;
+  env: NodeJS.ProcessEnv;
+  opts: AutoDiscoverEndpointOptions;
+}): string | undefined {
+  const { providerId, providerEntry, cfg, env, opts } = params;
+  const lower = providerId.toLowerCase();
+  const isCustom = lower === "custom" || lower.startsWith("custom-");
+
+  const optionKey =
+    lower === "anthropic"
+      ? opts.anthropicApiKey
+      : lower === "openai"
+        ? opts.openAiApiKey
+        : lower === "google" || lower === "gemini"
+          ? opts.geminiApiKey
+          : lower === "groq"
+            ? opts.groqApiKey
+            : lower === "openrouter"
+              ? opts.openRouterApiKey
+              : undefined;
+
+  const envVarName = isCustom ? "COREBLOW_CUSTOM_API_KEY" : PROVIDER_ENV_KEY_MAP[lower];
+  const envKey = envVarName ? env[envVarName]?.trim() : undefined;
+
+  return (
+    opts.apiKey?.trim() ||
+    optionKey?.trim() ||
+    extractApiKeyString(providerEntry?.apiKey, env) ||
+    envKey ||
+    getGlobalCredentialPoolManager().selectCredential(lower, {
+      allowCrossProviderFallback: false,
+    })?.credential.apiKey ||
+    readAuthProfileProviderKey(lower, cfg) ||
+    (isCustom && lower !== "custom" ? readAuthProfileProviderKey("custom", cfg) : undefined)
+  );
+}
+
+function resolveConfiguredProviderModelId(params: {
+  providerKey: string;
+  fullRef: string;
+  rawModelId: string;
+  providerEntry?: ConfiguredProviderRecord;
+}): string {
+  const { providerKey, fullRef, rawModelId, providerEntry } = params;
+  if (providerKey === "openrouter") {
+    return normalizeOpenRouterModelId(fullRef) || "openrouter/auto";
+  }
+  const catalogModels = Array.isArray(providerEntry?.models) ? providerEntry.models : [];
+  if (
+    catalogModels.some(
+      (candidate) => typeof candidate?.id === "string" && candidate.id.trim() === fullRef,
+    )
+  ) {
+    return fullRef;
+  }
+  if (rawModelId) {
+    return rawModelId;
+  }
+  const firstCatalogId = catalogModels.find(
+    (candidate) => typeof candidate?.id === "string" && candidate.id.trim().length > 0,
+  )?.id;
+  if (typeof firstCatalogId === "string" && firstCatalogId.trim()) {
+    return firstCatalogId.trim();
+  }
+  return fullRef;
+}
+
+function resolveEndpointForModelRef(params: {
+  modelRef: string | undefined;
+  cfg?: CoreBlowConfig;
+  env: NodeJS.ProcessEnv;
+  opts: AutoDiscoverEndpointOptions;
+}): DiscoveredEndpoint | null {
+  const trimmed = params.modelRef?.trim();
+  if (
+    !trimmed ||
+    trimmed === "coding" ||
+    trimmed === "deep" ||
+    trimmed.toLowerCase() === "coreblow/native"
+  ) {
+    return null;
+  }
+  const slashIdx = trimmed.indexOf("/");
+  if (slashIdx <= 0 || slashIdx === trimmed.length - 1) {
+    return null;
+  }
+  const rawProvider = trimmed.slice(0, slashIdx).trim();
+  const providerKey = rawProvider.toLowerCase();
+  const rawModelId = trimmed.slice(slashIdx + 1).trim();
+  const isCustom = providerKey === "custom" || providerKey.startsWith("custom-");
+
+  const matchedProvider = findConfiguredProviderEntry(params.cfg, rawProvider);
+  const configuredBaseUrl = normalizeProviderBaseUrl(matchedProvider?.entry.baseUrl);
+  const customEnvBaseUrl = isCustom
+    ? normalizeProviderBaseUrl(params.env.COREBLOW_CUSTOM_BASE_URL)
+    : undefined;
+  const resolvedBaseUrl = configuredBaseUrl ?? customEnvBaseUrl;
+
+  if (resolvedBaseUrl) {
+    const apiKey = resolveProviderApiKey({
+      providerId: rawProvider,
+      providerEntry: matchedProvider?.entry,
+      cfg: params.cfg,
+      env: params.env,
+      opts: params.opts,
+    });
+    const model = resolveConfiguredProviderModelId({
+      providerKey,
+      fullRef: trimmed,
+      rawModelId,
+      providerEntry: matchedProvider?.entry,
+    });
+    return {
+      providerUrl: resolvedBaseUrl,
+      model,
+      ...(apiKey ? { apiKey } : {}),
+      source: configuredBaseUrl
+        ? `Config (${matchedProvider?.key ?? rawProvider})`
+        : "Environment (COREBLOW_CUSTOM_BASE_URL)",
+    };
+  }
+
+  // Built-in cloud providers when explicitly selected via modelRef (overrides unrelated ambient env keys)
+  const builtInProviders: Record<string, { url: string; label: string; defaultModel: string }> = {
+    openrouter: {
+      url: "https://openrouter.ai/api/v1",
+      label: "OpenRouter",
+      defaultModel: "openrouter/auto",
+    },
+    anthropic: {
+      url: "https://api.anthropic.com/v1",
+      label: "Anthropic",
+      defaultModel: "claude-3-7-sonnet-20250219",
+    },
+    openai: {
+      url: "https://api.openai.com/v1",
+      label: "OpenAI",
+      defaultModel: "gpt-4o",
+    },
+    google: {
+      url: "https://generativelanguage.googleapis.com/v1beta/openai",
+      label: "Gemini",
+      defaultModel: "gemini-2.0-flash",
+    },
+    gemini: {
+      url: "https://generativelanguage.googleapis.com/v1beta/openai",
+      label: "Gemini",
+      defaultModel: "gemini-2.0-flash",
+    },
+    groq: {
+      url: "https://api.groq.com/openai/v1",
+      label: "Groq",
+      defaultModel: "llama-3.3-70b-versatile",
+    },
+  };
+
+  const builtIn = builtInProviders[providerKey];
+  if (!builtIn) {
+    return null;
+  }
+  const apiKey = resolveProviderApiKey({
+    providerId: providerKey,
+    providerEntry: matchedProvider?.entry,
+    cfg: params.cfg,
+    env: params.env,
+    opts: params.opts,
+  });
+  if (!apiKey) {
+    return null;
+  }
+  return {
+    providerUrl: builtIn.url,
+    model:
+      providerKey === "openrouter"
+        ? normalizeOpenRouterModelId(trimmed) || builtIn.defaultModel
+        : rawModelId || builtIn.defaultModel,
+    apiKey,
+    source: builtIn.label,
+  };
+}
+
 function writeRedactedRequestDebugDump(params: {
   endpoint: string;
   model?: string;
@@ -3824,86 +4092,175 @@ export async function autoDiscoverRuntimeEndpoints(
   const fetchFn =
     typeof optionsOrFetch === "function" ? optionsOrFetch : (optionsOrFetch?.fetchFn ?? fetch);
   const opts = typeof optionsOrFetch === "object" ? optionsOrFetch : {};
+  const env = opts.env ?? process.env;
 
-  // 1. Check active provider/API keys: passed in options, configured in CoreBlow config, or in process.env
-  let cfg: CoreBlowConfig | undefined;
-  try {
-    cfg = loadConfig();
-  } catch {
-    // ignore
+  // 1. Load CoreBlow configuration (or explicit test/caller config override)
+  let cfg: CoreBlowConfig | undefined = opts.config;
+  if (!cfg) {
+    try {
+      cfg = loadConfig();
+    } catch {
+      // ignore
+    }
   }
 
+  // 1a. Explicitly requested model ref (e.g. custom/*, openrouter/*, nvidia/*, openai/*) takes top priority.
+  const requestedEndpoint = resolveEndpointForModelRef({
+    modelRef: opts.requestedModel,
+    cfg,
+    env,
+    opts,
+  });
+  if (requestedEndpoint) {
+    return requestedEndpoint;
+  }
+
+  // 1b. Explicitly injected caller API keys (e.g. Studio Settings) when no conflicting modelRef was requested.
+  if (opts.anthropicApiKey?.trim()) {
+    return {
+      providerUrl: "https://api.anthropic.com/v1",
+      model: "claude-3-7-sonnet-20250219",
+      apiKey: opts.anthropicApiKey.trim(),
+      source: "Studio Settings (Anthropic)",
+    };
+  }
+  if (opts.openAiApiKey?.trim()) {
+    return {
+      providerUrl: "https://api.openai.com/v1",
+      model: "gpt-4o",
+      apiKey: opts.openAiApiKey.trim(),
+      source: "Studio Settings (OpenAI)",
+    };
+  }
+  if (opts.geminiApiKey?.trim()) {
+    return {
+      providerUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+      model: "gemini-2.0-flash",
+      apiKey: opts.geminiApiKey.trim(),
+      source: "Studio Settings (Gemini)",
+    };
+  }
+  if (opts.groqApiKey?.trim()) {
+    return {
+      providerUrl: "https://api.groq.com/openai/v1",
+      model: "llama-3.3-70b-versatile",
+      apiKey: opts.groqApiKey.trim(),
+      source: "Studio Settings (Groq)",
+    };
+  }
+  if (opts.openRouterApiKey?.trim()) {
+    return {
+      providerUrl: "https://openrouter.ai/api/v1",
+      model: normalizeOpenRouterModelId(opts.requestedModel) || "openrouter/auto",
+      apiKey: opts.openRouterApiKey.trim(),
+      source: "Studio Settings (OpenRouter)",
+    };
+  }
+
+  // 1c. Explicitly configured agents.defaults.model.primary (including custom/* and cfg.models.providers.*)
+  // takes precedence over unrelated ambient environment variables like ANTHROPIC_API_KEY.
+  const configuredPrimaryModel = resolveAgentModelPrimaryValue(cfg?.agents?.defaults?.model);
+  const configuredPrimaryEndpoint = resolveEndpointForModelRef({
+    modelRef: configuredPrimaryModel,
+    cfg,
+    env,
+    opts,
+  });
+  if (configuredPrimaryEndpoint) {
+    return configuredPrimaryEndpoint;
+  }
+
+  // 1d. Explicit CoreBlow custom endpoint via cfg.models.providers.custom or COREBLOW_CUSTOM_BASE_URL
+  // also takes precedence over unrelated ambient cloud API keys.
+  const customProviderEntry = findConfiguredProviderEntry(cfg, "custom")?.entry;
+  const customBaseUrl =
+    normalizeProviderBaseUrl(customProviderEntry?.baseUrl) ??
+    normalizeProviderBaseUrl(env.COREBLOW_CUSTOM_BASE_URL);
+  if (customBaseUrl) {
+    const customApiKey = resolveProviderApiKey({
+      providerId: "custom",
+      providerEntry: customProviderEntry,
+      cfg,
+      env,
+      opts,
+    });
+    const customCatalogModel = Array.isArray(customProviderEntry?.models)
+      ? customProviderEntry.models.find(
+          (candidate) => typeof candidate?.id === "string" && candidate.id.trim().length > 0,
+        )?.id
+      : undefined;
+    const requestedBare =
+      opts.requestedModel &&
+      opts.requestedModel !== "coding" &&
+      opts.requestedModel !== "deep" &&
+      opts.requestedModel.toLowerCase() !== "coreblow/native"
+        ? opts.requestedModel.trim()
+        : undefined;
+    return {
+      providerUrl: customBaseUrl,
+      model:
+        requestedBare ||
+        (typeof customCatalogModel === "string" ? customCatalogModel.trim() : undefined) ||
+        "custom",
+      ...(customApiKey ? { apiKey: customApiKey } : {}),
+      source: customProviderEntry?.baseUrl
+        ? "Config (custom)"
+        : "Environment (COREBLOW_CUSTOM_BASE_URL)",
+    };
+  }
+
+  // 1e. Ambient environment / config provider fallbacks
   const openRouterKey =
-    opts.openRouterApiKey ||
-    process.env.OPENROUTER_API_KEY ||
-    extractApiKeyString(cfg?.models?.providers?.openrouter?.apiKey) ||
+    env.OPENROUTER_API_KEY ||
+    extractApiKeyString(cfg?.models?.providers?.openrouter?.apiKey, env) ||
     getGlobalCredentialPoolManager().selectCredential("openrouter", {
       allowCrossProviderFallback: false,
     })?.credential.apiKey ||
     readAuthProfileProviderKey("openrouter", cfg);
 
-  // If the caller explicitly requested an openrouter/* model, route directly to OpenRouter first.
-  if (opts.requestedModel?.toLowerCase().startsWith("openrouter/") && openRouterKey) {
-    return {
-      providerUrl: "https://openrouter.ai/api/v1",
-      model: normalizeOpenRouterModelId(opts.requestedModel) || "openrouter/auto",
-      apiKey: openRouterKey,
-      source: opts.openRouterApiKey ? "Studio Settings (OpenRouter)" : "OpenRouter",
-    };
-  }
-
   const anthropicKey =
-    opts.anthropicApiKey ||
-    process.env.ANTHROPIC_API_KEY ||
-    extractApiKeyString(cfg?.models?.providers?.anthropic?.apiKey);
+    env.ANTHROPIC_API_KEY || extractApiKeyString(cfg?.models?.providers?.anthropic?.apiKey, env);
   if (anthropicKey) {
     return {
       providerUrl: "https://api.anthropic.com/v1",
       model: "claude-3-7-sonnet-20250219",
       apiKey: anthropicKey,
-      source: opts.anthropicApiKey
-        ? "Studio Settings (Anthropic)"
-        : "Environment (ANTHROPIC_API_KEY)",
+      source: "Environment (ANTHROPIC_API_KEY)",
     };
   }
 
   const openAiKey =
-    opts.openAiApiKey ||
-    process.env.OPENAI_API_KEY ||
-    extractApiKeyString(cfg?.models?.providers?.openai?.apiKey);
+    env.OPENAI_API_KEY || extractApiKeyString(cfg?.models?.providers?.openai?.apiKey, env);
   if (openAiKey) {
     return {
       providerUrl: "https://api.openai.com/v1",
       model: "gpt-4o",
       apiKey: openAiKey,
-      source: opts.openAiApiKey ? "Studio Settings (OpenAI)" : "Environment (OPENAI_API_KEY)",
+      source: "Environment (OPENAI_API_KEY)",
     };
   }
 
   const geminiKey =
-    opts.geminiApiKey ||
-    process.env.GEMINI_API_KEY ||
-    extractApiKeyString(cfg?.models?.providers?.google?.apiKey) ||
-    extractApiKeyString(cfg?.models?.providers?.gemini?.apiKey);
+    env.GEMINI_API_KEY ||
+    extractApiKeyString(cfg?.models?.providers?.google?.apiKey, env) ||
+    extractApiKeyString(cfg?.models?.providers?.gemini?.apiKey, env);
   if (geminiKey) {
     return {
       providerUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
       model: "gemini-2.0-flash",
       apiKey: geminiKey,
-      source: opts.geminiApiKey ? "Studio Settings (Gemini)" : "Environment (GEMINI_API_KEY)",
+      source: "Environment (GEMINI_API_KEY)",
     };
   }
 
   const groqKey =
-    opts.groqApiKey ||
-    process.env.GROQ_API_KEY ||
-    extractApiKeyString(cfg?.models?.providers?.groq?.apiKey);
+    env.GROQ_API_KEY || extractApiKeyString(cfg?.models?.providers?.groq?.apiKey, env);
   if (groqKey) {
     return {
       providerUrl: "https://api.groq.com/openai/v1",
       model: "llama-3.3-70b-versatile",
       apiKey: groqKey,
-      source: opts.groqApiKey ? "Studio Settings (Groq)" : "Environment (GROQ_API_KEY)",
+      source: "Environment (GROQ_API_KEY)",
     };
   }
 
@@ -3912,9 +4269,7 @@ export async function autoDiscoverRuntimeEndpoints(
       providerUrl: "https://openrouter.ai/api/v1",
       model: normalizeOpenRouterModelId(opts.requestedModel) || "openrouter/auto",
       apiKey: openRouterKey,
-      source: opts.openRouterApiKey
-        ? "Studio Settings (OpenRouter)"
-        : "Environment/Config (OPENROUTER_API_KEY)",
+      source: "Environment/Config (OPENROUTER_API_KEY)",
     };
   }
 
@@ -3922,7 +4277,7 @@ export async function autoDiscoverRuntimeEndpoints(
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 800);
-    const proxyKey = opts.apiKey || (process.env.COREBLOW_PROXY_API_KEY ?? "");
+    const proxyKey = opts.apiKey || (env.COREBLOW_PROXY_API_KEY ?? "");
     const res = await fetchFn("http://127.0.0.1:20128/v1/models", {
       headers: {
         Authorization: `Bearer ${proxyKey}`,
@@ -3968,17 +4323,23 @@ export async function autoDiscoverRuntimeEndpoints(
 }
 
 function detectProviderIdFromTarget(endpoint: string, model?: string): string {
-  const e = endpoint.toLowerCase();
+  const e = endpoint.trim().toLowerCase();
+  if (e) {
+    if (e.includes("openrouter.ai")) return "openrouter";
+    if (e.includes("anthropic")) return "anthropic";
+    if (e.includes("api.openai.com")) return "openai";
+    if (e.includes("generativelanguage.googleapis.com")) return "gemini";
+    if (e.includes("api.groq.com")) return "groq";
+    if (e.includes("api.deepseek.com")) return "deepseek";
+    if (e.includes("ollama") || e.includes("11434")) return "ollama";
+    return "custom";
+  }
   const m = (model ?? "").toLowerCase();
-  if (e.includes("anthropic") || m.includes("claude")) return "anthropic";
-  if (e.includes("openai") || m.includes("gpt") || m.includes("o1") || m.includes("o3"))
-    return "openai";
-  if (e.includes("generativelanguage") || e.includes("gemini") || m.includes("gemini"))
-    return "gemini";
-  if (e.includes("groq") || m.includes("llama")) return "groq";
-  if (e.includes("deepseek") || m.includes("deepseek")) return "deepseek";
-  if (e.includes("openrouter")) return "openrouter";
-  if (e.includes("ollama") || e.includes("11434")) return "ollama";
+  if (m.includes("claude")) return "anthropic";
+  if (m.includes("gpt") || m.includes("o1") || m.includes("o3")) return "openai";
+  if (m.includes("gemini")) return "gemini";
+  if (m.includes("llama")) return "groq";
+  if (m.includes("deepseek")) return "deepseek";
   return "custom";
 }
 
@@ -4207,7 +4568,17 @@ export async function runCoreBlowReActLoop(
     });
     if (discovered) {
       providerUrl = discovered.providerUrl;
-      model = !model || model === "coding" || model === "deep" ? discovered.model : model;
+      const isPlaceholderModel =
+        !model ||
+        model === "coding" ||
+        model === "deep" ||
+        model.toLowerCase() === "coreblow/native";
+      const hasProviderPrefixForDiscovered = Boolean(
+        model &&
+        discovered.model &&
+        model.toLowerCase().endsWith(`/${discovered.model.toLowerCase()}`),
+      );
+      model = isPlaceholderModel || hasProviderPrefixForDiscovered ? discovered.model : model;
       if (providerUrl.includes("openrouter.ai")) {
         model = normalizeOpenRouterModelId(model);
       }

@@ -4,6 +4,17 @@ import { buildNvidiaProvider } from "./provider-catalog.js";
 
 const PROVIDER_ID = "nvidia";
 
+export function normalizeNvidiaModelId(modelId: string): string {
+  const trimmed = modelId.trim();
+  if (!trimmed) {
+    return trimmed;
+  }
+  if (trimmed.includes("/")) {
+    return trimmed;
+  }
+  return `${PROVIDER_ID}/${trimmed}`;
+}
+
 function buildNvidiaCatalogModels() {
   return buildNvidiaProvider().models.map((model) => ({
     provider: PROVIDER_ID,
@@ -51,6 +62,7 @@ export default defineSingleProviderPluginEntry({
     catalog: {
       buildProvider: buildNvidiaProvider,
     },
+    normalizeModelId: ({ modelId }) => normalizeNvidiaModelId(modelId),
     augmentModelCatalog: buildNvidiaCatalogModels,
     wizard: {
       setup: {

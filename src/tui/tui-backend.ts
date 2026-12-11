@@ -5,6 +5,22 @@ import type {
 } from "../gateway/protocol/index.js";
 import type { ResponseUsageMode, SessionInfo, SessionScope, TuiOptions } from "./tui-types.js";
 
+export type TuiPermissionMode = "manual" | "acceptEdits" | "plan" | "auto";
+
+export type TuiSessionPatchParams = SessionsPatchParams & {
+  permissionMode?: TuiPermissionMode | null;
+  persona?: string | null;
+};
+
+export type ChatSideResultPayload = {
+  kind?: string;
+  runId?: string;
+  sessionKey?: string;
+  question?: string;
+  text?: string;
+  isError?: boolean;
+};
+
 export type ChatSendOptions = {
   sessionKey: string;
   sessionId?: string | null;
@@ -136,8 +152,16 @@ export type TuiBackend = {
   loadHistory: (opts: { sessionKey: string; limit?: number }) => Promise<unknown>;
   listSessions: (opts?: SessionsListParams) => Promise<TuiSessionList>;
   listAgents: () => Promise<TuiAgentsList>;
-  patchSession: (opts: SessionsPatchParams) => Promise<SessionsPatchResult>;
+  patchSession: (opts: TuiSessionPatchParams) => Promise<SessionsPatchResult>;
   resetSession: (key: string, reason?: "new" | "reset") => Promise<unknown>;
+  setPermissionMode?: (
+    sessionKey: string,
+    mode: TuiPermissionMode | null,
+  ) => TuiPermissionMode | undefined;
+  getPermissionMode?: (sessionKey: string) => TuiPermissionMode | undefined;
+  setPersona?: (sessionKey: string, persona: string | null) => string | undefined;
+  getPersona?: (sessionKey: string) => string | undefined;
+  goalExecuteCommand?: (opts: { sessionId: string; rawArgs: string }) => Promise<string>;
   getStatus?: () => Promise<unknown>;
   getGatewayStatus: () => Promise<unknown>;
   listModels: () => Promise<TuiModelChoice[]>;

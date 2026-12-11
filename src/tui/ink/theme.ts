@@ -2,6 +2,14 @@ import { execSync } from "node:child_process";
 import process from "node:process";
 import chalk from "chalk";
 
+export type SkinName = "auto" | "dark" | "light" | "ocean" | "mono";
+
+export type SkinMetadata = {
+  name: SkinName;
+  label: string;
+  description: string;
+};
+
 export type InkPalette = {
   text: string | undefined;
   dim: string;
@@ -14,6 +22,42 @@ export type InkPalette = {
   userBg: string;
   userText: string | undefined;
 };
+
+export const AVAILABLE_SKINS: readonly SkinName[] = [
+  "auto",
+  "dark",
+  "light",
+  "ocean",
+  "mono",
+] as const;
+
+export const SKIN_METADATA: readonly SkinMetadata[] = [
+  {
+    name: "auto",
+    label: "Auto",
+    description: "Adaptive palette following terminal and OS appearance",
+  },
+  {
+    name: "dark",
+    label: "Dark",
+    description: "Warm orange accent palette tuned for dark terminals",
+  },
+  {
+    name: "light",
+    label: "Light",
+    description: "High-contrast warm orange palette tuned for light terminals",
+  },
+  {
+    name: "ocean",
+    label: "Ocean",
+    description: "Cool cyan and emerald palette with deep slate highlights",
+  },
+  {
+    name: "mono",
+    label: "Mono",
+    description: "Minimalist monochrome grayscale palette",
+  },
+] as const;
 
 export const inkLightPalette: InkPalette = {
   text: undefined,
@@ -41,6 +85,32 @@ export const inkDarkPalette: InkPalette = {
   userText: undefined,
 };
 
+export const inkOceanPalette: InkPalette = {
+  text: undefined,
+  dim: "#64748B",
+  border: "#0284C7",
+  accent: "#0EA5E9",
+  accentSoft: "#0369A1",
+  success: "#10B981",
+  error: "#EF4444",
+  link: "#38BDF8",
+  userBg: "#0F172A",
+  userText: undefined,
+};
+
+export const inkMonoPalette: InkPalette = {
+  text: undefined,
+  dim: "#71717A",
+  border: "#71717A",
+  accent: "#8A8A93",
+  accentSoft: "#6E6E77",
+  success: "#71717A",
+  error: "#9CA3AF",
+  link: "#71717A",
+  userBg: "#27272A",
+  userText: undefined,
+};
+
 let cachedMacOsStyle: string | null | undefined = undefined;
 
 export function getMacOsInterfaceStyle(): string | null {
@@ -63,6 +133,19 @@ export function getMacOsInterfaceStyle(): string | null {
     cachedMacOsStyle = "Light";
     return "Light";
   }
+}
+
+export function isValidSkinName(value: string): value is SkinName {
+  const normalized = value.trim().toLowerCase();
+  return (AVAILABLE_SKINS as readonly string[]).includes(normalized);
+}
+
+export function listAvailableSkins(): readonly SkinName[] {
+  return AVAILABLE_SKINS;
+}
+
+export function listSkinMetadata(): readonly SkinMetadata[] {
+  return SKIN_METADATA;
 }
 
 /**
@@ -106,18 +189,10 @@ export function detectLightMode(
   return false;
 }
 
-export function resolveInkPalette(
+function buildAdaptivePalette(
   env: NodeJS.ProcessEnv = process.env,
   macOsStyle?: string | null,
 ): InkPalette {
-  const explicit = env.COREBLOW_THEME?.trim().toLowerCase();
-  if (explicit === "light") {
-    return inkLightPalette;
-  }
-  if (explicit === "dark") {
-    return inkDarkPalette;
-  }
-
   // When COREBLOW_THEME is not explicitly forced, macOS AppleInterfaceStyle="Dark"
   // can still coexist with a light terminal window if COLORFGBG is unset. Leave
   // primary foreground text undefined across all modes to inherit the terminal's native contrast.
@@ -137,7 +212,60 @@ export function resolveInkPalette(
   };
 }
 
-export function createTuiChalk(palette: InkPalette) {
+export function resolveSkinPalette(
+  skin: SkinName,
+  env: NodeJS.ProcessEnv = process.env,
+  macOsStyle?: string | null,
+): InkPalette {
+  switch (skin) {
+    case "light":
+      return { ...inkLightPalette };
+    case "dark":
+      return { ...inkDarkPalette };
+    case "ocean":
+      return { ...inkOceanPalette };
+    case "mono":
+      return { ...inkMonoPalette };
+    case "auto":
+    default:
+      return buildAdaptivePalette(env, macOsStyle);
+  }
+}
+
+export function resolveInkPalette(
+  env: NodeJS.ProcessEnv = process.env,
+  macOsStyle?: string | null,
+): InkPalette {
+  const explicit = env.COREBLOW_THEME?.trim().toLowerCase();
+  if (explicit === "light") {
+    return inkLightPalette;
+  }
+  if (explicit === "dark") {
+    return inkDarkPalette;
+  }
+  if (explicit === "ocean") {
+    return inkOceanPalette;
+  }
+  if (explicit === "mono") {
+    return inkMonoPalette;
+  }
+
+  return buildAdaptivePalette(env, macOsStyle);
+}
+
+export type TuiChalk = {
+  accent: typeof chalk;
+  accentSoft: typeof chalk;
+  dim: typeof chalk;
+  text: (s: string) => string;
+  error: typeof chalk;
+  success: typeof chalk;
+  link: typeof chalk;
+  border: typeof chalk;
+  bold: typeof chalk;
+};
+
+export function createTuiChalk(palette: InkPalette): TuiChalk {
   return {
     accent: chalk.hex(palette.accent),
     accentSoft: chalk.hex(palette.accentSoft),
@@ -151,6 +279,57 @@ export function createTuiChalk(palette: InkPalette) {
   };
 }
 
+function resolveInitialSkin(env: NodeJS.ProcessEnv = process.env): SkinName {
+  const explicit = env.COREBLOW_THEME?.trim().toLowerCase();
+  if (explicit && isValidSkinName(explicit)) {
+    return explicit;
+  }
+  return "auto";
+}
+
+type SkinChangeListener = (skin: SkinName, palette: InkPalette) => void;
+
+const skinListeners = new Set<SkinChangeListener>();
+let activeSkin: SkinName = resolveInitialSkin();
+
 export const isLight = detectLightMode();
-export const inkPalette: InkPalette = resolveInkPalette();
-export const tuiChalk = createTuiChalk(inkPalette);
+export const inkPalette: InkPalette = { ...resolveInkPalette() };
+export const tuiChalk: TuiChalk = createTuiChalk(inkPalette);
+
+export function getActiveSkin(): SkinName {
+  return activeSkin;
+}
+
+export function getInkPalette(): InkPalette {
+  return inkPalette;
+}
+
+export function getTuiChalk(): TuiChalk {
+  return tuiChalk;
+}
+
+export function setActiveSkin(name: SkinName): InkPalette {
+  const normalized = name.trim().toLowerCase();
+  if (!isValidSkinName(normalized)) {
+    throw new Error(`Unknown skin "${name}". Available skins: ${AVAILABLE_SKINS.join(", ")}.`);
+  }
+  activeSkin = normalized;
+  const nextPalette = resolveSkinPalette(normalized);
+  Object.assign(inkPalette, nextPalette);
+  Object.assign(tuiChalk, createTuiChalk(inkPalette));
+  for (const listener of skinListeners) {
+    try {
+      listener(activeSkin, inkPalette);
+    } catch {
+      // Ignore listener errors so skin updates remain atomic
+    }
+  }
+  return inkPalette;
+}
+
+export function subscribeSkinChange(listener: SkinChangeListener): () => void {
+  skinListeners.add(listener);
+  return () => {
+    skinListeners.delete(listener);
+  };
+}

@@ -9,31 +9,183 @@ import {
 import { loadConfig, resolveGatewayPort } from "../../config/config.js";
 import { DEFAULT_GATEWAY_PORT } from "../../config/paths.js";
 import { isGatewayReachable } from "../tui-backend.js";
-import { inkPalette } from "./theme.js";
+import { getInkPalette } from "./theme.js";
+
+export type BotChannelProbeResult = {
+  ok: boolean;
+  status: string;
+  latencyMs?: number;
+  error?: string;
+  gatewayOnline?: boolean;
+};
+
+export type BotChannelProbeFn = (
+  channel: BotChannelStatus,
+  gatewayUrl: string,
+) => Promise<BotChannelProbeResult>;
 
 export interface BotsModalProps {
   onClose: () => void;
   initialChannels?: BotChannelStatus[];
   isActive?: boolean;
+  probeChannel?: BotChannelProbeFn;
+}
+
+type CoreHubChannelPayload = {
+  ok?: boolean;
+  channels?: Array<{
+    platform?: string;
+    id?: string;
+    name?: string;
+    enabled?: boolean;
+    status?: string;
+    error?: string;
+  }>;
+  error?: string;
+};
+
+/**
+ * Probes live Gateway channel health via `GET /api/corehub/channels` with timeout
+ * and graceful offline/authorization error reporting.
+ */
+export async function probeGatewayChannelStatus(
+  channel: BotChannelStatus,
+  gatewayUrl: string,
+  opts?: { timeoutMs?: number; fetchImpl?: typeof fetch },
+): Promise<BotChannelProbeResult> {
+  const timeoutMs = opts?.timeoutMs ?? 2500;
+  const fetchImpl = opts?.fetchImpl ?? fetch;
+  const startedAt = Date.now();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const baseUrl = gatewayUrl.replace(/\/+$/, "");
+    const response = await fetchImpl(`${baseUrl}/api/corehub/channels`, {
+      method: "GET",
+      headers: { Accept: "application/json" },
+      signal: controller.signal,
+    });
+    const latencyMs = Math.max(0, Date.now() - startedAt);
+
+    if (response.status === 401 || response.status === 403) {
+      return {
+        ok: false,
+        status: "unauthorized",
+        latencyMs,
+        gatewayOnline: true,
+        error: "Gateway reachable, but channel probe requires authorization",
+      };
+    }
+
+    if (!response.ok) {
+      return {
+        ok: false,
+        status: "error",
+        latencyMs,
+        gatewayOnline: true,
+        error: `Gateway returned HTTP ${response.status}`,
+      };
+    }
+
+    const payload = (await response.json().catch(() => ({}))) as CoreHubChannelPayload;
+    const rows = Array.isArray(payload.channels) ? payload.channels : [];
+    const matched = rows.find(
+      (row) =>
+        row.platform?.toLowerCase() === channel.id.toLowerCase() ||
+        row.id?.toLowerCase() === channel.id.toLowerCase(),
+    );
+
+    if (matched) {
+      const liveStatus = matched.status ?? (matched.enabled ? "active" : "standby");
+      if (liveStatus === "unconfigured") {
+        return {
+          ok: false,
+          status: "unconfigured",
+          latencyMs,
+          gatewayOnline: true,
+          error: "No credentials configured on Gateway",
+        };
+      }
+      if (liveStatus === "error") {
+        return {
+          ok: false,
+          status: "error",
+          latencyMs,
+          gatewayOnline: true,
+          error: matched.error ?? "Channel reported an error on Gateway",
+        };
+      }
+      return {
+        ok: true,
+        status: liveStatus,
+        latencyMs,
+        gatewayOnline: true,
+      };
+    }
+
+    if (channel.id === "webchat") {
+      return {
+        ok: true,
+        status: "online",
+        latencyMs,
+        gatewayOnline: true,
+      };
+    }
+
+    return {
+      ok: channel.configured && channel.enabled,
+      status: channel.status,
+      latencyMs,
+      gatewayOnline: true,
+      error: channel.configured ? undefined : "Channel not registered on Gateway",
+    };
+  } catch (err) {
+    const latencyMs = Math.max(0, Date.now() - startedAt);
+    const isAbort =
+      (err instanceof Error && err.name === "AbortError") ||
+      (typeof err === "object" &&
+        err !== null &&
+        "name" in err &&
+        (err as { name?: unknown }).name === "AbortError");
+    if (isAbort) {
+      return {
+        ok: false,
+        status: "timeout",
+        latencyMs,
+        gatewayOnline: false,
+        error: `Gateway probe timed out after ${timeoutMs}ms`,
+      };
+    }
+    const detail = err instanceof Error ? err.message : String(err);
+    return {
+      ok: false,
+      status: "offline",
+      latencyMs,
+      gatewayOnline: false,
+      error: detail ? `Gateway unreachable (${detail})` : "Gateway offline",
+    };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export const BotsModal: React.FC<BotsModalProps> = ({
   onClose,
   initialChannels,
   isActive = true,
+  probeChannel,
 }) => {
+  const palette = getInkPalette();
   const unmountedRef = useRef(false);
-  const testTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const probeSeqRef = useRef(0);
   useEffect(() => {
     unmountedRef.current = false;
     return () => {
       unmountedRef.current = true;
-      if (testTimerRef.current) {
-        clearTimeout(testTimerRef.current);
-        testTimerRef.current = null;
-      }
     };
   }, []);
+
   const [channels, setChannels] = useState<BotChannelStatus[]>(
     () => initialChannels || getSyncBotChannelsStatus(),
   );
@@ -81,20 +233,48 @@ export const BotsModal: React.FC<BotsModalProps> = ({
     [refreshChannels],
   );
 
-  // Send test ping
-  const testChannel = useCallback((ch: BotChannelStatus) => {
-    setStatusNotice(`Probing ${ch.name} connection health...`);
-    if (testTimerRef.current) {
-      clearTimeout(testTimerRef.current);
-    }
-    testTimerRef.current = setTimeout(() => {
-      testTimerRef.current = null;
-      if (unmountedRef.current) return;
-      setStatusNotice(
-        `✓ ${ch.name}: Connection ${ch.status} · Loop-guard: ${ch.loopProtection}${ch.lastError ? ` · Error: ${ch.lastError}` : ""}`,
-      );
-    }, 400);
-  }, []);
+  // Live Gateway health / channel status probe
+  const testChannel = useCallback(
+    async (ch: BotChannelStatus) => {
+      const seq = probeSeqRef.current + 1;
+      probeSeqRef.current = seq;
+      const gatewayUrl = `http://127.0.0.1:${gatewayPort}`;
+      setStatusNotice(`Probing ${ch.name} via Gateway :${gatewayPort}...`);
+
+      const runner = probeChannel ?? probeGatewayChannelStatus;
+      let result: BotChannelProbeResult;
+      try {
+        result = await runner(ch, gatewayUrl);
+      } catch (err) {
+        result = {
+          ok: false,
+          status: "error",
+          gatewayOnline: false,
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
+
+      if (unmountedRef.current || probeSeqRef.current !== seq) {
+        return;
+      }
+
+      if (typeof result.gatewayOnline === "boolean") {
+        setGatewayOnline(result.gatewayOnline);
+      }
+
+      const latencyPart = typeof result.latencyMs === "number" ? ` (${result.latencyMs}ms)` : "";
+      if (result.ok) {
+        setStatusNotice(
+          `✓ ${ch.name}: ${result.status}${latencyPart} · Loop-guard: ${ch.loopProtection}${ch.lastError ? ` · Error: ${ch.lastError}` : ""}`,
+        );
+      } else {
+        setStatusNotice(
+          `✗ ${ch.name}: ${result.status}${latencyPart}${result.error ? ` · ${result.error}` : ""}`,
+        );
+      }
+    },
+    [gatewayPort, probeChannel],
+  );
 
   // Pairing code / flow
   const pairChannel = useCallback((ch: BotChannelStatus) => {
@@ -111,12 +291,12 @@ export const BotsModal: React.FC<BotsModalProps> = ({
       if (gatewayOnline) {
         setStatusNotice("Stopping Gateway service...");
         const { runDaemonStop } = await import("../../cli/daemon-cli/runners.js");
-        await runDaemonStop({ json: true } as any);
+        await runDaemonStop({ json: true });
         setStatusNotice("Gateway daemon stopped.");
       } else {
         setStatusNotice("Starting Gateway 24/7 background service...");
         const { runDaemonStart } = await import("../../cli/daemon-cli/runners.js");
-        await runDaemonStart({ json: true } as any);
+        await runDaemonStart({ json: true });
         setStatusNotice("Gateway daemon started.");
       }
       await refreshChannels();
@@ -138,7 +318,7 @@ export const BotsModal: React.FC<BotsModalProps> = ({
       }
 
       if (input === "t" && activeChannel) {
-        testChannel(activeChannel);
+        void testChannel(activeChannel);
         return;
       }
 
@@ -168,34 +348,34 @@ export const BotsModal: React.FC<BotsModalProps> = ({
     <Box
       flexDirection="column"
       borderStyle="round"
-      borderColor={inkPalette.accent}
+      borderColor={palette.accent}
       paddingX={2}
       paddingY={1}
       width={76}
     >
       <Box justifyContent="space-between">
-        <Text bold color={inkPalette.accent}>
-          CoreBlow 24/7 Bot Messaging & Gateway
+        <Text bold color={palette.accent}>
+          CoreBlow 24/7 Bot Messaging &amp; Gateway
         </Text>
-        <Text color={gatewayOnline ? inkPalette.success : inkPalette.dim}>
+        <Text color={gatewayOnline ? palette.success : palette.dim}>
           ● Gateway :{gatewayPort} {gatewayOnline ? "online" : "offline"}
         </Text>
       </Box>
 
       {statusNotice && (
         <Box marginY={0}>
-          <Text color={inkPalette.link}>{statusNotice}</Text>
+          <Text color={palette.link}>{statusNotice}</Text>
         </Box>
       )}
 
       {pairingNotice && (
         <Box marginY={0}>
-          <Text color={inkPalette.accentSoft}>{pairingNotice}</Text>
+          <Text color={palette.accentSoft}>{pairingNotice}</Text>
         </Box>
       )}
 
       <Box flexDirection="column" marginY={1}>
-        <Text color={inkPalette.dim}>
+        <Text color={palette.dim}>
           Connected messaging channels with automatic bot loop-protection:
         </Text>
       </Box>
@@ -212,31 +392,31 @@ export const BotsModal: React.FC<BotsModalProps> = ({
                 : "○ offline";
           const statusColor: string =
             ch.status === "online"
-              ? inkPalette.success
+              ? palette.success
               : ch.status === "pairing"
-                ? inkPalette.accentSoft
-                : inkPalette.dim;
+                ? palette.accentSoft
+                : palette.dim;
           const enabledLabel = ch.enabled ? "[enabled]" : "[disabled]";
 
           return (
             <Box key={ch.id} flexDirection="column" marginY={0}>
               <Box justifyContent="space-between">
                 <Box>
-                  <Text color={isSelected ? inkPalette.accent : inkPalette.dim}>
+                  <Text color={isSelected ? palette.accent : palette.dim}>
                     {isSelected ? "❯ " : "  "}
                   </Text>
-                  <Text bold={isSelected} color={inkPalette.text}>
+                  <Text bold={isSelected} color={palette.text}>
                     {ch.name}
                   </Text>
-                  {ch.identity && <Text color={inkPalette.dim}> ({ch.identity})</Text>}
+                  {ch.identity && <Text color={palette.dim}> ({ch.identity})</Text>}
                 </Box>
                 <Box>
                   <Text color={statusColor}>{statusIcon} </Text>
-                  <Text color={ch.enabled ? inkPalette.link : inkPalette.dim}>{enabledLabel}</Text>
+                  <Text color={ch.enabled ? palette.link : palette.dim}>{enabledLabel}</Text>
                 </Box>
               </Box>
               <Box paddingLeft={4}>
-                <Text color={inkPalette.dim}>
+                <Text color={palette.dim}>
                   Loop Guard: {ch.loopProtection} · Configured: {ch.configured ? "yes" : "no"}
                 </Text>
               </Box>
@@ -249,28 +429,28 @@ export const BotsModal: React.FC<BotsModalProps> = ({
       <Box
         borderStyle="single"
         borderTop
-        borderColor={inkPalette.border}
+        borderColor={palette.border}
         marginTop={1}
         justifyContent="space-between"
       >
-        <Text color={inkPalette.dim}>
-          <Text bold color={inkPalette.text}>
+        <Text color={palette.dim}>
+          <Text bold color={palette.text}>
             Space
           </Text>
           : Enable/Disable ·{" "}
-          <Text bold color={inkPalette.text}>
+          <Text bold color={palette.text}>
             p
           </Text>
           : Pair ·{" "}
-          <Text bold color={inkPalette.text}>
+          <Text bold color={palette.text}>
             t
           </Text>
-          : Test ·{" "}
-          <Text bold color={inkPalette.text}>
+          : Probe ·{" "}
+          <Text bold color={palette.text}>
             g
           </Text>
           : Gateway Toggle ·{" "}
-          <Text bold color={inkPalette.text}>
+          <Text bold color={palette.text}>
             Esc
           </Text>
           : Close

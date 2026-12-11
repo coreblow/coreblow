@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   draftGoalContractText,
   evaluateGoalTurn,
+  executeGoalCommand,
   GOAL_GATE_OUTPUT_TAIL_CHARS,
   GOAL_JUDGE_MAX_TOKENS,
   GoalContractStore,
@@ -129,17 +130,193 @@ describe("persistent /goal loop (CoreFlow 5-Gate Judge)", () => {
   });
 
   it("parses /goal subcommands cleanly", () => {
+    expect(parseGoalCommand("")).toEqual({ action: "status" });
     expect(parseGoalCommand("status")).toEqual({ action: "status" });
+    expect(parseGoalCommand("show")).toEqual({ action: "show" });
+    expect(parseGoalCommand("subgoals")).toEqual({ action: "subgoals" });
+    expect(parseGoalCommand("subgoals list")).toEqual({ action: "subgoals" });
+    expect(parseGoalCommand("add All unit tests pass")).toEqual({
+      action: "add",
+      criterion: "All unit tests pass",
+    });
+    expect(parseGoalCommand("add")).toEqual({
+      action: "error",
+      message: "Usage: /goal add <criterion>",
+    });
+    expect(parseGoalCommand("remove 2")).toEqual({ action: "remove", target: 2 });
+    expect(parseGoalCommand("remove all")).toEqual({ action: "remove", target: "all" });
+    expect(parseGoalCommand("remove ALL")).toEqual({ action: "remove", target: "all" });
+    expect(parseGoalCommand("remove")).toEqual({
+      action: "error",
+      message: "Usage: /goal remove <N|all>",
+    });
+    expect(parseGoalCommand("remove 0")).toEqual({
+      action: "error",
+      message: "Usage: /goal remove <N|all>",
+    });
+    expect(parseGoalCommand("remove abc")).toEqual({
+      action: "error",
+      message: "Usage: /goal remove <N|all>",
+    });
+    expect(parseGoalCommand("gate add pnpm check")).toEqual({
+      action: "gate_add",
+      command: "pnpm check",
+    });
+    expect(parseGoalCommand("gate add")).toEqual({
+      action: "error",
+      message: "Usage: /goal gate add <cmd>",
+    });
+    expect(parseGoalCommand("gate")).toEqual({
+      action: "error",
+      message: "Usage: /goal gate add <cmd>",
+    });
+    expect(parseGoalCommand("pause")).toEqual({ action: "pause" });
+    expect(parseGoalCommand("pause waiting for review")).toEqual({
+      action: "pause",
+      reason: "waiting for review",
+    });
+    expect(parseGoalCommand("resume")).toEqual({ action: "resume" });
+    expect(parseGoalCommand("unwait")).toEqual({ action: "unwait" });
     expect(parseGoalCommand("cancel")).toEqual({ action: "cancel" });
+    expect(parseGoalCommand("clear")).toEqual({ action: "cancel" });
+    expect(parseGoalCommand("stop")).toEqual({ action: "cancel" });
     expect(parseGoalCommand("wait 4242")).toEqual({ action: "wait", pid: 4242 });
+    expect(parseGoalCommand("wait abc")).toEqual({
+      action: "error",
+      message: "Usage: /goal wait <pid>",
+    });
     expect(parseGoalCommand("draft Build Tool Search")).toEqual({
       action: "draft",
       objective: "Build Tool Search",
+    });
+    expect(parseGoalCommand("-- pause and check tests")).toEqual({
+      action: "set",
+      objective: "pause and check tests",
+    });
+    expect(parseGoalCommand("--")).toEqual({
+      action: "error",
+      message: "Usage: /goal -- <objective>",
     });
     expect(parseGoalCommand("Implement Phase 3")).toEqual({
       action: "set",
       objective: "Implement Phase 3",
     });
+    // Sentences starting with single-word commands remain objectives
+    expect(parseGoalCommand("Show full coverage report")).toEqual({
+      action: "set",
+      objective: "Show full coverage report",
+    });
+    expect(parseGoalCommand("Waiting for deploy script to finish")).toEqual({
+      action: "set",
+      objective: "Waiting for deploy script to finish",
+    });
     expect(draftGoalContractText("Ship it").gateCommands).toEqual(["corepack pnpm check"]);
+  });
+
+  it("executes show, add, remove, subgoals, gate add, pause, resume, and unwait end-to-end", () => {
+    const { store } = makeStore();
+    const sessionId = "sess-subcommands";
+    const run = (rawArgs: string) => executeGoalCommand({ rawArgs, sessionId, store });
+
+    try {
+      // No active contract edge cases
+      expect(run("show")).toContain("No active or recent /goal contract");
+      expect(run("subgoals")).toContain("No active or recent /goal contract");
+      expect(run("add First criterion")).toContain("Run `/goal <objective>` first");
+      expect(run("remove 1")).toContain("No active or recent /goal contract");
+      expect(run("gate add pnpm test")).toContain("Run `/goal <objective>` first");
+      expect(run("pause")).toContain("No /goal contract found to pause");
+      expect(run("resume")).toContain("No /goal contract found to resume");
+      expect(run("unwait")).toContain("No /goal contract found");
+
+      // Create goal
+      const activated = run("Ship CoreBlow embedded loop");
+      expect(activated).toContain("Activated:");
+      expect(activated).toContain("Ship CoreBlow embedded loop");
+
+      // Empty subgoals & show
+      expect(run("subgoals")).toContain("No subgoals or acceptance criteria defined");
+      const emptyShow = run("show");
+      expect(emptyShow).toContain("Acceptance criteria: (none)");
+      expect(emptyShow).toContain("Gate commands: (none)");
+
+      // Add criteria
+      const added1 = run("add Unit tests pass");
+      expect(added1).toContain("Added criterion #1: Unit tests pass");
+      expect(added1).toContain("1. [ ] Unit tests pass");
+      const added2 = run("add Zero tsgo errors");
+      expect(added2).toContain("Added criterion #2: Zero tsgo errors");
+      expect(added2).toContain("2. [ ] Zero tsgo errors");
+
+      // Subgoals lists numbered checklist
+      const subgoals = run("subgoals");
+      expect(subgoals).toContain("1. [ ] Unit tests pass");
+      expect(subgoals).toContain("2. [ ] Zero tsgo errors");
+
+      // Add gate commands + duplicate protection
+      const gate1 = run("gate add pnpm check");
+      expect(gate1).toContain("Added gate command #1: pnpm check");
+      const gateDup = run("gate add pnpm check");
+      expect(gateDup).toContain("Gate command already configured: pnpm check");
+      const gate2 = run("gate add pnpm test");
+      expect(gate2).toContain("Added gate command #2: pnpm test");
+
+      // Show displays criteria + gates
+      const fullShow = run("show");
+      expect(fullShow).toContain("1. Unit tests pass");
+      expect(fullShow).toContain("2. Zero tsgo errors");
+      expect(fullShow).toContain("1. pnpm check");
+      expect(fullShow).toContain("2. pnpm test");
+
+      // Remove out-of-range, remove #1, remove all
+      expect(run("remove 9")).toContain("Criterion #9 not found (1..2 available)");
+      const removed1 = run("remove 1");
+      expect(removed1).toContain("Removed criterion #1: Unit tests pass");
+      expect(store.getLatestForSession(sessionId)?.acceptanceCriteria).toEqual([
+        "Zero tsgo errors",
+      ]);
+      const removedAll = run("remove all");
+      expect(removedAll).toContain("Removed all 1 acceptance criteria");
+      expect(store.getLatestForSession(sessionId)?.acceptanceCriteria).toEqual([]);
+      expect(run("remove 1")).toContain("No acceptance criteria to remove");
+
+      // Pause with reason + resume clears pauseReason & breaker counters
+      const latestBeforePause = store.getLatestForSession(sessionId)!;
+      store.update(latestBeforePause.id, {
+        consecutiveParseFailures: 2,
+        consecutiveTransportFailures: 4,
+      });
+      const paused = run("pause Waiting on API token");
+      expect(paused).toContain("(paused,");
+      expect(paused).toContain("Reason: Waiting on API token");
+      const resumed = run("resume");
+      expect(resumed).toContain("Resumed:");
+      expect(resumed).toContain("(active,");
+      const afterResume = store.getLatestForSession(sessionId)!;
+      expect(afterResume.status).toBe("active");
+      expect(afterResume.pauseReason).toBeNull();
+      expect(afterResume.consecutiveParseFailures).toBe(0);
+      expect(afterResume.consecutiveTransportFailures).toBe(0);
+
+      // Unwait when not waiting
+      expect(run("unwait")).toContain("is not waiting");
+
+      // Wait + unwait
+      const waiting = run("wait 12345");
+      expect(waiting).toContain("(waiting,");
+      expect(waiting).toContain("Waiting PID: 12345");
+      const unwaited = run("unwait");
+      expect(unwaited).toContain("Cleared wait state:");
+      expect(unwaited).toContain("(active,");
+      expect(store.getLatestForSession(sessionId)?.waitPid).toBeNull();
+
+      // Cancel prevents pause & resume
+      const cancelled = run("cancel");
+      expect(cancelled).toContain("(cancelled,");
+      expect(run("pause")).toContain("already cancelled and cannot be paused");
+      expect(run("resume")).toContain("is cancelled and cannot be resumed");
+    } finally {
+      store.close();
+    }
   });
 });

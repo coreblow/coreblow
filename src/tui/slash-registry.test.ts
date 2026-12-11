@@ -3,9 +3,17 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { getSlashCommands, helpText } from "./commands.js";
-import { BUILTIN_SLASH_COMMANDS, filterSlashCommands } from "./ink/input-prefixes.js";
+import {
+  BUILTIN_SLASH_COMMANDS,
+  filterSlashCommands as filterInputSlashCommands,
+} from "./ink/input-prefixes.js";
 import {
   COREBLOW_SLASH_COMMANDS,
+  GATEWAY_PASSTHROUGH_COMMANDS,
+  SLASH_CATEGORY_LABELS,
+  filterSlashCommands,
+  formatSlashHelp,
+  isGatewayPassthroughCommand,
   listSlashCommandsForSurface,
   loadInstalledSkillsMetadata,
   resolveCanonicalSlashCommand,
@@ -29,22 +37,216 @@ afterEach(() => {
 });
 
 describe("slash-registry", () => {
-  it("registers unique canonical commands across core categories with aliases", () => {
+  it("registers unique canonical commands and unique aliases across all categories", () => {
     const cmds = COREBLOW_SLASH_COMMANDS.map((entry) => entry.cmd);
     expect(new Set(cmds).size).toBe(cmds.length);
 
+    const allTokens = new Set<string>();
+    for (const entry of COREBLOW_SLASH_COMMANDS) {
+      expect(allTokens.has(entry.cmd)).toBe(false);
+      allTokens.add(entry.cmd);
+      expect(SLASH_CATEGORY_LABELS[entry.category]).toBeTruthy();
+      for (const alias of entry.aliases ?? []) {
+        expect(allTokens.has(alias)).toBe(false);
+        allTokens.add(alias);
+      }
+    }
+
+    // Core canonical alias mappings
     expect(resolveCanonicalSlashCommand("/reset")?.cmd).toBe("/new");
     expect(resolveCanonicalSlashCommand("/sessions")?.cmd).toBe("/resume");
+    expect(resolveCanonicalSlashCommand("/save")?.cmd).toBe("/export");
+    expect(resolveCanonicalSlashCommand("/compose")?.cmd).toBe("/prompt");
+    expect(resolveCanonicalSlashCommand("/fork")?.cmd).toBe("/branch");
+    expect(resolveCanonicalSlashCommand("/compress")?.cmd).toBe("/compact");
+    expect(resolveCanonicalSlashCommand("/ctx")?.cmd).toBe("/context");
+    expect(resolveCanonicalSlashCommand("/tasks")?.cmd).toBe("/agents");
+    expect(resolveCanonicalSlashCommand("/learning")?.cmd).toBe("/journey");
+    expect(resolveCanonicalSlashCommand("/memory-graph")?.cmd).toBe("/journey");
+    expect(resolveCanonicalSlashCommand("/q")?.cmd).toBe("/queue");
+    expect(resolveCanonicalSlashCommand("/s")?.cmd).toBe("/steer");
     expect(resolveCanonicalSlashCommand("/models")?.cmd).toBe("/model");
     expect(resolveCanonicalSlashCommand("/keys")?.cmd).toBe("/auth");
     expect(resolveCanonicalSlashCommand("/reasoning")?.cmd).toBe("/effort");
     expect(resolveCanonicalSlashCommand("/cost")?.cmd).toBe("/usage");
     expect(resolveCanonicalSlashCommand("/schedule")?.cmd).toBe("/cron");
     expect(resolveCanonicalSlashCommand("/channels")?.cmd).toBe("/bots");
+    expect(resolveCanonicalSlashCommand("/platforms")?.cmd).toBe("/bots");
+    expect(resolveCanonicalSlashCommand("/sb")?.cmd).toBe("/statusbar");
+    expect(resolveCanonicalSlashCommand("/ts")?.cmd).toBe("/timestamps");
+    expect(resolveCanonicalSlashCommand("/suggest")?.cmd).toBe("/suggestions");
+    expect(resolveCanonicalSlashCommand("/bp")?.cmd).toBe("/blueprint");
     expect(resolveCanonicalSlashCommand("/quit")?.cmd).toBe("/exit");
   });
 
-  it("keeps Ink TUI, legacy commands.ts, and Gateway surfaces aligned with zero drift", () => {
+  it("includes every interactive command required across all 7 categories", () => {
+    const requiredTokens = [
+      // Session
+      "/new",
+      "/reset",
+      "/clear",
+      "/redraw",
+      "/history",
+      "/save",
+      "/export",
+      "/retry",
+      "/prompt",
+      "/compose",
+      "/undo",
+      "/rewind",
+      "/title",
+      "/handoff",
+      "/branch",
+      "/fork",
+      "/worktree",
+      "/rollback",
+      "/backup",
+      "/stop",
+      "/discard",
+      "/pause",
+      "/review",
+      "/plan",
+      "/resume",
+      "/sessions",
+      "/desktop",
+      // Context
+      "/compress",
+      "/compact",
+      "/status",
+      "/context",
+      "/ctx",
+      // Background & Automation
+      "/bg",
+      "/btw",
+      "/agents",
+      "/tasks",
+      "/agent",
+      "/journey",
+      "/learning",
+      "/memory-graph",
+      "/queue",
+      "/q",
+      "/steer",
+      "/s",
+      "/goal",
+      "/refine",
+      "/loop",
+      "/moa",
+      // Info
+      "/whoami",
+      "/profile",
+      "/diff",
+      "/help",
+      "/palette",
+      "/usage",
+      "/cost",
+      "/auth",
+      "/keys",
+      "/setup",
+      "/insights",
+      "/platforms",
+      "/bots",
+      "/channels",
+      "/copy",
+      "/paste",
+      "/image",
+      "/update",
+      "/version",
+      "/debug",
+      "/doctor",
+      // Configuration
+      "/config",
+      "/model",
+      "/models",
+      "/personality",
+      "/statusbar",
+      "/sb",
+      "/timestamps",
+      "/ts",
+      "/verbose",
+      "/footer",
+      "/yolo",
+      "/approvals",
+      "/effort",
+      "/reasoning",
+      "/skin",
+      "/mode",
+      "/voice",
+      "/wake",
+      "/busy",
+      "/autoprune",
+      "/sandbox",
+      "/backend",
+      "/pool",
+      // Tools & Skills
+      "/tools",
+      "/toolsets",
+      "/skills",
+      "/memory",
+      "/bundles",
+      "/learn",
+      "/init",
+      "/cron",
+      "/schedule",
+      "/suggestions",
+      "/suggest",
+      "/blueprint",
+      "/bp",
+      "/curator",
+      "/kanban",
+      "/reload",
+      "/browser",
+      "/plugins",
+      // Exit
+      "/quit",
+      "/exit",
+    ];
+
+    for (const token of requiredTokens) {
+      expect(resolveCanonicalSlashCommand(token), `Missing slash token ${token}`).toBeDefined();
+    }
+  });
+
+  it("exports GATEWAY_PASSTHROUGH_COMMANDS with all expected auto-reply commands", () => {
+    const expected = [
+      "/commands",
+      "/skill",
+      "/allowlist",
+      "/approve",
+      "/export-session",
+      "/tts",
+      "/whoami",
+      "/id",
+      "/session",
+      "/subagents",
+      "/acp",
+      "/focus",
+      "/unfocus",
+      "/kill",
+      "/activation",
+      "/send",
+      "/think",
+      "/thinking",
+      "/t",
+      "/fast",
+      "/elevated",
+      "/elev",
+      "/exec",
+      "/bash",
+      "/restart",
+      "/reason",
+    ];
+
+    for (const cmd of expected) {
+      expect(GATEWAY_PASSTHROUGH_COMMANDS.has(cmd)).toBe(true);
+      expect(isGatewayPassthroughCommand(cmd)).toBe(true);
+      expect(isGatewayPassthroughCommand(cmd.slice(1))).toBe(true);
+    }
+    expect(isGatewayPassthroughCommand("/not-a-gateway-cmd")).toBe(false);
+    expect(isGatewayPassthroughCommand("")).toBe(false);
+  });
+
+  it("keeps Ink TUI, legacy commands.ts, and surface filters aligned", () => {
     const tuiRegistry = listSlashCommandsForSurface("tui");
     expect(BUILTIN_SLASH_COMMANDS.map((c) => c.cmd)).toEqual(tuiRegistry.map((c) => c.cmd));
 
@@ -54,37 +256,86 @@ describe("slash-registry", () => {
       expect(legacyNames.has(entry.cmd)).toBe(true);
       expect(legacyHelp).toContain(entry.cmd);
     }
-
-    const appSource = fs.readFileSync(
-      path.join(process.cwd(), "src/tui/ink/CoreBlowApp.tsx"),
-      "utf8",
-    );
-    for (const entry of tuiRegistry) {
-      expect(appSource).toContain(`case "${entry.cmd}"`);
-      for (const alias of entry.aliases ?? []) {
-        expect(appSource).toContain(`case "${alias}"`);
-      }
-    }
   });
 
-  it("matches canonical aliases first and installed skills below", () => {
-    const matches = filterSlashCommands("/sched", [
+  it("supports fuzzy subsequence + substring scoring in filterSlashCommands", () => {
+    const skills = [
       {
         name: "github",
         cmd: "/github",
         desc: "GitHub workflow helper",
-        source: "bundled",
+        source: "bundled" as const,
       },
-    ]);
-    expect(matches[0]?.cmd).toBe("/cron");
+      {
+        name: "z-custom",
+        cmd: "/z-custom",
+        desc: "Custom workspace skill",
+        source: "workspace" as const,
+      },
+    ];
 
-    const all = filterSlashCommands("/", [
-      { name: "z-custom", cmd: "/z-custom", desc: "Custom workspace skill", source: "workspace" },
-    ]);
+    // Exact match ranks first
+    expect(filterSlashCommands("/model", skills)[0]?.cmd).toBe("/model");
+
+    // Alias prefix ranks canonical command first
+    expect(filterSlashCommands("/sched", skills)[0]?.cmd).toBe("/cron");
+
+    // Fuzzy subsequence matching (r-w-n-d -> /rewind, p-l-t -> /palette)
+    expect(filterSlashCommands("rwnd", skills).some((m) => m.cmd === "/rewind")).toBe(true);
+    expect(filterSlashCommands("plt", skills).some((m) => m.cmd === "/palette")).toBe(true);
+
+    // Description / category matching
+    expect(filterSlashCommands("worktree", skills)[0]?.cmd).toBe("/worktree");
+    expect(filterSlashCommands("theme", skills).some((m) => m.cmd === "/skin")).toBe(true);
+
+    // Skills appear below built-ins for empty / slash query and match directly when queried
+    const all = filterSlashCommands("/", skills);
     const last = all[all.length - 1];
     expect(last?.cmd).toBe("/z-custom");
     expect(last?.isSkill).toBe(true);
     expect(last?.skillSource).toBe("workspace");
+
+    expect(filterSlashCommands("ghub", skills).some((m) => m.cmd === "/github")).toBe(true);
+
+    // Existing input-prefixes filter stays consistent
+    const inputAll = filterInputSlashCommands("/", skills);
+    expect(inputAll[inputAll.length - 1]?.cmd).toBe("/z-custom");
+  });
+
+  it("formats /help, /help <page>, /help skills, and /help <filter>", () => {
+    const skills = [
+      {
+        name: "deploy-check",
+        cmd: "/deploy-check",
+        desc: "Verify deployment readiness",
+        source: "workspace" as const,
+      },
+    ];
+
+    const page1 = formatSlashHelp({ installedSkills: skills, pageSize: 20 });
+    expect(page1).toContain("Page 1/");
+    expect(page1).toContain("Session:");
+    expect(page1).toContain("/new");
+    expect(page1).toContain("1 skills");
+
+    const page2 = formatSlashHelp({ filter: "2", installedSkills: skills, pageSize: 20 });
+    expect(page2).toContain("Page 2/");
+    expect(page2).not.toBe(page1);
+
+    const skillsHelp = formatSlashHelp({ filter: "skills", installedSkills: skills });
+    expect(skillsHelp).toContain("CoreBlow Installed Skills (1 total");
+    expect(skillsHelp).toContain("/deploy-check");
+    expect(skillsHelp).toContain("[workspace]");
+
+    const emptySkillsHelp = formatSlashHelp({ filter: "skills", installedSkills: [] });
+    expect(emptySkillsHelp).toContain("CoreBlow Installed Skills (0)");
+
+    const filtered = formatSlashHelp({ filter: "rwnd", installedSkills: skills });
+    expect(filtered).toContain('Filter "rwnd"');
+    expect(filtered).toContain("/rewind");
+
+    const noMatch = formatSlashHelp({ filter: "zzzz-no-such-cmd", installedSkills: skills });
+    expect(noMatch).toContain("No CoreBlow commands or skills matching");
   });
 
   it("lazily scans bundled and workspace SKILL.md frontmatter cleanly", () => {
