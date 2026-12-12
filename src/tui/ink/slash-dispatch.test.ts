@@ -943,4 +943,117 @@ describe("slash-dispatch integration & Wave 2 CoreBlowApp wiring", () => {
     await send("\x0b", 60);
     expect(chunks.join("")).toContain("CoreBlow Command Palette");
   });
+
+  it("handles /skills modal, search, inspect, install hot-reload, pending, tap, and /skill invocation", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "coreblow-slash-skills-"));
+    try {
+      const harness = createHarness({ cwd: tmpDir });
+      harness.state.installedSkills = [
+        { name: "github", cmd: "/github", desc: "GitHub workflows", source: "bundled" },
+      ];
+      let lastSkillsTab: string | undefined;
+      const setInstalledSkillsSpy = vi.fn(harness.ctx.setInstalledSkills);
+      const ctx: SlashDispatchContext = {
+        ...harness.ctx,
+        setInstalledSkills: setInstalledSkillsSpy,
+        setSkillsInitialTab: (tab) => {
+          lastSkillsTab = tab;
+        },
+        skillsDeps: {
+          searchCoreHub: vi.fn(async () => [
+            {
+              score: 10,
+              slug: "docker-ops",
+              displayName: "Docker Ops",
+              summary: "Container debugging",
+              version: "1.1.0",
+              tapName: "corehub",
+            },
+          ]),
+          inspectCoreHub: vi.fn(async () => ({
+            ok: true as const,
+            slug: "docker-ops",
+            version: "1.1.0",
+            detail: {
+              skill: { slug: "docker-ops", displayName: "Docker Ops", createdAt: 1, updatedAt: 2 },
+              latestVersion: { version: "1.1.0", createdAt: 2 },
+            },
+            readmeExcerpt: "# Docker Ops\nInspect containers.",
+            files: ["SKILL.md"],
+            scanSummary: { scannedFiles: 1, critical: 0, warn: 0, info: 0, findings: [] },
+            alreadyInstalled: false,
+            installedVersion: null,
+          })),
+          installCoreHub: vi.fn(async () => ({
+            ok: true as const,
+            slug: "docker-ops",
+            version: "1.1.0",
+            targetDir: path.join(tmpDir, "skills", "docker-ops"),
+            detail: {
+              skill: { slug: "docker-ops", displayName: "Docker Ops", createdAt: 1, updatedAt: 2 },
+              latestVersion: { version: "1.1.0", createdAt: 2 },
+            },
+            scanSummary: { scannedFiles: 1, critical: 0, warn: 0, info: 0, findings: [] },
+          })),
+          restoreBundled: vi.fn(async () => ({
+            ok: true as const,
+            slug: "github",
+            targetDir: path.join(tmpDir, "state", "skills", "github"),
+            sha256: "abc123",
+          })),
+          listPending: vi.fn(async () => []),
+          listTaps: vi.fn(async () => []),
+        },
+      };
+
+      // Bare /skills opens modal on installed tab
+      await dispatchSlashCommand("/skills", ctx);
+      expect(harness.state.modal).toBe("skills");
+      expect(lastSkillsTab).toBe("installed");
+
+      // /skills browse opens modal on corehub tab
+      await dispatchSlashCommand("/skills browse", ctx);
+      expect(lastSkillsTab).toBe("corehub");
+
+      // /skills search combines local + CoreHub results
+      await dispatchSlashCommand("/skills search docker", ctx);
+      expect(harness.state.messages.at(-1)?.text).toContain("Available on CoreHub");
+      expect(harness.state.messages.at(-1)?.text).toContain("docker-ops");
+
+      // /skills inspect shows AST verdict and SKILL.md preview
+      await dispatchSlashCommand("/skills inspect docker-ops", ctx);
+      expect(harness.state.messages.at(-1)?.text).toContain("CLEAN");
+      expect(harness.state.messages.at(-1)?.text).toContain("Inspect containers.");
+
+      // /skills install triggers immediate setInstalledSkills hot-reload
+      setInstalledSkillsSpy.mockClear();
+      await dispatchSlashCommand("/skills install docker-ops", ctx);
+      expect(setInstalledSkillsSpy).toHaveBeenCalledTimes(1);
+      expect(harness.state.messages.at(-1)?.text).toContain('Installed "docker-ops"@1.1.0');
+
+      // /skills reset github --restore triggers restore + hot-reload
+      setInstalledSkillsSpy.mockClear();
+      await dispatchSlashCommand("/skills reset github --restore", ctx);
+      expect(setInstalledSkillsSpy).toHaveBeenCalledTimes(1);
+      expect(harness.state.messages.at(-1)?.text).toContain('Restored bundled skill "github"');
+
+      // /skills tap list displays built-in CoreHub
+      await dispatchSlashCommand("/skills tap list", ctx);
+      expect(harness.state.messages.at(-1)?.text).toContain("corehub (built-in)");
+
+      // /skill github invokes installed skill directly
+      await dispatchSlashCommand("/skill github triage open PRs", ctx);
+      expect(harness.state.sentPrompts.at(-1)?.prompt).toContain(
+        'Execute the installed CoreBlow skill "github"',
+      );
+      expect(harness.state.sentPrompts.at(-1)?.displayText).toBe("/skill github triage open PRs");
+
+      // /skill unknown-skill suggests CoreHub inspect/install
+      await dispatchSlashCommand("/skill docker-ops check logs", ctx);
+      expect(harness.state.messages.at(-1)?.role).toBe("error");
+      expect(harness.state.messages.at(-1)?.text).toContain("/skills install docker-ops");
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

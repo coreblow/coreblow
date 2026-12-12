@@ -23,7 +23,8 @@ export type TuiOptions = {
     | "sessions"
     | "cron"
     | "bots"
-    | "backend";
+    | "backend"
+    | "skills";
   backendType?: import("../execution/execution-backend.js").ExecutionBackendType;
   backendTarget?: string;
 };

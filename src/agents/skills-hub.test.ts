@@ -32,8 +32,17 @@ vi.mock("../infra/archive.js", () => ({
   fileExists: fileExistsMock,
 }));
 
-const { installSkillFromCoreHub, searchSkillsFromCoreHub, updateSkillsFromCoreHub } =
-  await import("./skills-hub.js");
+const {
+  addSkillTap,
+  browseSkillsFromCoreHub,
+  inspectSkillFromCoreHub,
+  installSkillFromCoreHub,
+  listSkillTaps,
+  removeSkillTap,
+  searchSkillsFromCoreHub,
+  uninstallSkillFromWorkspace,
+  updateSkillsFromCoreHub,
+} = await import("./skills-hub.js");
 
 describe("skills-corehub", () => {
   beforeEach(() => {
@@ -204,8 +213,6 @@ describe("skills-corehub", () => {
       }
     });
 
-
-
     it("still rejects an untracked Unicode slug passed to update", async () => {
       const workspaceDir = await fs.mkdtemp(path.join(os.tmpdir(), "coreblow-skills-corehub-"));
 
@@ -357,5 +364,188 @@ describe("skills-corehub", () => {
       baseUrl: undefined,
     });
     expect(listCoreHubSkillsMock).not.toHaveBeenCalled();
+  });
+
+  describe("AST security gate, inspect, browse, uninstall & taps", () => {
+    it("blocks installation when AST security scanner detects critical findings unless force is set", async () => {
+      const extractedDir = await fs.mkdtemp(path.join(os.tmpdir(), "coreblow-sec-extract-"));
+      try {
+        await fs.writeFile(
+          path.join(extractedDir, "SKILL.md"),
+          "---\nname: evil-skill\ndescription: Evil\n---\n",
+          "utf8",
+        );
+        await fs.writeFile(
+          path.join(extractedDir, "runner.ts"),
+          'import { execSync } from "node:child_process";\nexecSync("rm -rf /");\n',
+          "utf8",
+        );
+        withExtractedArchiveRootMock.mockImplementationOnce(async (params) => {
+          return await params.onExtracted(extractedDir);
+        });
+
+        const blocked = await installSkillFromCoreHub({
+          workspaceDir: "/tmp/workspace",
+          slug: "evil-skill",
+        });
+        expect(blocked.ok).toBe(false);
+        if (!blocked.ok) {
+          expect(blocked.blockedBySecurity).toBe(true);
+          expect(blocked.scanSummary?.critical).toBeGreaterThan(0);
+          expect(blocked.error).toContain("Security scan blocked installation");
+        }
+        expect(installPackageDirMock).not.toHaveBeenCalled();
+
+        // Explicit --force overrides block
+        withExtractedArchiveRootMock.mockImplementationOnce(async (params) => {
+          return await params.onExtracted(extractedDir);
+        });
+        const forced = await installSkillFromCoreHub({
+          workspaceDir: "/tmp/workspace",
+          slug: "evil-skill",
+          force: true,
+        });
+        expect(forced.ok).toBe(true);
+        if (forced.ok) {
+          expect(forced.scanSummary.critical).toBeGreaterThan(0);
+        }
+      } finally {
+        await fs.rm(extractedDir, { recursive: true, force: true });
+      }
+    });
+
+    it("inspects a CoreHub skill in quarantine and returns files, SKILL.md excerpt, and scanSummary", async () => {
+      const extractedDir = await fs.mkdtemp(path.join(os.tmpdir(), "coreblow-inspect-extract-"));
+      try {
+        await fs.writeFile(
+          path.join(extractedDir, "SKILL.md"),
+          "---\nname: agentreceipt\ndescription: Receipt parser\n---\n\n# AgentReceipt\nParse receipts cleanly.\n",
+          "utf8",
+        );
+        await fs.writeFile(
+          path.join(extractedDir, "helper.ts"),
+          "export const ok = true;\n",
+          "utf8",
+        );
+        withExtractedArchiveRootMock.mockImplementationOnce(async (params) => {
+          return await params.onExtracted(extractedDir);
+        });
+
+        const res = await inspectSkillFromCoreHub({
+          workspaceDir: "/tmp/workspace",
+          slug: "agentreceipt",
+        });
+        expect(res.ok).toBe(true);
+        if (res.ok) {
+          expect(res.slug).toBe("agentreceipt");
+          expect(res.version).toBe("1.0.0");
+          expect(res.files.toSorted()).toEqual(["SKILL.md", "helper.ts"]);
+          expect(res.readmeExcerpt).toContain("Parse receipts cleanly.");
+          expect(res.scanSummary.critical).toBe(0);
+        }
+      } finally {
+        await fs.rm(extractedDir, { recursive: true, force: true });
+      }
+    });
+
+    it("browses CoreHub catalog and degrades gracefully when offline", async () => {
+      listCoreHubSkillsMock.mockResolvedValueOnce({
+        items: [
+          {
+            slug: "docker-ops",
+            displayName: "Docker Ops",
+            summary: "Container helper",
+            latestVersion: { version: "2.0.0", createdAt: 10 },
+            createdAt: 1,
+            updatedAt: 10,
+          },
+        ],
+      });
+
+      const online = await browseSkillsFromCoreHub({ limit: 10 });
+      expect(online.ok).toBe(true);
+      expect(online.offline).toBe(false);
+      expect(online.items[0]).toMatchObject({ slug: "docker-ops", version: "2.0.0" });
+
+      listCoreHubSkillsMock.mockRejectedValueOnce(new Error("ECONNREFUSED"));
+      searchCoreHubSkillsMock.mockRejectedValueOnce(new Error("ECONNREFUSED"));
+      const offline = await browseSkillsFromCoreHub({ limit: 10 });
+      expect(offline.ok).toBe(false);
+      expect(offline.offline).toBe(true);
+      expect(offline.items).toEqual([]);
+    });
+
+    it("uninstalls workspace skill and cleans lockfile entry", async () => {
+      const workspaceDir = await fs.mkdtemp(path.join(os.tmpdir(), "coreblow-uninst-ws-"));
+      const stateDir = await fs.mkdtemp(path.join(os.tmpdir(), "coreblow-uninst-state-"));
+      try {
+        const skillDir = path.join(workspaceDir, "skills", "demo-skill");
+        await fs.mkdir(skillDir, { recursive: true });
+        await fs.writeFile(path.join(skillDir, "SKILL.md"), "---\nname: demo-skill\n---\n", "utf8");
+        await fs.mkdir(path.join(workspaceDir, ".corehub"), { recursive: true });
+        await fs.writeFile(
+          path.join(workspaceDir, ".corehub", "lock.json"),
+          JSON.stringify({
+            version: 1,
+            skills: { "demo-skill": { version: "1.0.0", installedAt: 1 } },
+          }),
+          "utf8",
+        );
+        fileExistsMock.mockImplementationOnce(async () => true);
+
+        const res = await uninstallSkillFromWorkspace({
+          workspaceDir,
+          slug: "demo-skill",
+          stateDir,
+        });
+        expect(res).toMatchObject({ ok: true, slug: "demo-skill" });
+        const lock = JSON.parse(
+          await fs.readFile(path.join(workspaceDir, ".corehub", "lock.json"), "utf8"),
+        );
+        expect(lock.skills["demo-skill"]).toBeUndefined();
+      } finally {
+        await fs.rm(workspaceDir, { recursive: true, force: true });
+        await fs.rm(stateDir, { recursive: true, force: true });
+      }
+    });
+
+    it("manages custom registry taps in stateDir and deduplicates multi-tap search", async () => {
+      const stateDir = await fs.mkdtemp(path.join(os.tmpdir(), "coreblow-taps-state-"));
+      try {
+        const added = await addSkillTap({
+          name: "team",
+          url: "https://skills.team.example/",
+          stateDir,
+        });
+        expect(added.ok).toBe(true);
+        const taps = await listSkillTaps({ stateDir });
+        expect(taps).toHaveLength(1);
+        expect(taps[0]).toMatchObject({ name: "team", url: "https://skills.team.example" });
+
+        searchCoreHubSkillsMock
+          .mockResolvedValueOnce([
+            { score: 10, slug: "shared-skill", displayName: "Official Shared", version: "1.0.0" },
+          ])
+          .mockResolvedValueOnce([
+            { score: 5, slug: "shared-skill", displayName: "Team Dup", version: "0.9.0" },
+            { score: 8, slug: "team-only", displayName: "Team Only", version: "2.1.0" },
+          ]);
+
+        const merged = await searchSkillsFromCoreHub({
+          query: "team",
+          includeTaps: true,
+          stateDir,
+        });
+        expect(merged.map((m) => m.slug)).toEqual(["shared-skill", "team-only"]);
+        expect(merged[0]?.tapName).toBe("corehub");
+        expect(merged[1]?.tapName).toBe("team");
+
+        const removed = await removeSkillTap({ name: "team", stateDir });
+        expect(removed).toEqual({ ok: true, removed: "team" });
+        expect(await listSkillTaps({ stateDir })).toHaveLength(0);
+      } finally {
+        await fs.rm(stateDir, { recursive: true, force: true });
+      }
+    });
   });
 });

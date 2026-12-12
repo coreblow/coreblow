@@ -53,6 +53,7 @@ import type {
   SessionLoopManager,
   SessionLoopTickContext,
 } from "./session-history-store.js";
+import type { SkillsModalTab } from "./SkillsModal.js";
 import { getActiveSkin, isValidSkinName, listSkinMetadata, setActiveSkin } from "./theme.js";
 import type { ToolCallItem } from "./ToolRow.js";
 import {
@@ -107,13 +108,17 @@ import {
   type VoiceUiMode,
 } from "./tui-new-commands.js";
 import {
+  executeTuiSkillInvokeCommand,
+  executeTuiSkillsCommand,
+  type TuiSkillsCommandDeps,
+} from "./tui-skills-command.js";
+import {
   copyAssistantResponse,
   exportTranscriptToFile,
   formatCuratorSummary,
   formatDoctorSummary,
   formatKanbanSummary,
   formatMcpSummary,
-  formatSkillsSummary,
   formatTuiStatusReport,
   handlePluginsAction,
   runGitDiffAction,
@@ -143,7 +148,8 @@ export type TuiModalName =
   | "cron"
   | "bots"
   | "backend"
-  | "palette";
+  | "palette"
+  | "skills";
 
 export type ReasoningDisplayMode = "show" | "hide" | "full" | "clamp";
 
@@ -201,6 +207,8 @@ export interface SlashDispatchContext {
   setDisabledTools: (tools: Set<string>) => void;
   installedSkills: readonly InstalledSkillMetadata[];
   setInstalledSkills: (skills: InstalledSkillMetadata[]) => void;
+  setSkillsInitialTab?: (tab: SkillsModalTab) => void;
+  skillsDeps?: TuiSkillsCommandDeps;
   inputVal: string;
   setInputVal: (text: string) => void;
   setModal: (modal: TuiModalName) => void;
@@ -2041,17 +2049,67 @@ export async function dispatchSlashCommand(
     }
 
     case "/skills": {
+      const workspaceDir = loadConfig().agents?.defaults?.workspace?.trim() || cwd;
       const latestSkills =
         ctx.installedSkills.length > 0
           ? ctx.installedSkills
-          : loadInstalledSkillsMetadata({
-              workspaceDir: loadConfig().agents?.defaults?.workspace?.trim() || cwd,
-            });
+          : loadInstalledSkillsMetadata({ workspaceDir });
       if (ctx.installedSkills.length === 0 && latestSkills.length > 0) {
         ctx.setInstalledSkills([...latestSkills]);
       }
-      const summary = formatSkillsSummary(latestSkills, args.join(" "));
-      ctx.appendMessage("system", summary);
+      const outcome = await executeTuiSkillsCommand({
+        args,
+        installedSkills: latestSkills,
+        workspaceDir,
+        deps: ctx.skillsDeps,
+      });
+      if (outcome.openModal === "skills") {
+        ctx.setSkillsInitialTab?.(outcome.skillsInitialTab ?? "installed");
+        ctx.setModal("skills");
+        return;
+      }
+      if (outcome.reloadSkills) {
+        ctx.setInstalledSkills(loadInstalledSkillsMetadata({ workspaceDir }));
+      }
+      if (outcome.text) {
+        ctx.appendMessage(outcome.isError ? "error" : "system", outcome.text);
+      }
+      if (outcome.sendPrompt) {
+        await ctx.sendPromptText(outcome.sendPrompt, {
+          displayText: outcome.displayText,
+        });
+      }
+      return;
+    }
+
+    case "/skill": {
+      const workspaceDir = loadConfig().agents?.defaults?.workspace?.trim() || cwd;
+      const latestSkills =
+        ctx.installedSkills.length > 0
+          ? ctx.installedSkills
+          : loadInstalledSkillsMetadata({ workspaceDir });
+      if (ctx.installedSkills.length === 0 && latestSkills.length > 0) {
+        ctx.setInstalledSkills([...latestSkills]);
+      }
+      const outcome = await executeTuiSkillInvokeCommand({
+        args,
+        installedSkills: latestSkills,
+        workspaceDir,
+        deps: ctx.skillsDeps,
+      });
+      if (outcome.openModal === "skills") {
+        ctx.setSkillsInitialTab?.(outcome.skillsInitialTab ?? "installed");
+        ctx.setModal("skills");
+        return;
+      }
+      if (outcome.text) {
+        ctx.appendMessage(outcome.isError ? "error" : "system", outcome.text);
+      }
+      if (outcome.sendPrompt) {
+        await ctx.sendPromptText(outcome.sendPrompt, {
+          displayText: outcome.displayText,
+        });
+      }
       return;
     }
 

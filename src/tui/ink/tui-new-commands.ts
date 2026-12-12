@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { PersonaEngine } from "../../agents/persona-engine.js";
 import { loadManagedCuratorSkills } from "../../agents/skills/curator.js";
+import { stageSkillProposal } from "../../agents/skills/proposal-store.js";
 import {
   isKnownCoreToolId,
   listCoreToolSections,
@@ -1028,15 +1029,29 @@ export function handleRefineCommand(params: {
 }
 
 /**
- * `/learn <source>` — structured source-to-memory/skill learning helper.
+ * `/learn [--stage <slug>] <source>` — structured source-to-memory/skill learning helper.
  */
 export async function handleLearnCommand(params: {
   args: readonly string[];
   cwd?: string;
+  env?: NodeJS.ProcessEnv;
 }): Promise<TuiCommandResult> {
-  const source = params.args.join(" ").trim();
+  const args = [...params.args];
+  let stageSlug: string | null = null;
+  if (args[0] === "--stage") {
+    stageSlug = args[1]?.trim() || null;
+    if (!stageSlug || args.length < 3) {
+      return {
+        isError: true,
+        text: "Usage: /learn --stage <slug> <file-path | url | topic>",
+      };
+    }
+    args.splice(0, 2);
+  }
+
+  const source = args.join(" ").trim();
   if (!source) {
-    return { isError: true, text: "Usage: /learn <file-path | url | topic>" };
+    return { isError: true, text: "Usage: /learn [--stage <slug>] <file-path | url | topic>" };
   }
 
   const cwd = path.resolve(params.cwd ?? process.cwd());
@@ -1056,11 +1071,40 @@ export async function handleLearnCommand(params: {
     }
   }
 
+  if (stageSlug) {
+    const skillMd = [
+      "---",
+      `name: ${stageSlug}`,
+      `description: Learned workflow distilled from ${source}`,
+      "---",
+      "",
+      `# ${stageSlug}`,
+      "",
+      `Source: ${source}`,
+      "",
+      excerpt ? excerpt : `Apply the conventions and workflow distilled from ${source}.`,
+    ].join("\n");
+    const staged = await stageSkillProposal({
+      slug: stageSlug,
+      content: skillMd,
+      source: "learn",
+      description: `Learned from ${source}`,
+      workspaceDir: cwd,
+      env: params.env,
+    });
+    if (!staged.ok) {
+      return { isError: true, text: `Failed to stage skill "${stageSlug}": ${staged.error}` };
+    }
+    return {
+      text: `Staged skill "${staged.proposal.slug}" (id: ${staged.proposal.id}) for review.\nRun /skills pending, /skills diff ${staged.proposal.id}, or /skills approve ${staged.proposal.id}.`,
+    };
+  }
+
   const prompt = [
     `Study the following source and distill actionable knowledge for future CoreBlow sessions: ${source}`,
     ...(excerpt ? ["", "Local excerpt:", "```", excerpt, "```"] : []),
     "",
-    "Summarize core concepts, conventions, gotchas, and propose any durable memory entries or reusable skill steps.",
+    "Summarize core concepts, conventions, gotchas, and propose any durable memory entries or reusable skill steps (stage new skills for review via `/learn --stage <slug> <source>` and `/skills pending`).",
   ].join("\n");
 
   return {

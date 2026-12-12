@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { resolveBundledSkillsDir } from "../agents/skills/bundled-dir.js";
+import { readBundledManifestSync, resolveManagedSkillsDir } from "../agents/skills/bundled-sync.js";
 import { parseFrontmatterBlock } from "../markdown/frontmatter.js";
 
 export type SlashCommandCategory =
@@ -710,10 +711,11 @@ export const COREBLOW_SLASH_COMMANDS: readonly SlashCommandEntry[] = [
   },
   {
     cmd: "/skills",
-    argHint: "[filter]",
+    argHint:
+      "[browse|list|search|inspect|install|update|uninstall|reset|pending|approve|reject|tap]",
     category: "tools",
     surfaces: ["tui", "web", "gateway"],
-    desc: "List installed bundled and workspace skills",
+    desc: "Browse, search, inspect, install, and manage CoreBlow skills",
   },
   {
     cmd: "/memory",
@@ -1424,22 +1426,57 @@ function readSkillDirMetadata(
 export function loadInstalledSkillsMetadata(opts?: {
   workspaceDir?: string;
   bundledSkillsDir?: string;
+  stateDir?: string;
+  env?: NodeJS.ProcessEnv;
   limit?: number;
 }): InstalledSkillMetadata[] {
   const workspaceDir = opts?.workspaceDir ?? process.cwd();
   const bundledDir = opts?.bundledSkillsDir ?? resolveBundledSkillsDir({ cwd: workspaceDir });
+  const managedSkillsDir = resolveManagedSkillsDir({
+    stateDir: opts?.stateDir,
+    env: opts?.env,
+  });
+  const bundledManifest = readBundledManifestSync({
+    stateDir: opts?.stateDir,
+    env: opts?.env,
+  });
+  const deletedBundled = new Set<string>(
+    Object.entries(bundledManifest?.entries ?? {})
+      .filter(([, entry]) => entry.deletedByUser)
+      .map(([slug]) => slug.toLowerCase()),
+  );
+  const managedBundled = new Set<string>(
+    Object.keys(bundledManifest?.entries ?? {}).map((slug) => slug.toLowerCase()),
+  );
+
   const workspaceCandidates = [
     path.join(workspaceDir, "skills"),
     path.join(workspaceDir, ".agents", "skills"),
   ];
 
   const byName = new Map<string, InstalledSkillMetadata>();
-  // Bundled skills first, then workspace skills override on matching slug
+  // 1. Bundled skills (excluding any intentionally deleted by user in manifest)
   for (const item of readSkillDirMetadata(bundledDir, "bundled")) {
+    if (deletedBundled.has(item.name.toLowerCase())) {
+      continue;
+    }
     byName.set(item.name, item);
   }
+  // 2. Managed state skills (<stateDir>/skills) override bundled
+  if (!bundledDir || path.resolve(managedSkillsDir) !== path.resolve(bundledDir)) {
+    for (const item of readSkillDirMetadata(managedSkillsDir, "workspace")) {
+      const source: "bundled" | "workspace" = managedBundled.has(item.name.toLowerCase())
+        ? "bundled"
+        : "workspace";
+      byName.set(item.name, { ...item, source });
+    }
+  }
+  // 3. Workspace skills (./skills, ./.agents/skills) have highest precedence
   for (const dir of workspaceCandidates) {
     if (bundledDir && path.resolve(dir) === path.resolve(bundledDir)) {
+      continue;
+    }
+    if (path.resolve(dir) === path.resolve(managedSkillsDir)) {
       continue;
     }
     for (const item of readSkillDirMetadata(dir, "workspace")) {

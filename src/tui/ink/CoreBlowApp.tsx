@@ -3,6 +3,7 @@ import path from "node:path";
 import process from "node:process";
 import { Box, Text, useInput, useApp } from "ink";
 import React, { useState, useEffect, useCallback, useRef, useMemo } from "react";
+import { syncBundledSkills } from "../../agents/skills/bundled-sync.js";
 import { recordTerminalSessionBreadcrumb } from "../../cli/session-resume.js";
 import { mutatePersistedConfig, saveDefaultModelConfig } from "../../cli/setup-state.js";
 import { loadConfig } from "../../config/config.js";
@@ -71,6 +72,7 @@ import {
   type SessionLoopTickContext,
 } from "./session-history-store.js";
 import { SessionPickerModal } from "./SessionPickerModal.js";
+import { SkillsModal, type SkillsModalTab } from "./SkillsModal.js";
 import {
   applyChatSideResultMessage,
   dispatchSlashCommand,
@@ -190,6 +192,7 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
 
   const [modal, setModal] = useState<TuiModalName>(initialModalState);
   const [setupInitialProvider, setSetupInitialProvider] = useState<string | undefined>(undefined);
+  const [skillsInitialTab, setSkillsInitialTab] = useState<SkillsModalTab>("installed");
   const [uiMode, setUiMode] = useState<"basic" | "pro">(extCfg.uiMode || "pro");
   const [sandboxMode, setSandboxMode] = useState<SandboxMode>(
     extCfg.sandbox?.mode || (extCfg.sandbox?.enabled ? "regular" : "off"),
@@ -442,21 +445,34 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
     };
   }, []);
 
-  // Lazily scan bundled + workspace SKILL.md frontmatter without blocking first paint
+  // Lazily sync bundled skills (when state dir is isolated or outside Vitest) and scan SKILL.md frontmatter without blocking first paint
   useEffect(() => {
     let cancelled = false;
     queueMicrotask(() => {
       if (cancelled) {
         return;
       }
-      try {
-        const workspaceDir = loadConfig().agents?.defaults?.workspace?.trim() || process.cwd();
-        const skills = loadInstalledSkillsMetadata({ workspaceDir });
-        if (!cancelled) {
-          setInstalledSkills(skills);
+      const workspaceDir = loadConfig().agents?.defaults?.workspace?.trim() || process.cwd();
+      const refreshSkills = () => {
+        try {
+          const skills = loadInstalledSkillsMetadata({ workspaceDir });
+          if (!cancelled) {
+            setInstalledSkills(skills);
+          }
+        } catch {
+          // Best-effort skill scan
         }
-      } catch {
-        // Best-effort skill scan
+      };
+      refreshSkills();
+
+      if (!process.env.VITEST || process.env.COREBLOW_STATE_DIR) {
+        void syncBundledSkills()
+          .then((syncRes) => {
+            if (!cancelled && (syncRes.synced.length > 0 || syncRes.updated.length > 0)) {
+              refreshSkills();
+            }
+          })
+          .catch(() => undefined);
       }
     });
     return () => {
@@ -976,6 +992,7 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
         setDisabledTools,
         installedSkills,
         setInstalledSkills,
+        setSkillsInitialTab,
         inputVal,
         setInputVal: (text) => {
           setInputVal(text);
@@ -1839,6 +1856,18 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
       {modal === "memory" && (
         <Box marginY={1}>
           <MemoryModal onClose={() => setModal("none")} />
+        </Box>
+      )}
+
+      {modal === "skills" && (
+        <Box marginY={1}>
+          <SkillsModal
+            installedSkills={installedSkills}
+            workspaceDir={loadConfig().agents?.defaults?.workspace?.trim() || process.cwd()}
+            initialTab={skillsInitialTab}
+            onInstalledSkillsChange={setInstalledSkills}
+            onClose={() => setModal("none")}
+          />
         </Box>
       )}
 

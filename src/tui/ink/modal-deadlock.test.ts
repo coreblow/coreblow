@@ -350,4 +350,29 @@ describe("CoreBlowApp modal deadlocks & global shortcuts", () => {
 
     instance.unmount();
   });
+
+  it("renders SkillsModal cleanly and closes on Esc without deadlocking", async () => {
+    const { stdin, stdout, getOutput } = createMockStreams();
+    const instance = render(
+      React.createElement(CoreBlowApp, {
+        backend: createMockBackend(),
+        opts: { initialModal: "skills" },
+      }),
+      {
+        stdin: stdin as unknown as NodeJS.ReadStream,
+        stdout: stdout as unknown as NodeJS.WriteStream,
+        patchConsole: false,
+        debug: true,
+        exitOnCtrlC: false,
+      },
+    );
+
+    await new Promise((r) => setTimeout(r, 50));
+    expect(getOutput()).toContain("CoreBlow Skills Hub");
+
+    stdin.write("\x1b");
+    await new Promise((r) => setTimeout(r, 40));
+    expect(getOutput()).toContain("Type a message, /command");
+    instance.unmount();
+  });
 });
