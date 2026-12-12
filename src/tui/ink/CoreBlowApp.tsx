@@ -19,6 +19,7 @@ import { getSqliteSession, isSqliteAvailable } from "../../sessions/sqlite-sessi
 import { getUnifiedSession } from "../../sessions/unified-session-store.js";
 import { VERSION } from "../../version.js";
 import {
+  buildSlashHelpDocument,
   loadInstalledSkillsMetadata,
   resolveCanonicalSlashCommand,
   SLASH_CATEGORY_LABELS,
@@ -42,6 +43,7 @@ import type { ContextTelemetryStats } from "./context-telemetry.js";
 import { CronModal } from "./CronModal.js";
 import { DiffView } from "./DiffView.js";
 import { FirstRunWizard } from "./FirstRunWizard.js";
+import { HelpView } from "./HelpView.js";
 import {
   cyclePermissionMode,
   getVisibleSlashWindow,
@@ -1624,6 +1626,16 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
                 </Box>
               );
             }
+            if (msg.helpDoc) {
+              return (
+                <HelpView
+                  key={msg.id}
+                  doc={msg.helpDoc}
+                  palette={palette}
+                  terminalColumns={terminalColumns}
+                />
+              );
+            }
             return (
               <Box key={msg.id} marginY={0}>
                 {tsPrefix ? <Text color={palette.dim}>{tsPrefix}</Text> : null}
@@ -1972,40 +1984,12 @@ export const CoreBlowApp: React.FC<CoreBlowAppProps> = ({ backend, opts, needsSe
       )}
 
       {modal === "help" && (
-        <Box flexDirection="column" paddingX={1} paddingY={1} marginY={1} width="100%">
-          <Text bold color={palette.accent}>
-            CoreBlow Slash Commands ({installedSkills.length} installed skills)
-          </Text>
-          <Box flexDirection="column" marginY={1}>
-            {filterSlashCommands("").map((c) => (
-              <Box key={c.cmd} flexDirection="row">
-                <Box
-                  width={Math.min(38, Math.max(24, terminalColumns - 30))}
-                  flexShrink={0}
-                  marginRight={2}
-                >
-                  <Text>
-                    <Text bold color={palette.accent}>
-                      {c.cmd}
-                    </Text>
-                    {c.argHint ? <Text color={palette.dim}> {c.argHint}</Text> : null}
-                  </Text>
-                </Box>
-                <Box flexGrow={1} flexShrink={1}>
-                  <Text>
-                    {c.category ? (
-                      <Text color={palette.dim}>{`[${SLASH_CATEGORY_LABELS[c.category]}] `}</Text>
-                    ) : null}
-                    <Text color={palette.text}>{c.desc}</Text>
-                  </Text>
-                </Box>
-              </Box>
-            ))}
-          </Box>
-          <Text color={palette.dim}>
-            Type /help [page|skills|filter] · /palette (Ctrl+K) · Esc, q, or Enter to close.
-          </Text>
-        </Box>
+        <HelpView
+          doc={buildSlashHelpDocument({ installedSkills, surface: "tui" })}
+          palette={palette}
+          terminalColumns={terminalColumns}
+          showCloseHint={true}
+        />
       )}
 
       {/* 4. Bottom-Pinned Rounded Orange Composer & Whisper-Quiet Footer */}

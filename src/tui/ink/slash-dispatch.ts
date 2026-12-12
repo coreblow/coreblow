@@ -27,10 +27,12 @@ import {
 } from "../../sessions/unified-session-store.js";
 import { VERSION } from "../../version.js";
 import {
+  buildSlashHelpDocument,
   formatSlashHelp,
   isGatewayPassthroughCommand,
   loadInstalledSkillsMetadata,
   type InstalledSkillMetadata,
+  type SlashHelpDocument,
 } from "../slash-registry.js";
 import type { ChatSideResultPayload, TuiBackend, TuiModelChoice } from "../tui-backend.js";
 import { executeTuiGoalCommand } from "../tui-goal-command.js";
@@ -123,6 +125,7 @@ export interface TuiMessageItem {
   text: string;
   createdAt?: number;
   toolCall?: ToolCallItem;
+  helpDoc?: SlashHelpDocument;
 }
 
 export type TuiModalName =
@@ -872,12 +875,23 @@ export async function dispatchSlashCommand(
     }
 
     case "/help": {
-      const helpText = formatSlashHelp({
+      const helpOpts = {
         filter: args.join(" ").trim() || undefined,
         installedSkills: ctx.installedSkills,
-        surface: "tui",
-      });
-      ctx.appendMessage("system", helpText);
+        surface: "tui" as const,
+      };
+      const helpDoc = buildSlashHelpDocument(helpOpts);
+      const helpText = formatSlashHelp(helpOpts);
+      ctx.setMessages((prev) => [
+        ...prev,
+        {
+          id: nextTuiMessageId("sys"),
+          role: "system",
+          text: helpText,
+          helpDoc,
+          createdAt: Date.now(),
+        },
+      ]);
       return;
     }
 

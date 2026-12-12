@@ -11,6 +11,7 @@ import {
   COREBLOW_SLASH_COMMANDS,
   GATEWAY_PASSTHROUGH_COMMANDS,
   SLASH_CATEGORY_LABELS,
+  buildSlashHelpDocument,
   filterSlashCommands,
   formatSlashHelp,
   isGatewayPassthroughCommand,
@@ -302,7 +303,7 @@ describe("slash-registry", () => {
     expect(inputAll[inputAll.length - 1]?.cmd).toBe("/z-custom");
   });
 
-  it("formats /help, /help <page>, /help skills, and /help <filter>", () => {
+  it("formats bare /help (full categorized), /help <page>, /help skills, and /help <filter>", () => {
     const skills = [
       {
         name: "deploy-check",
@@ -312,9 +313,30 @@ describe("slash-registry", () => {
       },
     ];
 
+    const fullDoc = buildSlashHelpDocument({ installedSkills: skills });
+    expect(fullDoc.mode).toBe("all");
+    expect(fullDoc.sections.map((s) => s.id)).toEqual([
+      "session",
+      "context",
+      "automation",
+      "info",
+      "config",
+      "tools",
+      "exit",
+    ]);
+
+    const fullHelp = formatSlashHelp({ installedSkills: skills });
+    expect(fullHelp).toContain("CoreBlow · Available Commands");
+    expect(fullHelp).toContain("── Session ──");
+    expect(fullHelp).toContain("── Exit ──");
+    expect(fullHelp).toContain("/new");
+    expect(fullHelp).toContain("(alias for /new)");
+    expect(fullHelp).toContain("⚡ Skill Commands: 1 installed — /help skills to list them");
+    expect(fullHelp).toContain("Ctrl+K opens command palette");
+
     const page1 = formatSlashHelp({ installedSkills: skills, pageSize: 20 });
     expect(page1).toContain("Page 1/");
-    expect(page1).toContain("Session:");
+    expect(page1).toContain("── Session ──");
     expect(page1).toContain("/new");
     expect(page1).toContain("1 skills");
 

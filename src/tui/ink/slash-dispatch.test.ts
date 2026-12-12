@@ -760,10 +760,15 @@ describe("slash-dispatch integration & Wave 2 CoreBlowApp wiring", () => {
       ],
     });
 
-    // /help filter & skills
+    // /help bare (structured HelpView doc), filter, & skills
+    await dispatchSlashCommand("/help", h.ctx);
+    expect(h.state.messages.at(-1)?.helpDoc?.mode).toBe("all");
+    expect(h.state.messages.at(-1)?.helpDoc?.sections).toHaveLength(7);
     await dispatchSlashCommand("/help rewind", h.ctx);
+    expect(h.state.messages.at(-1)?.helpDoc?.mode).toBe("filter");
     expect(h.state.messages.at(-1)?.text).toContain("/rewind");
     await dispatchSlashCommand("/help skills", h.ctx);
+    expect(h.state.messages.at(-1)?.helpDoc?.mode).toBe("skills");
     expect(h.state.messages.at(-1)?.text).toContain("/release-notes");
 
     // /queue CRUD

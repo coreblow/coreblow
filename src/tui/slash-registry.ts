@@ -56,6 +56,36 @@ export type FormatSlashHelpOptions = {
   surface?: SlashCommandSurface;
 };
 
+export type SlashHelpMode = "all" | "page" | "skills" | "filter";
+
+export type SlashHelpRow = {
+  cmd: string;
+  desc: string;
+  usage?: string;
+  aliasFor?: string;
+  badge?: string;
+};
+
+export type SlashHelpSection = {
+  id: string;
+  title: string;
+  rows: SlashHelpRow[];
+};
+
+export type SlashHelpDocument = {
+  mode: SlashHelpMode;
+  bannerTitle: string;
+  subtitle?: string;
+  filterQuery?: string;
+  page?: number;
+  totalPages?: number;
+  totalCommands: number;
+  totalSkills: number;
+  sections: SlashHelpSection[];
+  emptyMessage?: string;
+  tips: string[];
+};
+
 export const SLASH_CATEGORY_LABELS: Record<SlashCommandCategory, string> = {
   session: "Session",
   context: "Context",
@@ -1039,25 +1069,60 @@ export function filterSlashCommands(
   });
 }
 
-function formatCommandLine(item: {
-  cmd: string;
-  aliases?: readonly string[];
-  argHint?: string;
-  desc: string;
-}): string {
-  const hint = item.argHint ? ` ${item.argHint}` : "";
-  const aliasText = item.aliases?.length ? ` (${item.aliases.join(", ")})` : "";
-  return `  ${item.cmd}${hint}${aliasText} — ${item.desc}`;
+const HELP_CMD_COL_WIDTH = 16;
+const HELP_BANNER_INNER_WIDTH = 55;
+
+const DEFAULT_HELP_TIPS: readonly string[] = [
+  "Tip: /help skills lists skill commands · /help <text> filters · Ctrl+K opens command palette · Ctrl+P opens sessions",
+  "Multi-line: Ctrl+J, Alt+Enter, or \\+Enter for a new line",
+  "Draft editor: Ctrl+G ($EDITOR) · Stash draft: Ctrl+S · Paste image: Alt+V (or /paste)",
+];
+
+function expandCommandsToHelpRows(commands: readonly SlashCommandEntry[]): SlashHelpRow[] {
+  const rows: SlashHelpRow[] = [];
+  for (const entry of commands) {
+    rows.push({
+      cmd: entry.cmd,
+      desc: entry.desc,
+      usage: entry.argHint ? `${entry.cmd} ${entry.argHint}` : undefined,
+    });
+    for (const alias of entry.aliases ?? []) {
+      rows.push({
+        cmd: alias,
+        desc: entry.desc,
+        aliasFor: entry.cmd,
+      });
+    }
+  }
+  return rows;
+}
+
+function buildCategorySections(commands: readonly SlashCommandEntry[]): SlashHelpSection[] {
+  const sections: SlashHelpSection[] = [];
+  for (const cat of SLASH_CATEGORY_ORDER) {
+    const group = commands.filter((entry) => entry.category === cat);
+    if (group.length === 0) {
+      continue;
+    }
+    sections.push({
+      id: cat,
+      title: SLASH_CATEGORY_LABELS[cat],
+      rows: expandCommandsToHelpRows(group),
+    });
+  }
+  return sections;
 }
 
 /**
- * Formats CoreBlow `/help` output supporting:
- * - `/help` (paginated categorized catalog)
- * - `/help <page>`
- * - `/help skills`
- * - `/help <filter>`
+ * Builds a structured CoreBlow `/help` document shared by Ink `<HelpView />`
+ * and plain-text `formatSlashHelp()`.
+ *
+ * - Bare `/help` returns all categories (`mode: "all"`) unless `page` or `pageSize` is explicitly provided.
+ * - `/help <page>` paginates cleanly (`mode: "page"`).
+ * - `/help skills` lists all bundled and workspace skills (`mode: "skills"`).
+ * - `/help <filter>` fuzzy-filters commands and skills (`mode: "filter"`).
  */
-export function formatSlashHelp(opts: FormatSlashHelpOptions = {}): string {
+export function buildSlashHelpDocument(opts: FormatSlashHelpOptions = {}): SlashHelpDocument {
   const surface = opts.surface ?? "tui";
   const commands = listSlashCommandsForSurface(surface);
   const canonicalSet = new Set<string>();
@@ -1068,10 +1133,11 @@ export function formatSlashHelp(opts: FormatSlashHelpOptions = {}): string {
     }
   }
   const skills = normalizeSkillEntries(opts.installedSkills ?? [], canonicalSet);
-  const pageSize = Math.max(1, opts.pageSize ?? 25);
 
   let rawFilter = opts.filter?.trim() ?? "";
   let requestedPage = opts.page;
+  const explicitPagination = opts.page !== undefined || opts.pageSize !== undefined;
+  const pageSize = Math.max(1, opts.pageSize ?? 25);
 
   if (rawFilter && requestedPage === undefined && /^\d+$/.test(rawFilter)) {
     requestedPage = Number.parseInt(rawFilter, 10);
@@ -1081,75 +1147,216 @@ export function formatSlashHelp(opts: FormatSlashHelpOptions = {}): string {
   // `/help skills`
   if (rawFilter.toLowerCase() === "skills") {
     if (skills.length === 0) {
-      return [
-        "CoreBlow Installed Skills (0)",
-        "  No installed skills discovered in bundled or workspace directories.",
-        "Run /skills or `coreblow skills list` to inspect skill sources.",
-      ].join("\n");
+      return {
+        mode: "skills",
+        bannerTitle: "CoreBlow · Installed Skills",
+        subtitle: "CoreBlow Installed Skills (0)",
+        totalCommands: commands.length,
+        totalSkills: 0,
+        sections: [],
+        emptyMessage:
+          "No installed skills discovered in bundled or workspace directories. Run /skills or `coreblow skills list` to inspect skill sources.",
+        tips: [
+          "Invoke any skill directly as `/<skill> [prompt]` · Use /help or /palette (Ctrl+K) for commands.",
+        ],
+      };
     }
-    const totalPages = Math.max(1, Math.ceil(skills.length / pageSize));
-    const currentPage = Math.max(1, Math.min(requestedPage ?? 1, totalPages));
-    const start = (currentPage - 1) * pageSize;
-    const slice = skills.slice(start, start + pageSize);
-    const lines = [
-      `CoreBlow Installed Skills (${skills.length} total — Page ${currentPage}/${totalPages})`,
-      ...slice.map((s) => `  ${s.cmd} [${s.skillSource ?? "workspace"}] — ${s.desc}`),
-      "Invoke any skill directly as `/<skill> [prompt]` · Use /help or /palette for commands.",
-    ];
-    return lines.join("\n");
+
+    const slice =
+      requestedPage !== undefined || opts.pageSize !== undefined
+        ? (() => {
+            const totalPages = Math.max(1, Math.ceil(skills.length / pageSize));
+            const currentPage = Math.max(1, Math.min(requestedPage ?? 1, totalPages));
+            const start = (currentPage - 1) * pageSize;
+            return {
+              items: skills.slice(start, start + pageSize),
+              page: currentPage,
+              totalPages,
+            };
+          })()
+        : { items: skills, page: undefined, totalPages: undefined };
+
+    const bundledRows: SlashHelpRow[] = [];
+    const workspaceRows: SlashHelpRow[] = [];
+    for (const s of slice.items) {
+      const row: SlashHelpRow = {
+        cmd: s.cmd,
+        desc: s.desc,
+        badge: `[${s.skillSource ?? "workspace"}]`,
+      };
+      if (s.skillSource === "bundled") {
+        bundledRows.push(row);
+      } else {
+        workspaceRows.push(row);
+      }
+    }
+
+    const sections: SlashHelpSection[] = [];
+    if (workspaceRows.length > 0) {
+      sections.push({ id: "workspace-skills", title: "Workspace Skills", rows: workspaceRows });
+    }
+    if (bundledRows.length > 0) {
+      sections.push({ id: "bundled-skills", title: "Bundled Skills", rows: bundledRows });
+    }
+
+    const pageNote =
+      slice.page !== undefined && slice.totalPages !== undefined
+        ? ` — Page ${slice.page}/${slice.totalPages}`
+        : "";
+    return {
+      mode: "skills",
+      bannerTitle: "CoreBlow · Installed Skills",
+      subtitle: `CoreBlow Installed Skills (${skills.length} total${pageNote})`,
+      page: slice.page,
+      totalPages: slice.totalPages,
+      totalCommands: commands.length,
+      totalSkills: skills.length,
+      sections,
+      tips: [
+        "Invoke any skill directly as `/<skill> [prompt]` · Use /help or /palette (Ctrl+K) for commands.",
+      ],
+    };
   }
 
   // `/help <filter>`
   if (rawFilter) {
     const matches = filterSlashCommands(rawFilter, opts.installedSkills ?? [], { commands });
     if (matches.length === 0) {
-      return `No CoreBlow commands or skills matching "${rawFilter}". Run /help or /palette to browse all commands.`;
+      return {
+        mode: "filter",
+        bannerTitle: "CoreBlow · Command Search",
+        filterQuery: rawFilter,
+        subtitle: `Filter "${rawFilter}" (0 matches)`,
+        totalCommands: commands.length,
+        totalSkills: skills.length,
+        sections: [],
+        emptyMessage: `No CoreBlow commands or skills matching "${rawFilter}". Run /help or /palette to browse all commands.`,
+        tips: ["Tip: Run /help to view all commands, /help skills, or /palette (Ctrl+K)."],
+      };
     }
-    const lines: string[] = [
-      `CoreBlow Slash Help — Filter "${rawFilter}" (${matches.length} ${matches.length === 1 ? "match" : "matches"})`,
-    ];
-    for (const match of matches) {
-      const tag = match.isSkill
+
+    const rows: SlashHelpRow[] = matches.map((match) => ({
+      cmd: match.cmd,
+      desc: match.desc,
+      usage: match.argHint ? `${match.cmd} ${match.argHint}` : undefined,
+      badge: match.isSkill
         ? `[Skill:${match.skillSource ?? "workspace"}]`
         : match.category
           ? `[${SLASH_CATEGORY_LABELS[match.category]}]`
-          : "";
-      const hint = match.argHint ? ` ${match.argHint}` : "";
-      const aliasText = match.aliases?.length ? ` (${match.aliases.join(", ")})` : "";
-      lines.push(
-        `  ${match.cmd}${hint}${aliasText} ${tag} — ${match.desc}`.replace(/\s{2,}—/, " —"),
-      );
-    }
-    lines.push("Tip: Run /help [page] to browse all commands, /help skills, or /palette.");
-    return lines.join("\n");
+          : undefined,
+    }));
+
+    return {
+      mode: "filter",
+      bannerTitle: "CoreBlow · Command Search",
+      filterQuery: rawFilter,
+      subtitle: `Filter "${rawFilter}" (${matches.length} ${matches.length === 1 ? "match" : "matches"})`,
+      totalCommands: commands.length,
+      totalSkills: skills.length,
+      sections: [{ id: "matches", title: `Matches for "${rawFilter}"`, rows }],
+      tips: ["Tip: Run /help to view all commands, /help skills, or /palette (Ctrl+K)."],
+    };
   }
 
-  // `/help` or `/help <page>`
-  const totalPages = Math.max(1, Math.ceil(commands.length / pageSize));
-  const currentPage = Math.max(1, Math.min(requestedPage ?? 1, totalPages));
-  const start = (currentPage - 1) * pageSize;
-  const pageCommands = commands.slice(start, start + pageSize);
+  // `/help <page>` (explicit page or explicit pageSize)
+  if (requestedPage !== undefined || explicitPagination) {
+    const totalPages = Math.max(1, Math.ceil(commands.length / pageSize));
+    const currentPage = Math.max(1, Math.min(requestedPage ?? 1, totalPages));
+    const start = (currentPage - 1) * pageSize;
+    const pageCommands = commands.slice(start, start + pageSize);
+    const nextHint =
+      currentPage < totalPages
+        ? `/help ${currentPage + 1} for next page`
+        : `/help 1 for first page`;
 
-  const lines: string[] = [
-    `CoreBlow Slash Commands — Page ${currentPage}/${totalPages} (${commands.length} commands, ${skills.length} skills)`,
-  ];
+    return {
+      mode: "page",
+      bannerTitle: "CoreBlow · Available Commands",
+      subtitle: `CoreBlow Slash Commands — Page ${currentPage}/${totalPages} (${commands.length} commands, ${skills.length} skills)`,
+      page: currentPage,
+      totalPages,
+      totalCommands: commands.length,
+      totalSkills: skills.length,
+      sections: buildCategorySections(pageCommands),
+      tips: [
+        `Use ${nextHint} · /help for all commands · /help skills · /help <filter>`,
+        ...DEFAULT_HELP_TIPS,
+      ],
+    };
+  }
 
-  for (const cat of SLASH_CATEGORY_ORDER) {
-    const group = pageCommands.filter((entry) => entry.category === cat);
-    if (group.length === 0) {
-      continue;
-    }
+  // Bare `/help` — full categorized view with all 7 categories and aligned alias rows
+  return {
+    mode: "all",
+    bannerTitle: "CoreBlow · Available Commands",
+    subtitle: `CoreBlow Slash Commands (${commands.length} commands, ${skills.length} skills)`,
+    totalCommands: commands.length,
+    totalSkills: skills.length,
+    sections: buildCategorySections(commands),
+    tips: [...DEFAULT_HELP_TIPS],
+  };
+}
+
+function renderAsciiBanner(title: string): string[] {
+  const innerWidth = Math.max(HELP_BANNER_INNER_WIDTH, title.length + 4);
+  const padTotal = innerWidth - title.length;
+  const padLeft = Math.floor(padTotal / 2);
+  const padRight = padTotal - padLeft;
+  const border = `  +${"-".repeat(innerWidth)}+`;
+  const mid = `  |${" ".repeat(padLeft)}${title}${" ".repeat(padRight)}|`;
+  return [border, mid, border];
+}
+
+function formatHelpRowLine(row: SlashHelpRow): string {
+  const paddedCmd = row.cmd.padEnd(HELP_CMD_COL_WIDTH);
+  const badgePart = row.badge ? `${row.badge} ` : "";
+  const suffix = row.aliasFor
+    ? ` (alias for ${row.aliasFor})`
+    : row.usage
+      ? ` (usage: ${row.usage})`
+      : "";
+  return `    ${paddedCmd} - ${badgePart}${row.desc}${suffix}`;
+}
+
+/**
+ * Formats CoreBlow `/help` plain-text output supporting:
+ * - `/help` (full categorized, column-aligned catalog)
+ * - `/help <page>` (paginated view)
+ * - `/help skills` (bundled and workspace skills)
+ * - `/help <filter>` (fuzzy search)
+ */
+export function formatSlashHelp(opts: FormatSlashHelpOptions = {}): string {
+  const doc = buildSlashHelpDocument(opts);
+  const lines: string[] = [...renderAsciiBanner(doc.bannerTitle)];
+
+  if (doc.subtitle) {
+    lines.push(`  ${doc.subtitle}`);
+  }
+
+  if (doc.emptyMessage) {
     lines.push("");
-    lines.push(`${SLASH_CATEGORY_LABELS[cat]}:`);
-    for (const entry of group) {
-      lines.push(formatCommandLine(entry));
+    lines.push(`  ${doc.emptyMessage}`);
+  } else {
+    for (const section of doc.sections) {
+      lines.push("");
+      lines.push(`  ── ${section.title} ──`);
+      for (const row of section.rows) {
+        lines.push(formatHelpRowLine(row));
+      }
     }
   }
 
-  const nextHint =
-    currentPage < totalPages ? `/help ${currentPage + 1} for next page` : `/help 1 for first page`;
-  lines.push("");
-  lines.push(`Use ${nextHint} · /help skills · /help <filter> · /palette for fuzzy search.`);
+  if (doc.mode === "all" || doc.mode === "page") {
+    lines.push("");
+    lines.push(`  ⚡ Skill Commands: ${doc.totalSkills} installed — /help skills to list them`);
+  }
+
+  if (doc.tips.length > 0) {
+    lines.push("");
+    for (const tip of doc.tips) {
+      lines.push(`  ${tip}`);
+    }
+  }
 
   return lines.join("\n");
 }

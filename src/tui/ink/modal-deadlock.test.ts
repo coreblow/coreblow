@@ -82,18 +82,19 @@ describe("CoreBlowApp modal deadlocks & global shortcuts", () => {
 
       await new Promise((r) => setTimeout(r, 40));
       const helpOutput = getOutput();
-      expect(helpOutput).toContain("CoreBlow Slash Commands");
+      const normalizedHelp = helpOutput.replace(/\s+/g, " ");
+      expect(helpOutput).toContain("CoreBlow · Available Commands");
       expect(helpOutput).not.toContain("╭");
       expect(helpOutput).not.toContain("╰");
-      expect(helpOutput).toContain("/export [md|json|html] [path] [redact]");
-      expect(helpOutput).toContain("/btw <question>");
-      expect(helpOutput).toContain("/goal [objective|status|draft|clear]");
-      expect(helpOutput).toContain("/plan [objective]");
-      expect(helpOutput).toContain("[Session]");
-      expect(helpOutput).toContain("[Background & Automation]");
-      expect(helpOutput).not.toMatch(
-        /\[redact\]\[Session\]|<question>\[Background & Automation\]|\[clear\]\[Background & Automation\]|\[objective\]\[Session\]/,
-      );
+      expect(helpOutput).toContain("── Session ──");
+      expect(helpOutput).toContain("── Background & Automation ──");
+      expect(helpOutput).toContain("/export");
+      expect(normalizedHelp).toContain("(usage: /export [md|json|html] [path] [redact])");
+      expect(helpOutput).toContain("/btw");
+      expect(normalizedHelp).toContain("(usage: /btw <question>)");
+      expect(helpOutput).toContain("/goal");
+      expect(helpOutput).toContain("/plan");
+      expect(helpOutput).toContain("Skill Commands:");
 
       stdin.write(keySeq);
       await new Promise((r) => setTimeout(r, 40));
